@@ -92,19 +92,25 @@
     ctx.strokeStyle='rgba(120,200,185,.32)'; ctx.lineWidth=S*0.007;
     ctx.beginPath(); ctx.arc(c,c,rOut+S*0.034,0,Math.PI*2); ctx.stroke();
 
-    // 八卦爻线
+    // 八卦爻线（八象八色，醒目区分）
     var gua=[
-      [-90,[1,1,1]],[-45,[1,1,0]],[0,[1,0,1]],[45,[0,0,1]],
-      [90,[0,0,0]],[135,[0,1,1]],[180,[0,1,0]],[-135,[1,0,0]]
+      [-90,[1,1,1],'#FFD84D'],   // 乾·上·金
+      [-45,[1,1,0],'#4DD2FF'],   // 兑·东南·天青
+      [0,[1,0,1],'#FF6B6B'],     // 离·东·赤
+      [45,[0,0,1],'#9B7BFF'],    // 震·东北·紫
+      [90,[0,0,0],'#5EE6A8'],    // 坤·下·青碧
+      [135,[0,1,1],'#FF9F45'],   // 艮·西北·橙
+      [180,[0,1,0],'#FF7FD6'],   // 坎·西·粉
+      [-135,[1,0,0],'#8FE34D']   // 巽·西南·嫩绿
     ];
     var step=(rOut-rIn)/3.4;
-    ctx.fillStyle='#d8f2ec';
     for(var g=0;g<gua.length;g++){
       var a=gua[g][0]*Math.PI/180, lines=gua[g][1];
       var ux=Math.cos(a), uy=Math.sin(a), tx=-uy, ty=ux;
+      ctx.fillStyle=gua[g][2];
       for(var i=0;i<3;i++){
         var rMid=rIn+step*(i+0.5)+S*0.008;
-        var halfL=S*0.062, halfT=S*0.0095;
+        var halfL=S*0.066, halfT=S*0.0115;
         if(lines[i]){
           bar(ctx,c,ux,uy,tx,ty,rMid,0,halfL,halfT);
         }else{

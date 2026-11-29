@@ -122,8 +122,8 @@
   }
 
   function setPos(x, y) {
-    x = Math.max(4, Math.min(window.innerWidth - 68, x));
-    y = Math.max(60, Math.min(window.innerHeight - 68, y));
+    x = Math.max(4, Math.min(window.innerWidth - 52, x));
+    y = Math.max(60, Math.min(window.innerHeight - 52, y));
     host.style.right = 'auto';
     host.style.bottom = 'auto';
     host.style.left = x + 'px';

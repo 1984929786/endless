@@ -43,6 +43,7 @@ class NativeBridge(private val context: Context) {
 
     // ================= 通用 invoke（JSON 进 JSON 出） =================
 
+    @JavascriptInterface
     fun invoke(domain: String, action: String, argsJson: String?): String {
         val args = try {
             if (argsJson.isNullOrBlank()) JSONObject() else JSONObject(argsJson)
