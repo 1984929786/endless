@@ -12,9 +12,6 @@
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <!-- 安装时必须匹配设备的 ABI：不匹配的手机装不上，避免「装了但 node 跑不起来」 -->
-    <uses-native-library android:name="libc++_shared.so" android:required="false" />
-
     <application
         android:name=".YwzjApp"
         android:label="@string/app_name"
