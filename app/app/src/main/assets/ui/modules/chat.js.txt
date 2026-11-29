@@ -1,0 +1,213 @@
+/* 永无止境 — 模块：chat
+ * 聊天核心：消息渲染、格式化、发送、快捷建议
+ */
+(function () {
+  'use strict';
+  if (window.YWZJ && window.YWZJ.chat) return;
+  (window.YWZJ = window.YWZJ || {}).chat = {};
+
+  var call = window.YWZJ.bridge.call;
+  var els = window.YWZJ.dom.els;
+  var state = window.YWZJ.core.state;
+
+  // ========== Badge ==========
+  window.YWZJ.chat.setBadge = function (text) {
+    if (!els.modelBadge) return;
+    els.modelBadge.textContent = text;
+  };
+
+  // ========== 快捷建议 ==========
+  window.YWZJ.chat.renderSuggestions = function () {
+    var old = els.suggestions();
+    if (old) old.remove();
+    if (state.messages.length > 0) return;
+
+    var wrap = document.createElement('div');
+    wrap.id = 'suggestions';
+    wrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;padding:0 16px 16px;justify-content:center;';
+
+    window.YWZJ.core.SUGGESTIONS.forEach(function (s) {
+      var chip = document.createElement('button');
+      chip.className = 'suggestion-chip';
+      chip.textContent = s;
+      chip.onclick = function () {
+        els.input.value = s;
+        window.YWZJ.chat.autoGrow();
+        window.YWZJ.chat.send();
+      };
+      wrap.appendChild(chip);
+    });
+
+    els.chat.insertBefore(wrap, els.messages);
+  };
+
+  // 动态注入 chip 样式
+  if (!document.getElementById('chipStyle')) {
+    var chipStyle = document.createElement('style');
+    chipStyle.id = 'chipStyle';
+    chipStyle.textContent = '.suggestion-chip{padding:10px 18px;border:1px solid rgba(108,140,255,0.2);border-radius:20px;background:rgba(108,140,255,0.06);color:var(--accent);font-size:14px;font-family:var(--font);cursor:pointer;transition:all 0.2s;}.suggestion-chip:active{background:rgba(108,140,255,0.15);transform:scale(0.96);}';
+    document.head.appendChild(chipStyle);
+  }
+
+  // ========== 渲染消息 ==========
+  window.YWZJ.chat.renderMsg = function (role, content, opts) {
+    opts = opts || {};
+    var now = new Date();
+    var timeStr = pad(now.getHours()) + ':' + pad(now.getMinutes());
+
+    var wrap = document.createElement('div');
+    wrap.className = 'msg ' + (role === 'user' ? 'user' : 'ai');
+    if (opts.error) wrap.classList.add('msg-error');
+
+    var av = document.createElement('div');
+    av.className = 'avatar';
+    av.textContent = role === 'user' ? '我' : '道';
+
+    var body = document.createElement('div');
+    body.className = 'msg-body';
+
+    var bub = document.createElement('div');
+    bub.className = 'bubble';
+    if (opts.typing) bub.classList.add('typing');
+    bub.innerHTML = window.YWZJ.chat.formatText(content);
+
+    var time = document.createElement('div');
+    time.className = 'msg-time';
+    time.textContent = timeStr;
+
+    body.appendChild(bub);
+    body.appendChild(time);
+    wrap.appendChild(av);
+    wrap.appendChild(body);
+    els.messages.appendChild(wrap);
+    window.YWZJ.chat.scrollBottom();
+    return bub;
+  };
+
+  function pad(n) { return n < 10 ? '0' + n : '' + n; }
+
+  // ========== 格式化 ==========
+  window.YWZJ.chat.formatText = function (text) {
+    if (!text) return '';
+    text = esc(text);
+
+    // 代码块 ```...```
+    text = text.replace(/```(\w*)\n([\s\S]*?)```/g, function (_, lang, code) {
+      return '<pre class="code-block"><code>' + code.trim() + '</code></pre>';
+    });
+
+    // 行内代码 `...`
+    text = text.replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
+
+    // 粗体 **...**
+    text = text.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+
+    // 引用 >...
+    text = text.replace(/^&gt; (.+)$/gm, '<blockquote>$1</blockquote>');
+
+    // 换行
+    text = text.replace(/\n/g, '<br>');
+
+    return text;
+  };
+
+  function esc(s) {
+    return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  // 注入格式化样式
+  if (!document.getElementById('fmtStyle')) {
+    var fmtStyle = document.createElement('style');
+    fmtStyle.id = 'fmtStyle';
+    fmtStyle.textContent = [
+      '.code-block{background:var(--bg);border:1px solid rgba(255,255,255,0.06);border-radius:8px;padding:12px;margin:8px 0;overflow-x:auto;font-size:13px;font-family:"Courier New",monospace;line-height:1.6;color:#a5d6ff;}',
+      '.inline-code{background:var(--bg4);padding:2px 6px;border-radius:4px;font-size:13px;font-family:"Courier New",monospace;color:var(--accent2);}',
+      '.msg.ai blockquote{border-left:3px solid var(--accent);padding-left:12px;margin:8px 0;color:var(--text2);font-style:italic;}'
+    ].join('');
+    document.head.appendChild(fmtStyle);
+  }
+
+  window.YWZJ.chat.pushError = function (text) {
+    window.YWZJ.chat.renderMsg('ai', text, { error: true });
+  };
+
+  window.YWZJ.chat.scrollBottom = function () {
+    requestAnimationFrame(function () { els.chat.scrollTop = els.chat.scrollHeight; });
+  };
+
+  // ========== 发送 ==========
+  window.YWZJ.chat.autoGrow = function () {
+    els.input.style.height = 'auto';
+    els.input.style.height = Math.min(els.input.scrollHeight, 120) + 'px';
+    els.btnSend.disabled = !els.input.value.trim() || state.busy;
+  };
+
+  window.YWZJ.chat.send = function () {
+    var text = els.input.value.trim();
+    if (!text || state.busy) return;
+    if (!state.agentReady) {
+      window.YWZJ.chat.pushError('正在连接 OpenClaw…若持续失败，请进入「网关状态」查看');
+      return;
+    }
+
+    // 隐藏建议和欢迎
+    var sug = els.suggestions();
+    if (sug) sug.style.display = 'none';
+    els.welcome.style.display = 'none';
+
+    els.input.value = '';
+    window.YWZJ.chat.autoGrow();
+    els.topTitle.textContent = text.length > 18 ? text.slice(0, 18) + '…' : text;
+
+    window.YWZJ.chat.renderMsg('user', text);
+    state.messages.push({ role: 'user', content: text });
+
+    state.busy = true;
+    els.btnSend.disabled = true;
+
+    var bubble = window.YWZJ.chat.renderMsg('ai', '', { typing: true });
+    var t0 = Date.now();
+
+    var timer = setInterval(function () {
+      var s = Math.round((Date.now() - t0) / 1000);
+      bubble.textContent = '处理中… ' + s + 's';
+    }, 600);
+
+    var payload = JSON.stringify({ messages: state.messages.slice(-16) });
+
+    setTimeout(function () {
+      call('complete', payload).then(function (v) {
+        window.YWZJ.chat.finish(String(v == null ? '' : v), bubble, timer);
+      }).catch(function (e) {
+        window.YWZJ.chat.finish('', bubble, timer, e && e.message ? e.message : String(e));
+      });
+    }, 80);
+  };
+
+  window.YWZJ.chat.finish = function (answer, bubble, timer, errMsg) {
+    clearInterval(timer);
+    bubble.classList.remove('typing');
+    if (!answer) {
+      bubble.innerHTML = errMsg ? ('<strong>生成失败</strong><br>' + esc(errMsg)) : '这次没生成出正文，再发一次试试。';
+      bubble.parentElement.classList.add('msg-error');
+    } else {
+      bubble.innerHTML = window.YWZJ.chat.formatText(answer);
+      state.messages.push({ role: 'assistant', content: answer });
+      try { call('saveSession', state.sessionId, JSON.stringify({
+            id: state.sessionId,
+            title: els.topTitle.textContent,
+            time: Date.now(),
+            messages: state.messages
+          })); } catch (e) {}
+      // 刷新连接状态
+      call('mode').then(function (m) {
+        state.agentReady = (String(m) === 'agent');
+        window.YWZJ.chat.setBadge(state.agentReady ? '已连接 · StepFun' : '未连接');
+      }).catch(function () {});
+    }
+    state.busy = false;
+    els.btnSend.disabled = false;
+    window.YWZJ.chat.autoGrow();
+    window.YWZJ.chat.scrollBottom();
+  };
+}());

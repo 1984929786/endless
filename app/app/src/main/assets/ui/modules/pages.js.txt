@@ -1,0 +1,198 @@
+/* 永无止境 — 模块：pages
+ * 子页面渲染：历史 / 网关状态 / 设置 / 关于
+ */
+(function () {
+  'use strict';
+  if (window.YWZJ && window.YWZJ.pages) return;
+  (window.YWZJ = window.YWZJ || {}).pages = {};
+
+  var call = window.YWZJ.bridge.call;
+  var els = window.YWZJ.dom.els;
+  var PAGE_TITLES = {
+    history: '历史会话',
+    gateway: '网关状态',
+    settings: '设置',
+    about: '关于'
+  };
+
+  window.YWZJ.pages.show = function (name) {
+    if (name === 'chat') { els.subpage.classList.remove('show'); return; }
+    els.subTitle.textContent = PAGE_TITLES[name] || name;
+    els.subContent.innerHTML = '<div class="empty">加载中…</div>';
+    els.subpage.classList.add('show');
+    if (name === 'history') window.YWZJ.pages.renderHistory();
+    else if (name === 'gateway') window.YWZJ.pages.renderGateway();
+    else if (name === 'settings') window.YWZJ.pages.renderSettings();
+    else if (name === 'about') window.YWZJ.pages.renderAbout();
+  };
+
+  // ========== 历史 ==========
+  window.YWZJ.pages.renderHistory = function () {
+    call('listSessions').then(function (json) {
+      var list = [];
+      try { list = JSON.parse(json || '[]'); } catch (e) {}
+      if (!list.length) {
+        els.subContent.innerHTML = '<div class="empty">还没有历史会话<br>开始一次对话吧</div>';
+        return;
+      }
+      list.sort(function (a, b) { return (b.time || 0) - (a.time || 0); });
+      els.subContent.innerHTML = '';
+      list.forEach(function (s) {
+        var d = document.createElement('div');
+        d.className = 'session-card';
+        var t = document.createElement('div');
+        t.className = 'session-card-title';
+        t.textContent = s.title || '未命名对话';
+        var m = document.createElement('div');
+        m.className = 'session-card-meta';
+        m.textContent = (s.messages ? s.messages.length : 0) + ' 条消息 · ' + window.YWZJ.pages.fmtTime(s.time);
+        d.appendChild(t);
+        d.appendChild(m);
+        d.onclick = function () { window.YWZJ.pages.openSession(s); };
+        els.subContent.appendChild(d);
+      });
+    }).catch(function () {
+      els.subContent.innerHTML = '<div class="empty">读取历史失败</div>';
+    });
+  };
+
+  window.YWZJ.pages.fmtTime = function (ms) {
+    if (!ms) return '';
+    var d = new Date(ms);
+    return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  };
+
+  window.YWZJ.pages.openSession = function (s) {
+    var state = window.YWZJ.core.state;
+    state.sessionId = s.id || Date.now().toString(36);
+    state.messages = (s.messages || []).slice();
+    els.messages.innerHTML = '';
+    els.welcome.style.display = 'none';
+    els.topTitle.textContent = s.title || '对话';
+    state.messages.forEach(function (m) {
+      window.YWZJ.chat.renderMsg(m.role === 'user' ? 'user' : 'ai', m.content);
+    });
+    els.subpage.classList.remove('show');
+  };
+
+  // ========== 网关 ==========
+  window.YWZJ.pages.renderGateway = function () {
+    call('gwInfo').then(function (json) {
+      var info = {};
+      try { info = JSON.parse(json || '{}'); } catch (e) {}
+      var html = '';
+
+      html += '<div class="card"><div class="card-title">连接状态</div>';
+      html += '<div style="display:flex;flex-direction:column;gap:8px;margin-top:4px;">';
+      html += window.YWZJ.pages.item('网关进程', info.proc ? '<span class="status-dot on"></span>运行中' : '<span class="status-dot off"></span>未运行');
+      html += window.YWZJ.pages.item('端口探活', info.probe ? '<span class="status-dot on"></span>正常' : '<span class="status-dot off"></span>不通');
+      html += window.YWZJ.pages.item('健康检查', info.health || '-');
+      html += window.YWZJ.pages.item('运行时', info.extracted ? '已释放' : '未释放');
+      html += window.YWZJ.pages.item('配置文件', info.hasConfig ? '存在' : '缺失');
+      html += '</div></div>';
+
+      if (info.steps) {
+        html += '<div class="card"><div class="card-title">启动诊断</div>';
+        html += '<pre class="log-pre">' + window.YWZJ.chat.formatText(info.steps) + '</pre></div>';
+      }
+
+      if (info.logTail) {
+        html += '<div class="card"><div class="card-title">日志</div>';
+        html += '<pre class="log-pre">' + window.YWZJ.chat.formatText(info.logTail) + '</pre></div>';
+      }
+
+      html += '<div style="display:flex;gap:8px;flex-wrap:wrap;">';
+      html += '<button class="btn btn-primary" onclick="__gwStart()">启动网关</button>';
+      html += '<button class="btn" onclick="__gwTest()">测试连接</button>';
+      html += '<button class="btn" onclick="__exportLog()">导出日志</button>';
+      html += '</div>';
+      html += '<div id="gwResult" style="margin-top:12px;font-size:13px;color:var(--text2);"></div>';
+
+      els.subContent.innerHTML = html;
+    }).catch(function () {
+      els.subContent.innerHTML = '<div class="empty">读取网关信息失败</div>';
+    });
+  };
+
+  window.YWZJ.pages.item = function (label, val) {
+    return '<div style="display:flex;justify-content:space-between;align-items:center;font-size:14px;">' +
+      '<span style="color:var(--text2);">' + window.YWZJ.chat.formatText(label) + '</span>' +
+      '<span style="color:var(--text);font-weight:500;">' + val + '</span></div>';
+  };
+
+  window.__gwStart = function () {
+    var el = document.getElementById('gwResult');
+    if (el) el.textContent = '启动中…';
+    call('gwStart').then(function (r) {
+      if (el) el.textContent = String(r);
+      setTimeout(function () { window.YWZJ.pages.renderGateway(); }, 2000);
+    }).catch(function (e) {
+      if (el) el.textContent = '失败：' + (e && e.message ? e.message : String(e));
+    });
+  };
+
+  window.__gwTest = function () {
+    var el = document.getElementById('gwResult');
+    if (el) el.textContent = '测试中…';
+    call('gwTest').then(function (r) { if (el) el.textContent = String(r); })
+      .catch(function (e) { if (el) el.textContent = '失败：' + (e && e.message ? e.message : String(e)); });
+  };
+
+  window.__exportLog = function () {
+    call('exportLog').then(function (r) { alert('日志已导出：' + String(r)); })
+      .catch(function (e) { alert('导出失败：' + (e && e.message ? e.message : String(e)); });
+  };
+
+  // ========== 设置 ==========
+  window.YWZJ.pages.renderSettings = function () {
+    call('getApiKeyMasked').then(function (masked) {
+      masked = String(masked || '');
+      var html = '';
+      html += '<div class="card"><div class="card-title">StepFun API Key</div>';
+      html += '<div class="card-desc">填入你的 StepFun API Key 以启用云端 AI 能力</div>';
+      html += '<input id="apiKeyInput" class="api-input" type="text" placeholder="sk-..." value="' + window.YWZJ.chat.formatText(masked) + '">';
+      html += '<button class="btn btn-primary" style="width:100%;" onclick="__saveKey()">保存 Key</button>';
+      html += '</div>';
+
+      html += '<div class="card"><div class="card-title">关于</div>';
+      html += '<div class="card-desc">永无止境 v3.9.0<br>OpenClaw 网关 + StepFun 云端大脑<br>包名 com.xundao.yongwuzhijing<br>内嵌端口 18800</div>';
+      html += '</div>';
+
+      els.subContent.innerHTML = html;
+    }).catch(function () {
+      els.subContent.innerHTML = '<div class="empty">读取设置失败</div>';
+    });
+  };
+
+  window.__saveKey = function () {
+    var input = document.getElementById('apiKeyInput');
+    if (!input) return;
+    var key = input.value.trim();
+    if (!key || key.indexOf('…') > 0) { alert('请输入完整的 API Key'); return; }
+    call('setApiKey', key).then(function (r) { alert(String(r)); })
+      .catch(function (e) { alert('保存失败：' + (e && e.message ? e.message : String(e))); });
+  };
+
+  // ========== 关于 ==========
+  window.YWZJ.pages.renderAbout = function () {
+    els.subContent.innerHTML = '';
+    els.subContent.appendChild(window.YWZJ.pages.makeCard('永无止境', 'v3.9.0', 'OpenClaw 网关 + StepFun 云端大脑'));
+    els.subContent.appendChild(window.YWZJ.pages.makeCard('架构', 'App = 面板', 'OpenClaw = 手 · StepFun API = 脑'));
+    els.subContent.appendChild(window.YWZJ.pages.makeCard('包名', 'com.xundao.yongwuzhijing', '内嵌网关端口 18800'));
+    els.subContent.appendChild(window.YWZJ.pages.makeCard('能力', '文件 / 命令 / 浏览器 / 记忆 / 定时', '通过 OpenClaw agent 路径调用'));
+  };
+
+  window.YWZJ.pages.makeCard = function (title, desc, sub) {
+    var c = document.createElement('div');
+    c.className = 'card';
+    var t = document.createElement('div');
+    t.className = 'card-title';
+    t.textContent = title;
+    c.appendChild(t);
+    if (desc) { var d = document.createElement('div'); d.className = 'card-desc'; d.textContent = desc; c.appendChild(d); }
+    if (sub) { var s = document.createElement('div'); s.className = 'card-desc'; s.style.fontSize = '12px'; s.style.color = 'var(--text3)'; s.textContent = sub; c.appendChild(s); }
+    return c;
+  };
+
+  function pad(n) { return n < 10 ? '0' + n : '' + n; }
+}());

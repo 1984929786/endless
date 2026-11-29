@@ -1,0 +1,25 @@
+/* 永无止境 — 模块：core
+ * 全局状态与配置常量
+ */
+(function () {
+  'use strict';
+  if (window.YWZJ && window.YWZJ.core) return;
+  (window.YWZJ = window.YWZJ || {}).core = {};
+
+  window.YWZJ.core.state = {
+    messages: [],
+    busy: false,
+    agentReady: false,
+    sessionId: Date.now().toString(36),
+    pending: false
+  };
+
+  window.YWZJ.core.SUGGESTIONS = [
+    '今天天气怎么样？',
+    '帮我写一段 Python 代码',
+    '解释一下什么是量子计算',
+    '给我讲个有趣的历史故事'
+  ];
+
+  window.YWZJ.core.DEFAULT_MODEL = 'step-3.7-flash';
+}());

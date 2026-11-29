@@ -1,0 +1,63 @@
+/* 永无止境 — 模块：sessions
+ * 会话存储、抽屉、导航
+ */
+(function () {
+  'use strict';
+  if (window.YWZJ && window.YWZJ.sessions) return;
+  (window.YWZJ = window.YWZJ || {}).sessions = {};
+
+  var call = window.YWZJ.bridge.call;
+  var els = window.YWZJ.dom.els;
+  var state = window.YWZJ.core.state;
+
+  // ========== 会话 ==========
+  window.YWZJ.sessions.newChat = function () {
+    state.sessionId = Date.now().toString(36);
+    state.messages = [];
+    els.messages.innerHTML = '';
+    els.welcome.style.display = '';
+    els.topTitle.textContent = '新对话';
+    els.input.value = '';
+    window.YWZJ.chat.autoGrow();
+    window.YWZJ.sessions.closeDrawer();
+    window.YWZJ.pages.show('chat');
+    window.YWZJ.chat.renderSuggestions();
+  };
+
+  window.YWZJ.sessions.save = function () {
+    try {
+      call('saveSession', state.sessionId, JSON.stringify({
+        id: state.sessionId,
+        title: els.topTitle.textContent,
+        time: Date.now(),
+        messages: state.messages
+      }));
+    } catch (e) {}
+  };
+
+  // ========== 抽屉 ==========
+  window.YWZJ.sessions.openDrawer = function () {
+    els.drawer.classList.add('show');
+    els.drawerMask.classList.add('show');
+  };
+
+  window.YWZJ.sessions.closeDrawer = function () {
+    els.drawer.classList.remove('show');
+    els.drawerMask.classList.remove('show');
+  };
+
+  els.btnMenu.onclick = window.YWZJ.sessions.openDrawer;
+  els.drawerMask.onclick = window.YWZJ.sessions.closeDrawer;
+  els.btnNew.onclick = window.YWZJ.sessions.newChat;
+  els.btnBack.onclick = function () { els.subpage.classList.remove('show'); };
+
+  // ========== 导航 ==========
+  Array.prototype.forEach.call(document.querySelectorAll('.nav-item'), function (btn) {
+    btn.onclick = function () {
+      var p = btn.getAttribute('data-page');
+      window.YWZJ.sessions.closeDrawer();
+      if (p === 'chat') { window.YWZJ.pages.show('chat'); return; }
+      window.YWZJ.pages.show(p);
+    };
+  });
+}());

@@ -1,0 +1,33 @@
+/* 永无止境 — 模块：dom
+ * DOM 元素缓存
+ */
+(function () {
+  'use strict';
+  if (window.YWZJ && window.YWZJ.dom) return;
+  (window.YWZJ = window.YWZJ || {}).dom = {};
+
+  window.YWZJ.dom.els = {
+    bootPage: document.getElementById('boot'),
+    mainPage: document.getElementById('main'),
+    bootStatus: document.getElementById('bootStatus'),
+    bootBar: document.getElementById('bootBar'),
+    bootRetry: document.getElementById('bootRetry'),
+    bootSkip: document.getElementById('bootSkip'),
+    chat: document.getElementById('chat'),
+    messages: document.getElementById('messages'),
+    welcome: document.getElementById('welcome'),
+    input: document.getElementById('input'),
+    btnSend: document.getElementById('btnSend'),
+    topTitle: document.getElementById('topTitle'),
+    drawer: document.getElementById('drawer'),
+    drawerMask: document.getElementById('drawerMask'),
+    subpage: document.getElementById('subpage'),
+    subTitle: document.getElementById('subTitle'),
+    subContent: document.getElementById('subContent'),
+    modelBadge: document.getElementById('modelBadge'),
+    btnMenu: document.getElementById('btnMenu'),
+    btnNew: document.getElementById('btnNew'),
+    btnBack: document.getElementById('btnBack'),
+    suggestions: function () { return document.getElementById('suggestions'); }
+  };
+}());
