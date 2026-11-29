@@ -331,11 +331,11 @@
 
   Y.pages = {
     init: function () {
-      var C_ = C;
+
       var bindOK = 0, bindMiss = [];
       function B(sel, fn) {
         try {
-          var el = C_(sel);
+          var el = C.$(sel);
           if (!el) { bindMiss.push(sel); return; }
           el.addEventListener('click', fn);
           bindOK++;

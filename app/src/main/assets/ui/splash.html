@@ -13,7 +13,7 @@
 
   /* 门内幽光（门开前只透一线） */
   #inner{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
-    width:min(56vw,300px);aspect-ratio:1/1;z-index:1;
+    width:min(64vw,340px);aspect-ratio:1/1;z-index:1;
     filter:drop-shadow(0 0 40px rgba(120,200,190,.55)) drop-shadow(0 0 100px rgba(60,140,130,.35))}
   #inner canvas{width:100%;height:100%;display:block;animation:spin 7s linear infinite}
   @keyframes spin{to{transform:rotate(360deg)}}
@@ -110,7 +110,7 @@
       ctx.fillStyle=gua[g][2];
       for(var i=0;i<3;i++){
         var rMid=rIn+step*(i+0.5)+S*0.008;
-        var halfL=S*0.066, halfT=S*0.0115;
+        var halfL=S*0.070, halfT=S*0.0160;
         if(lines[i]){
           bar(ctx,c,ux,uy,tx,ty,rMid,0,halfL,halfT);
         }else{
