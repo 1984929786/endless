@@ -31,7 +31,7 @@ jobs:
       - name: Fetch OpenClaw runtime
         run: |
           mkdir -p app/app/src/main/assets/openclaw/runtime
-          curl -L -o /tmp/openclaw.tgz https://registry.npmjs.org/openclaw/-/openclaw-2026.11.10.tgz
+          curl -fL -o /tmp/openclaw.tgz https://registry.npmjs.org/openclaw/-/openclaw-2026.11.11.tgz
           tar -xzf /tmp/openclaw.tgz -C /tmp/
           cp -a /tmp/package/runtime/. app/app/src/main/assets/openclaw/runtime/
           echo "runtime files:"
