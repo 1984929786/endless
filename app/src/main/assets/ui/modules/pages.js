@@ -332,12 +332,14 @@
   Y.pages = {
     init: function () {
       var C_ = C;
+      var bindOK = 0, bindMiss = [];
       function B(sel, fn) {
         try {
           var el = C_(sel);
-          if (!el) { console.warn('缺元素: ' + sel); return; }
+          if (!el) { bindMiss.push(sel); return; }
           el.addEventListener('click', fn);
-        } catch (e) { console.error('绑定失败 ' + sel + ': ' + (e && e.message)); }
+          bindOK++;
+        } catch (e) { bindMiss.push(sel + '!' + (e && e.message)); }
       }
       B('#btnMenu', openSessions);
       B('#btnSideClose', closeSessions);
@@ -372,6 +374,17 @@
       B('#btnWallpaper', function () {
         C.toast('在系统设置 → 壁纸里选「永无止境·太极」');
       });
+
+      /* 绑定结果上屏（右下角小标签，点一下可关） */
+      try {
+        var tag = document.createElement('div');
+        tag.style.cssText = 'position:fixed;left:4px;bottom:4px;z-index:2147483646;background:rgba(0,0,0,.72);' +
+          'color:' + (bindMiss.length ? '#ff8080' : '#7dffa8') + ';font:10px/1.4 monospace;padding:4px 6px;border-radius:5px;' +
+          'pointer-events:auto;white-space:pre-wrap;max-width:70vw';
+        tag.textContent = 'bind ' + bindOK + ' ok' + (bindMiss.length ? (' / 缺:' + bindMiss.join(',')) : '');
+        tag.onclick = function () { tag.remove(); };
+        document.body.appendChild(tag);
+      } catch (e) { }
     },
     openBrain: openBrain,
     openSet: openSet,

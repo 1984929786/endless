@@ -69,23 +69,11 @@
   });
 
   function step(name, fn) {
-    try { fn(); hud('ok:' + name); } catch (e) { showFatal('[INIT ' + name + '] ' + (e && e.message ? e.message : e)); }
-  }
-
-  /** 自检 HUD：把关键状态写到「永无止境」标题旁，方便截图定位 */
-  var hudFlags = [];
-  function hud(s) {
-    hudFlags.push(s);
-    try {
-      var h = document.querySelector('#viewChat .hdr h1');
-      if (h) h.textContent = '永无止境 · ' + hudFlags.slice(-3).join(',');
-    } catch (e) { }
+    try { fn(); } catch (e) { showFatal('[INIT ' + name + '] ' + (e && e.message ? e.message : e)); }
   }
 
   function boot() {
-    hud('boot');
     var bridgeOK = C.hasNative();
-    hud(bridgeOK ? 'bridge' : 'NO-BRIDGE');
     if (!bridgeOK) {
       C.toast('原生桥不可用：无法启动网关', 6000);
       C.$('#statusText').textContent = '原生桥缺失';

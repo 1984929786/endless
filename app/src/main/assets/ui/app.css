@@ -20,7 +20,7 @@ input,textarea{font:inherit;color:var(--text)}
 /* ---------- 顶部栏 ---------- */
 .hdr{display:flex;align-items:center;gap:8px;padding:10px 12px;flex-shrink:0;
   background:rgba(22,26,34,.94);border-bottom:1px solid rgba(205,127,50,.14)}
-.hdr h1{font-size:16px;font-weight:600;letter-spacing:3px;flex:1;
+.hdr h1{font-size:16px;font-weight:600;letter-spacing:3px;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
   background:linear-gradient(135deg,var(--bronze),var(--accent));-webkit-background-clip:text;-webkit-text-fill-color:transparent}
 .hdr .status{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--dim);font-weight:400;letter-spacing:0}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--dim2)}

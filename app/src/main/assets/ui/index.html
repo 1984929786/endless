@@ -31,6 +31,23 @@
   window.addEventListener('unhandledrejection', function(e){
     put('[PROMISE] '+((e.reason&&(e.reason.message||e.reason))||''));
   });
+
+  /* 点击探针：屏幕顶部闪一行坐标，判断事件到底有没有到达 */
+  window.__tap=function(txt){
+    try{
+      var t=document.getElementById('__tap');
+      if(!t){t=document.createElement('div');t.id='__tap';
+        t.style.cssText='position:fixed;top:0;left:0;right:0;z-index:2147483647;background:rgba(0,90,140,.95);'+
+        'color:#fff;font:11px monospace;padding:3px 6px;pointer-events:none';
+        (document.body||document.documentElement).appendChild(t);
+      }
+      t.textContent=txt;
+    }catch(e){}
+  };
+  window.addEventListener('click', function(e){
+    var el=e.target, id=el&&el.id?'#'+el.id:(el&&el.className?'.'+String(el.className).split(' ')[0]:el&&el.tagName);
+    window.__tap('TAP '+id+' @'+Math.round(e.clientX)+','+Math.round(e.clientY));
+  }, true);
 })();
 </script>
 </head>
