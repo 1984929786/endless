@@ -109,9 +109,9 @@ class NativeBridge(private val context: Context) {
         }
         "preset" -> {
             val pid = a.optString("id")
-            val p = store.presetById(pid)
+            val p = BrainStore.presetById(pid)
             if (p == null) err("没有这个预设: " + pid)
-            else ok(JSONObject().put("provider", p))
+            else ok(JSONObject().put("provider", p as JSONObject))
         }
         "presets" -> ok(JSONObject().put("items", BrainStore.presets()))
         "probe" -> ok(store.probe(a.optString("id"), a.optString("model")))
@@ -157,12 +157,13 @@ class NativeBridge(private val context: Context) {
         val h = StreamHandle(hid, sessionId)
         cache["stream:" + hid] = h
         val strategy: String
+        var model = a.optString("model")
         when (mode) {
             "direct" -> {
                 strategy = "direct"
                 gw.appendUserMessage(sessionId, text)
                 val hist = gw.directHistory(sessionId)
-                val model = a.optString("model")
+                model = a.optString("model")
                 val ref = Knowledge.contextFor(context, text, 2600)
                 DirectClient.sysSuffix = buildString {
                     append("你是「永无止境」App 里的助手，运行在用户的手机上。")
@@ -180,11 +181,11 @@ class NativeBridge(private val context: Context) {
             else -> {
                 strategy = "gateway_stream"
                 val hist = gw.openaiHistory(sessionId, text)
-                val port = gw.port(); val tok = gw.token(); val model = a.optString("model")
+                val port = gw.port(); val tok = gw.token(); model = a.optString("model")
                 pool.execute { GatewayClient.stream(port, tok, model, hist, h) }
             }
         }
-        return ok(JSONObject().put("id", hid).put("sessionId", sessionId).put("strategy", strategy))
+        return ok(JSONObject().put("id", hid).put("sessionId", sessionId).put("model", model).put("strategy", strategy))
     }
 
     // ================= session =================
@@ -351,8 +352,9 @@ class NativeBridge(private val context: Context) {
 
 /** 读文件尾部若干行（避免整文件进内存） */
 object Tail {
-    fun read(f: File, n: Int): String = try {
+    fun read(f: File, n: Int): String {
         if (!f.exists()) return "(无)"
+        try {
         val len = f.length()
         if (len <= 512 * 1024L) {
             val lines = f.readLines()
@@ -367,6 +369,7 @@ object Tail {
             }
         }
     } catch (t: Throwable) { "(读取失败: " + t.message + ")" }
+    }
 }
 
 /** 读 InputStream 到字符串（在 IO 线程调用） */

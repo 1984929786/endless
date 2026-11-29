@@ -35,10 +35,12 @@ class GatewayLauncher private constructor(private val ctx: Context) {
 
         fun port(ctx: Context): Int = get(ctx).port()
 
-            fun apiKeyLegacy(): String = try {
-            val prefs = get(android.content.Context)// 占位，真实读取见下方
-            ""
-        } catch (t: Throwable) { "" }
+        /** 当前生效提供商在 openclaw.json 里的 key（写进该 key 的插件配置或 provider.apiKey） */
+        fun apiKey(): String {
+            val id = BrainStore.get(ctx).activeId()
+            val prov = readCfg()?.optJSONObject("models")?.optJSONObject("providers")?.optJSONObject(id)
+            return prov?.optString("apiKey", "") ?: ""
+        }
     }
 
     private val root = File(ctx.filesDir, "openclaw")
@@ -197,7 +199,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             // $0 放解释器本身（Toybox sh 的 exec 会把执行器改写成「$0 + $@」两段）。
             val cmd = listOf(
                 "/system/bin/sh", "-c",
-                "node=\"$1\"; oc=\"$2\"; shift 2; exec \"$0\" \"$node\" \"$oc\" \"$@\" 2>&1",
+                "node=\"${1}\"; oc=\"${2}\"; shift 2; exec \"$0\" \"$node\" \"$oc\" \"$@\" 2>&1",
                 "/system/bin/sh", nodeFile.absolutePath, ocMain.absolutePath,
                 "gateway", "run", "--port", p.toString(), "--bind", "loopback"
             )
@@ -253,7 +255,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     }
 
     private fun pidOf(p: Process): Int = try {
-        if (Build.VERSION.SDK_INT >= 29) p.pid() else {
+        if (Build.VERSION.SDK_INT >= 33) p.pid() else {
             val f = Process::class.java.getDeclaredField("pid")
             f.isAccessible = true
             (f.get(p) as Int)
@@ -373,7 +375,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         for (i in arr.length() - 1 downTo 0) {
             val o = arr.optJSONObject(i) ?: continue
             if (o.optString("role") == "user") {
-                val t = o.optString("content").replace(Regex("\s+"), " ").trim()
+                val t = o.optString("content").replace(Regex("\\s+"), " ").trim()
                 if (t.isNotEmpty()) return if (t.length > 28) t.take(28) else t
             }
         }

@@ -1,23 +1,16 @@
 pluginManagement {
     repositories {
         google()
-        mavenCentral()
         gradlePluginPortal()
-    }
-    plugins {
-        // 必须在 settings 里声明版本：根 build.gradle 的 plugins 块对被 include 的子工程无效
-        id 'com.android.application' version '8.5.2'
-        id 'org.jetbrains.kotlin.android' version '1.9.24'
+        mavenCentral()
     }
 }
-
 dependencyResolutionManagement {
-    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
     repositories {
         google()
         mavenCentral()
     }
 }
-
-rootProject.name = "endless"
+rootProject.name = 'yongwuzhijing'
 include ':app'

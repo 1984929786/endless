@@ -36,15 +36,6 @@ class BrainStore(private val ctx: Context) {
         val SDK = setOf("moonshot-cn", "zai-cn", "zai-coding", "minimax-cn", "kimi-code", "qianfan", "modelscope")
 
         /** 给 UI 的预设模板（baseUrl 可改） */
-        fun presetById(id: String): JSONObject? {
-            val arr = presets()
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                if (o.optString("id") == id) return o
-            }
-            return null
-        }
-
         fun presets(): JSONArray {
             val arr = JSONArray()
             fun p(id: String, name: String, base: String, caps: List<String>, auth: String, models: List<List<String>>) {
@@ -169,6 +160,16 @@ class BrainStore(private val ctx: Context) {
     }
 
     // ---------------- 查询 ----------------
+
+    /** 按 id 取预设模板（与实例方法分开，避免 companion 作用域混淆） */
+    fun presetById(id: String): JSONObject? {
+        val arr = presets()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optString("id") == id) return o
+        }
+        return null
+    }
 
     fun listProviders(): JSONArray = load().optJSONArray("providers") ?: JSONArray()
 

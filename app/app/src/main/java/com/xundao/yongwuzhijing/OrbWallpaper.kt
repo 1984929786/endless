@@ -32,7 +32,7 @@ class OrbWallpaper : WallpaperService() {
             override fun run() {
                 if (!visible) return
                 angle = (angle + 0.6f) % 360f
-                surfaceHolder?.let { if (it.isValid) draw(it) }
+                surfaceHolder?.let { if (it.surface.isValid) draw(it) }
                 handler.postDelayed(this, 40)
             }
         }
@@ -45,7 +45,7 @@ class OrbWallpaper : WallpaperService() {
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height)
-            if (holder.isValid) draw(holder)
+            if (holder.surface.isValid) draw(holder)
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
