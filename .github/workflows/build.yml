@@ -21,12 +21,6 @@ jobs:
           java-version: 17
           cache: gradle
 
-      # Node.js (用于下载 openclaw tgz)
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-
       # Gradle 8.5 (项目无 wrapper)
       - uses: gradle/actions/setup-gradle@v4
         with:
