@@ -337,6 +337,7 @@
       C_('#sideMask').addEventListener('click', closeSessions);
       C_('#btnNew').addEventListener('click', function () { Y.chat.newSession(); closeSessions(); });
       C_('#btnBrain').addEventListener('click', openBrain);
+      C_('#btnSet').addEventListener('click', openSet);
       C_('#btnBrainBack').addEventListener('click', back);
       C_('#btnEditBack').addEventListener('click', back);
       C_('#btnSetBack').addEventListener('click', back);

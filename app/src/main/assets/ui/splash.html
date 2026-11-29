@@ -3,121 +3,148 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>打开青铜门</title>
+<title>永无止境</title>
 <style>
   html,body{height:100%;margin:0;background:#0d0f13;overflow:hidden;
-    font-family:-apple-system,system-ui,'Noto Sans SC',sans-serif}
-  #stage{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
-    background:radial-gradient(circle at 50% 46%,#1a1410 0%,#0d0f13 62%,#07080a 100%)}
-  /* 地面光晕 */
-  #glow{position:absolute;width:70vw;height:70vw;border-radius:50%;
-    background:radial-gradient(circle,rgba(205,127,50,.22),rgba(205,127,50,0) 65%);
-    animation:breathe 2.6s ease-in-out infinite}
-  @keyframes breathe{0%,100%{opacity:.45;transform:scale(.94)}50%{opacity:.9;transform:scale(1.04)}}
+    font-family:-apple-system,system-ui,'Noto Sans SC',sans-serif;
+    -webkit-tap-highlight-color:transparent}
+  #stage{position:fixed;inset:0;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;overflow:hidden;
+    background:radial-gradient(circle at 50% 45%,#1d1710 0%,#0d0f13 58%,#06070a 100%)}
 
-  /* 青铜门：两扇对开 */
-  .door{position:absolute;top:0;bottom:0;width:50%;overflow:hidden;
-    background:linear-gradient(160deg,#3a2a18 0%,#5a4026 30%,#7a5a33 52%,#4a3420 78%,#2a1d12 100%)}
-  .door.l{left:0;box-shadow:inset -3px 0 18px rgba(0,0,0,.85)}
-  .door.r{right:0;box-shadow:inset 3px 0 18px rgba(0,0,0,.85)}
-  /* 铜锈 / 纹饰 */
-  .door::before{content:'';position:absolute;inset:0;opacity:.5;
-    background:
-      repeating-linear-gradient(90deg,rgba(205,127,50,.0) 0 26px,rgba(205,127,50,.16) 26px 28px),
-      repeating-linear-gradient(0deg,rgba(0,0,0,.0) 0 46px,rgba(0,0,0,.22) 46px 50px);
-    mix-blend-mode:overlay}
-  .door::after{content:'';position:absolute;inset:0;opacity:.35;
-    background:radial-gradient(circle at 22% 18%,rgba(120,180,150,.35),transparent 40%),
-               radial-gradient(circle at 78% 74%,rgba(120,180,150,.3),transparent 42%),
-               radial-gradient(circle at 60% 30%,rgba(60,40,20,.5),transparent 45%)}
-  /* 门缝中线与门环 */
-  .seam{position:absolute;left:50%;top:0;bottom:0;width:3px;transform:translateX(-50%);
-    background:linear-gradient(#000,#cd7f32,#000);opacity:.85;z-index:6}
-  .ring{position:absolute;top:50%;width:46px;height:46px;border:4px solid #cd7f32;border-radius:50%;
-    transform:translateY(-50%);z-index:5;
-    box-shadow:0 0 14px rgba(205,127,50,.6),inset 0 0 10px rgba(0,0,0,.7)}
-  .ring.l{right:-23px}.ring.r{left:-23px}
+  /* 背景星尘 */
+  #dust{position:absolute;inset:0;pointer-events:none;opacity:.55}
 
-  /* 开启动画 */
-  @keyframes openL{from{transform:none}to{transform:perspective(900px) rotateY(-58deg) translateX(-30%)}}
-  @keyframes openR{from{transform:none}to{transform:perspective(900px) rotateY(58deg) translateX(30%)}}
-  .opening .door.l{animation:openL 2.2s cubic-bezier(.5,.05,.3,1) forwards;transform-origin:left center}
-  .opening .door.r{animation:openR 2.2s cubic-bezier(.5,.05,.3,1) forwards;transform-origin:right center}
-  .opening .seam{animation:fadeOut .7s .55s forwards}
-  .opening .ring{animation:fadeOut .7s .55s forwards}
-  @keyframes fadeOut{to{opacity:0}}
-
-  /* 太极 */
-  #taijiWrap{position:absolute;z-index:8;display:flex;align-items:center;justify-content:center}
-  #taiji{width:150px;height:150px;animation:spin 5s linear infinite;
-    filter:drop-shadow(0 0 20px rgba(205,127,50,.5))}
-  canvas#tc{width:150px;height:150px;display:block}
+  /* 太极主视觉 */
+  #wrap{position:relative;width:min(58vw,300px);aspect-ratio:1/1;z-index:4}
+  #taiji{position:absolute;inset:0;will-change:transform;
+    animation:spin 4.4s linear infinite;
+    filter:drop-shadow(0 0 26px rgba(205,127,50,.55)) drop-shadow(0 0 60px rgba(205,127,50,.22))}
+  #taiji canvas{width:100%;height:100%;display:block}
   @keyframes spin{to{transform:rotate(360deg)}}
 
-  /* 门后光束 */
-  #rays{position:absolute;inset:0;opacity:0;z-index:7;
-    background:radial-gradient(circle at 50% 50%,rgba(255,214,140,.55),rgba(205,127,50,.15) 32%,transparent 62%)}
-  .opening #rays{animation:raysUp 2.4s .5s ease-out forwards}
-  @keyframes raysUp{0%{opacity:0}35%{opacity:1}100%{opacity:.25}}
+  /* 旋转更快 + 放大后淡出，营造「开门」错觉 */
+  #stage.enter #taiji{animation:spin 1.05s linear infinite, zoomOut 1.35s .1s cubic-bezier(.4,0,.6,1) forwards}
+  @keyframes zoomOut{
+    0%{transform:scale(1);opacity:1}
+    55%{transform:scale(1.35);opacity:1}
+    100%{transform:scale(2.6);opacity:0}
+  }
 
-  #title{position:absolute;bottom:13vh;left:0;right:0;text-align:center;z-index:9;
-    font-size:20px;letter-spacing:12px;color:#e8d3b0;text-indent:12px;opacity:0;
-    text-shadow:0 0 18px rgba(205,127,50,.6)}
-  #title small{display:block;font-size:11px;letter-spacing:5px;color:rgba(205,127,50,.7);margin-top:8px;text-indent:5px}
-  @keyframes titleIn{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
-  #title.show{animation:titleIn .9s .5s forwards}
+  /* 四道光线向外扩散（开门的替代表现） */
+  #rays{position:absolute;width:min(58vw,300px);aspect-ratio:1/1;z-index:3;opacity:0;
+    border-radius:50%;
+    background:radial-gradient(circle,rgba(255,214,140,.85) 0%,rgba(205,127,50,.32) 34%,transparent 68%)}
+  #stage.enter #rays{animation:burst 1.9s .2s ease-out forwards}
+  @keyframes burst{
+    0%{opacity:0;transform:scale(.6)}
+    28%{opacity:.95}
+    100%{opacity:0;transform:scale(4.2)}
+  }
+
+  /* 光环 */
+  #ring{position:absolute;width:min(58vw,300px);aspect-ratio:1/1;z-index:2;
+    border:1px solid rgba(205,127,50,.28);border-radius:50%;
+    animation:pulse 3.2s ease-in-out infinite}
+  @keyframes pulse{0%,100%{transform:scale(1);opacity:.35}50%{transform:scale(1.09);opacity:.8}}
+
+  /* 标题 */
+  #title{margin-top:9vh;z-index:5;opacity:0;
+    font-size:21px;letter-spacing:13px;color:#e8d3b0;text-indent:13px;
+    text-shadow:0 0 20px rgba(205,127,50,.6);
+    animation:titleIn 1.1s .35s forwards}
+  #title small{display:block;font-size:10.5px;letter-spacing:6px;color:rgba(205,127,50,.75);
+    margin-top:10px;text-indent:6px}
+  @keyframes titleIn{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
 
   /* 整体淡出 */
-  #stage.fin{animation:stageOut .6s .1s forwards}
-  @keyframes stageOut{to{opacity:0;transform:scale(1.06)}}
+  #stage.fin{animation:stageOut .5s forwards}
+  @keyframes stageOut{to{opacity:0}}
 </style>
 </head>
 <body>
-<div id="stage" class="waiting">
-  <div id="glow"></div>
+<div id="stage">
+  <canvas id="dust"></canvas>
   <div id="rays"></div>
-  <div class="door l"><div class="ring l"></div></div>
-  <div class="door r"><div class="ring r"></div></div>
-  <div class="seam"></div>
-  <div id="taijiWrap">
-    <div id="taiji"><canvas id="tc" width="300" height="300"></canvas></div>
-  </div>
+  <div id="ring"></div>
+  <div id="wrap"><div id="taiji"><canvas id="tc" width="420" height="420"></canvas></div></div>
   <div id="title">永无止境<small>ENDLESS · 道</small></div>
 </div>
 <script>
 (function(){
-  var tc=document.getElementById('tc'),x=tc.getContext('2d');
+  'use strict';
+  /* ---------- 画太极（黑鱼白鱼 + 青铜环） ---------- */
+  var tc=document.getElementById('tc'), x=tc.getContext('2d');
   function drawTaiji(){
-    var S=300,c=S/2,R=S*0.46;
+    var S=420, c=S/2, R=S*0.445;
     x.clearRect(0,0,S,S);
-    // 黑白双鱼
-    x.fillStyle='#f0f0e8';x.beginPath();x.arc(c,c,R,0,Math.PI*2);x.fill();
-    x.fillStyle='#1a1a1a';x.beginPath();x.arc(c,c,R,Math.PI,Math.PI*2,false);x.fill();
-    x.beginPath();x.arc(c,c-R/2,R/2,0,Math.PI*2);x.fill();
-    x.fillStyle='#f0f0e8';x.beginPath();x.arc(c,c+R/2,R/2,0,Math.PI*2);x.fill();
-    // 鱼眼
-    x.fillStyle='#1a1a1a';x.beginPath();x.arc(c,c-R/2,R/7,0,Math.PI*2);x.fill();
-    x.fillStyle='#f0f0e8';x.beginPath();x.arc(c,c+R/2,R/7,0,Math.PI*2);x.fill();
-    // 青铜细环
-    x.strokeStyle='rgba(205,127,50,.85)';x.lineWidth=6;x.beginPath();x.arc(c,c,R+5,0,Math.PI*2);x.stroke();
-    x.strokeStyle='rgba(205,127,50,.25)';x.lineWidth=2;x.beginPath();x.arc(c,c,R+18,0,Math.PI*2);x.stroke();
+
+    // 外圈青铜环（双层）
+    x.strokeStyle='rgba(205,127,50,.9)'; x.lineWidth=9;
+    x.beginPath(); x.arc(c,c,R+11,0,Math.PI*2); x.stroke();
+    x.strokeStyle='rgba(205,127,50,.28)'; x.lineWidth=3;
+    x.beginPath(); x.arc(c,c,R+26,0,Math.PI*2); x.stroke();
+
+    // 白底圆（阳）
+    x.fillStyle='#F2F0E6';
+    x.beginPath(); x.arc(c,c,R,0,Math.PI*2); x.fill();
+
+    // 黑鱼（阴）：右半 + 上小圆 + 下大圆
+    x.fillStyle='#141414';
+    x.beginPath(); x.arc(c,c,R,-Math.PI/2,Math.PI/2,false); x.fill();
+    x.beginPath(); x.arc(c,c-R/2,R/2,0,Math.PI*2); x.fill();
+    x.beginPath(); x.arc(c,c+R/2,R/2,0,Math.PI*2); x.fill();
+
+    // 白眼（在黑鱼里）
+    x.fillStyle='#141414';
+    x.beginPath(); x.arc(c,c-R/2,R*0.155,0,Math.PI*2); x.fill();
+    // 黑眼（在白鱼里）
+    x.fillStyle='#F2F0E6';
+    x.beginPath(); x.arc(c,c+R/2,R*0.155,0,Math.PI*2); x.fill();
+
+    // 环内细描边，收边
+    x.strokeStyle='rgba(20,20,20,.55)'; x.lineWidth=2;
+    x.beginPath(); x.arc(c,c,R,0,Math.PI*2); x.stroke();
   }
   drawTaiji();
 
-  var stage=document.getElementById('stage');
-  // 0.55s 后青铜门开启，2.3s 时淡出，2.85s 进入主界面
-  setTimeout(function(){stage.classList.add('opening');stage.classList.remove('waiting');
-    document.getElementById('title').classList.add('show');},550);
-  var went=false;
-  function go(){ if(went)return; went=true;
-    stage.classList.add('fin');
-    try{ if(window.Native&&Native.enterMain) Native.enterMain(); }catch(e){}
-    // 原生没接上时也不卡：3.6s 后自己加载主界面
-    setTimeout(function(){ try{ if(window.Native&&Native.enterMain) Native.enterMain(); }catch(e){} },700);
+  /* ---------- 背景星尘 ---------- */
+  var dc=document.getElementById('dust'), dx=dc.getContext('2d');
+  function sizeDust(){
+    dc.width=innerWidth*devicePixelRatio; dc.height=innerHeight*devicePixelRatio;
+    dx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
+    var n=42, arr=[];
+    for(var i=0;i<n;i++)arr.push({
+      x:Math.random()*innerWidth, y:Math.random()*innerHeight,
+      r:Math.random()*1.6+.3, a:Math.random()*.5+.15, s:Math.random()*.25+.05
+    });
+    return arr;
   }
-  setTimeout(go,2700);
-  // 点击也可跳过
-  document.body.addEventListener('click',function(){ setTimeout(go,0); });
+  var pts=sizeDust();
+  (function loop(){
+    dx.clearRect(0,0,innerWidth,innerHeight);
+    for(var i=0;i<pts.length;i++){
+      var p=pts[i];
+      p.y-=p.s; if(p.y<-4){p.y=innerHeight+4;p.x=Math.random()*innerWidth;}
+      dx.beginPath(); dx.arc(p.x,p.y,p.r,0,Math.PI*2);
+      dx.fillStyle='rgba(205,167,110,'+p.a+')'; dx.fill();
+    }
+    requestAnimationFrame(loop);
+  })();
+
+  /* ---------- 时序 ---------- */
+  var stage=document.getElementById('stage'), went=false;
+  function go(){
+    if(went) return; went=true;
+    stage.classList.add('fin');
+    try{ if(window.Native && Native.enterMain) Native.enterMain(); }catch(e){}
+    setTimeout(function(){ try{ if(window.Native && Native.enterMain) Native.enterMain(); }catch(e){} }, 650);
+  }
+  // 0.75s 开始放大淡出，同时标题已入场
+  setTimeout(function(){ stage.classList.add('enter'); }, 750);
+  // 2.55s 切主界面（原生 3.6s 也有保底）
+  setTimeout(go, 2550);
+  document.body.addEventListener('click', function(){ setTimeout(go,0); });
 })();
 </script>
 </body>
