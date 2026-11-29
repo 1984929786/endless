@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>永无止境</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- 聊天 -->
+  <div class="view" id="viewChat">
+    <div class="hdr">
+      <button class="icon" id="btnMenu" aria-label="会话">☰</button>
+      <h1>永无止境</h1>
+      <div class="status"><span class="dot" id="dot"></span><span id="statusText">连接中</span></div>
+      <button class="icon" id="btnBrain" aria-label="脑">◎</button>
+    </div>
+    <div id="msgs"><div class="empty" id="empty"><div class="big">☯</div><div>道在途上</div><div class="hint">在「脑」里选一个模型，然后开始</div></div></div>
+    <div class="composer">
+      <textarea id="inp" rows="1" placeholder="说点什么…" enterkeyhint="send"></textarea>
+      <button class="send" id="btnSend" aria-label="发送">↑</button>
+    </div>
+  </div>
+
+  <!-- 会话侧栏 -->
+  <div id="side">
+    <div id="sideMask"></div>
+    <div id="sideBox">
+      <div class="hdr"><h1>会话</h1>
+        <button class="icon" id="btnNew" aria-label="新对话">＋</button>
+        <button class="icon" id="btnSideClose" aria-label="关闭">✕</button>
+      </div>
+      <div id="sessions"></div>
+    </div>
+  </div>
+
+  <!-- 脑（提供商） -->
+  <div class="view over" id="viewBrain" hidden>
+    <div class="hdr"><button class="icon" id="btnBrainBack">‹</button><h1>脑</h1><span style="width:36px"></span></div>
+    <div class="body">
+      <div class="sec">
+        <div class="h"><b>当前</b><span class="tag" id="curName">—</span></div>
+        <div class="kv"><span>提供商</span><span id="curProv">—</span></div>
+        <div class="kv"><span>模型</span><span id="curModel">—</span></div>
+        <div class="kv"><span>能力</span><span id="curCap">—</span></div>
+      </div>
+      <div class="sec">
+        <div class="h"><b>已配置</b><button class="btn mini" id="btnAddBrain">添加</button></div>
+        <div id="brainList"></div>
+      </div>
+      <div class="hint" style="padding:0 4px 20px">
+        三类能力：<b style="color:var(--ok)">原生</b> = 网关自带，会话/工具/记忆全开；
+        <b style="color:var(--accent)">插件</b> = 网关 SDK 支持；
+        <b style="color:var(--warn)">兼容</b> = OpenAI 协议直连（本地模型、局域网服务）。
+      </div>
+    </div>
+  </div>
+
+  <!-- 添加/编辑脑 -->
+  <div class="view over" id="viewEdit" hidden>
+    <div class="hdr"><button class="icon" id="btnEditBack">‹</button><h1 id="editTitle">添加模型</h1><span style="width:36px"></span></div>
+    <div class="body">
+      <div class="sec">
+        <div class="h"><b>预置</b><span class="tag">点一下自动填</span></div>
+        <div class="preset-grid" id="presets"></div>
+      </div>
+      <div class="sec">
+        <div class="row"><label>标识（小写英文）</label><input id="fId" placeholder="ollama" autocapitalize="off" autocomplete="off"></div>
+        <div class="row"><label>显示名</label><input id="fName" placeholder="本地 Ollama"></div>
+        <div class="row"><label>接口地址（OpenAI 兼容 /v1）</label><input id="fBase" placeholder="http://127.0.0.1:11434/v1" autocapitalize="off"></div>
+        <div class="row"><label>API Key（本地模型可填任意值）</label><input id="fKey" type="password" placeholder="sk-…" autocapitalize="off"></div>
+      </div>
+      <div class="sec">
+        <div class="h"><b>模型</b><button class="btn mini" id="btnFetch">从服务拉取</button></div>
+        <div class="row"><label>模型名（逗号分隔，第一个为默认）</label>
+          <textarea id="fModels" rows="2" placeholder="qwen3:8b, llama3.3:70b" autocapitalize="off"></textarea>
+          <div class="hint" id="fetchHint"></div>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="h"><b>测试</b><button class="btn mini ok" id="btnProbe">试连通</button></div>
+        <div class="logbox" id="probeOut" style="max-height:120px">未测试</div>
+      </div>
+      <div style="display:flex;gap:10px;padding:4px 2px">
+        <button class="btn pri" id="btnSave" style="flex:1">保存并启用</button>
+        <button class="btn danger" id="btnDel">删除</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 设置 -->
+  <div class="view over" id="viewSet" hidden>
+    <div class="hdr"><button class="icon" id="btnSetBack">‹</button><h1>设置</h1><span style="width:36px"></span></div>
+    <div class="body">
+      <div class="sec">
+        <div class="h"><b>网关</b><span class="tag" id="gwState">—</span></div>
+        <div class="kv"><span>端口</span><span id="gwPort">—</span></div>
+        <div class="kv"><span>进程</span><span id="gwPid">—</span></div>
+        <div class="kv"><span>运行时</span><span id="gwNode">—</span></div>
+        <div class="kv"><span>错误</span><span id="gwErr">—</span></div>
+        <div class="row"><div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn" id="btnGwRestart">重启网关</button>
+          <button class="btn" id="btnGwLog">查看日志</button>
+          <button class="btn" id="btnBattery">电池白名单</button>
+          <button class="btn" id="btnWallpaper">设为壁纸</button>
+        </div></div>
+        <div class="logbox" id="gwLogBox" hidden></div>
+      </div>
+      <div class="sec">
+        <div class="h"><b>设备</b></div>
+        <div class="kv"><span>App</span><span id="dvVersion">—</span></div>
+        <div class="kv"><span>系统</span><span id="dvSdk">—</span></div>
+        <div class="kv"><span>机型</span><span id="dvModel">—</span></div>
+        <div class="kv"><span>内存</span><span id="dvMem">—</span></div>
+      </div>
+      <div class="sec">
+        <div class="h"><b>诊断</b></div>
+        <div class="row"><div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn" id="btnExportLog">导出网关日志</button>
+          <button class="btn" id="btnCrash">崩溃记录</button>
+        </div></div>
+        <div class="logbox" id="crashBox" hidden></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 悬浮球 -->
+  <div id="orb"><canvas id="orbC" width="168" height="168"></canvas></div>
+</div>
+<script src="modules/core.js"></script>
+<script src="modules/chat.js"></script>
+<script src="modules/pages.js"></script>
+<script src="modules/orb.js"></script>
+<script src="modules/app.js"></script>
+</body>
+</html>

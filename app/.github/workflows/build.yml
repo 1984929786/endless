@@ -1,0 +1,118 @@
+name: 永无止境 · 构建 APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 版本号（如 5.0.1）
+        required: false
+        default: '5.0.0'
+  push:
+    branches: [main]
+    paths:
+      - 'app/src/main/java/**'
+      - 'app/src/main/assets/ui/**'
+      - 'app/src/main/res/**'
+      - 'app/src/main/AndroidManifest.xml'
+      - 'app/build.gradle'
+      - 'app/build.gradle'
+      - 'app/settings.gradle'
+      - 'app/gradle.properties'
+      - '.github/workflows/build.yml'
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  # 用真机实测能跑的那份运行时（2026.4.2），已删 docs / 非 arm64 原生包（347MB→205MB）
+  OC_ZIP: 'https://github.com/1984929786/endless/releases/download/runtime-2026.11.12/openclaw-2026.4.2-arm64.zip'
+  NODE_URL: 'https://nodejs.org/dist/v22.22.1/node-v22.22.1-linux-arm64.tar.xz'
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        run: |
+          set -euo pipefail
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
+          yes | "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: 安装 unzip
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq unzip
+
+      - name: 校验源码（不通过就不打包）
+        run: |
+          set -euo pipefail
+          node --version
+          # Kotlin：括号平衡 / 字符串闭合 / 块注释嵌套
+          node ci/check_kt.js app/src/main/java/com/xundao/yongwuzhijing
+          # 资源：图标别名 / 壁纸 / UI 每个按钮在原生侧有实现
+          node ci/check_res.js app/src/main
+
+      - name: 下载原生运行时
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/assets/oc app/src/main/assets/node_dir
+          # 1) node 二进制（arm64），重命名为 libnode.so 才能被 Android 允许执行
+          curl -fsSL "$NODE_URL" -o /tmp/node.tar.xz
+          tar -xJf /tmp/node.tar.xz -C /tmp
+          cp /tmp/node-v22.22.1-linux-arm64/bin/node app/src/main/assets/node_dir/libnode.so
+          chmod +x app/src/main/assets/node_dir/libnode.so
+          ls -l app/src/main/assets/node_dir/
+          # 2) openclaw 包（zip 是直接以包根为根的，没有顶层目录）
+          curl -fsSL "$OC_ZIP" -o /tmp/oc.zip
+          unzip -q /tmp/oc.zip -d app/src/main/assets/oc
+          du -sh app/src/main/assets/oc
+          test -f app/src/main/assets/oc/openclaw.mjs
+          test -f app/src/main/assets/oc/package.json
+
+      - name: 构建
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+          VERSION_CODE: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          cd app
+          gradle assembleRelease --no-daemon --stacktrace
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: endless-apk-${{ github.run_number }}
+          path: app/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: 发布到 Release
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="apk-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" app/app/build/outputs/apk/release/*.apk \
+            --title "永无止境 $TAG" \
+            --notes "自动构建 #${{ github.run_number }} · commit ${{ github.sha }}" \
+            --repo "${{ github.repository }}"
