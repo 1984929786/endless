@@ -12,7 +12,6 @@ import java.util.Locale
  * 路径：files/yongwuzhijing/yyMMdd.log（按日滚动）
  */
 object Boot {
-
     private const val TAG = "YWZJ"
     private const val DIR = "yongwuzhijing"
     private val fmt = object : ThreadLocal<SimpleDateFormat>() {
@@ -28,7 +27,6 @@ object Boot {
             dir.mkdirs()
             val today = SimpleDateFormat("yyMMdd", Locale.US).format(Date())
             File(dir, "$today.log").appendText("$line\n")
-        } catch (_: Throwable) { /* 日志写不写不影响 App */ }
+        } catch (_: Throwable) { /* 日志不影响 App 运行 */ }
     }
 }
-

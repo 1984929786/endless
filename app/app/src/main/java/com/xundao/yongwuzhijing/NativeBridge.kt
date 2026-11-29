@@ -8,9 +8,8 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * 给 WebView 的 JS 桥。
- * 负责：网关控制、Agent 开关、API key 管理、诊断、会话存储。
- * 本地模型推理已移除——现在由 StepFun API（通过 OpenClaw 网关）提供 AI 能力。
+ * WebView ↔ Kotlin 桥梁
+ * 负责：启动页跳转、网关控制、API key 管理、会话存储、诊断
  */
 class NativeBridge(private val context: Context) {
 
@@ -21,53 +20,52 @@ class NativeBridge(private val context: Context) {
     @Volatile private var lastSource: String = "none"
     private val sessionsDir = File(context.filesDir, "sessions").apply { mkdirs() }
 
-    // ---------------- 启动 ----------------
+    // ========== 启动流程 ==========
 
+    /** 启动页就绪后调用：跳转到主界面 */
     @JavascriptInterface
-    fun bootstrap(): String {
-        try { GatewayLauncher.get(context).start() } catch (_: Throwable) {}
-        return "ready"
+    fun enterMain(): String {
+        try {
+            val wv = (context as? MainActivity)?.web ?: return "no-webview"
+            wv.post { wv.loadUrl("file:///android_asset/ui/index.html") }
+            return "ok"
+        } catch (t: Throwable) { return "err: ${t.message}" }
     }
 
     @JavascriptInterface
+    fun appVersion(): String = "4.0.0"
+
+    // ========== 网关控制 ==========
+
+    @JavascriptInterface
     fun status(): String {
-        if (AgentClient.enabled && AgentClient.probe()) return "agent"
-        if (AgentClient.enabled && AgentClient.lastProbeError.isNotBlank()) {
-            CrashCatcher.stage("启动探活失败: " + AgentClient.lastProbeError)
-        }
-        return "agent"
+        val gw = GatewayLauncher.get(context)
+        return if (gw.isRunning()) "agent" else "offline"
     }
 
     @JavascriptInterface
     fun mode(): String {
-        if (!AgentClient.enabled) return "off"
-        return if (AgentClient.probe()) "agent" else "local"
+        val enabled = AgentClient.enabled
+        return when {
+            !enabled -> "off"
+            AgentClient.probe() -> "agent"
+            else -> "local"
+        }
     }
-
-    @JavascriptInterface
-    fun setAgentEnabled(on: Boolean): String {
-        AgentClient.enabled = on
-        CrashCatcher.stage("Agent 开关: $on")
-        return if (on) "on" else "off"
-    }
-
-    // ---------------- 网关诊断 ----------------
 
     @JavascriptInterface
     fun gwInfo(): String {
-        val o = JSONObject()
         val gw = GatewayLauncher.get(context)
+        val o = JSONObject()
         o.put("port", GatewayLauncher.PORT)
         o.put("proc", GatewayLauncher.procAlive())
         o.put("probe", AgentClient.probe())
         o.put("health", AgentClient.healthLine())
-        o.put("tokenHint", if (AgentClient.token.isEmpty()) "(空)" else AgentClient.token.take(8) + "…" + AgentClient.token.length + "位")
         o.put("home", File(context.filesDir, "openclaw/home").absolutePath)
         o.put("lastNote", AgentClient.lastChatNote)
         o.put("err", AgentClient.lastProbeError)
         o.put("steps", gw.diag())
-        val cfg = File(context.filesDir, "openclaw/home/openclaw.json")
-        o.put("hasConfig", cfg.exists())
+        o.put("hasConfig", File(context.filesDir, "openclaw/home/openclaw.json").exists())
         o.put("extracted", File(context.filesDir, "openclaw/runtime/openclaw.mjs").exists())
         o.put("logTail", tail(File(context.filesDir, "openclaw/gateway.log"), 40))
         return o.toString()
@@ -86,9 +84,7 @@ class NativeBridge(private val context: Context) {
             } else {
                 "启动失败 ${ms}ms | " + gw.diag()
             }
-        } catch (t: Throwable) {
-            "异常: ${t.javaClass.simpleName}: ${t.message}"
-        }
+        } catch (t: Throwable) { "异常: ${t.message}" }
     }
 
     @JavascriptInterface
@@ -104,17 +100,15 @@ class NativeBridge(private val context: Context) {
             val key = lines.filter { l ->
                 val s = l.lowercase()
                 (s.contains("error") || s.contains("warn") || s.contains("fail") ||
-                 s.contains("model") || s.contains("provider") || s.contains("agent")) &&
-                !s.contains("model-pricing")
-            }.takeLast(3).joinToString(" \u23CE ").trim()
-            if (key.isNotEmpty()) " | 网关日志: " + key.take(300) else ""
+                 s.contains("model") || s.contains("provider")) && !s.contains("model-pricing")
+            }.takeLast(3).joinToString(" ↵ ").trim()
+            if (key.isNotEmpty()) " | 日志: " + key.take(300) else ""
         } catch (e: Throwable) { "" }
 
         return "失败 ${ms}ms: " + r.error + " | " + AgentClient.lastChatNote + hint
     }
 
-    @JavascriptInterface
-    fun agentEnabled(): Boolean = AgentClient.enabled
+    // ========== API Key 管理 ==========
 
     @JavascriptInterface
     fun getApiKeyMasked(): String {
@@ -131,8 +125,10 @@ class NativeBridge(private val context: Context) {
         return "已保存，重启网关后生效"
     }
 
+    // ========== 诊断 ==========
+
     @JavascriptInterface
-    fun diag(): String = "src=" + lastSource + " " + diagDetail()
+    fun diag(): String = "src=$lastSource " + diagDetail()
 
     @JavascriptInterface
     fun netTest(): String = AgentClient.selfTest()
@@ -157,11 +153,12 @@ class NativeBridge(private val context: Context) {
 
     @JavascriptInterface
     fun memInfo(): String = try {
-        val act = Runtime.getRuntime()
+        val rt = Runtime.getRuntime()
         val sb = StringBuilder()
-        sb.append("heap").append(" ").append((act.totalMemory() - act.freeMemory()) / 1048576).append("MB/")
-            .append(act.maxMemory() / 1048576).append("MB")
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        sb.append("heap").append(' ')
+            .append((rt.totalMemory() - rt.freeMemory()) / 1048576).append("MB/")
+            .append(rt.maxMemory() / 1048576).append("MB")
+        val am = context.getSystemService(android.app.ActivityManager::class.java)
         val mi = android.app.ActivityManager.MemoryInfo()
         am.getMemoryInfo(mi)
         sb.append(" | 系统可用 ").append(mi.availMem / 1048576).append("MB")
@@ -174,10 +171,11 @@ class NativeBridge(private val context: Context) {
         JSONObject()
             .put("name", "StepFun API")
             .put("ready", AgentClient.probe())
+            .put("model", GatewayLauncher.DEFAULT_MODEL)
             .toString()
     } catch (t: Throwable) { "{}" }
 
-    // ---------------- 会话存储 ----------------
+    // ========== 会话存储 ==========
 
     @JavascriptInterface
     fun saveSession(id: String, json: String): String = try {
@@ -191,9 +189,7 @@ class NativeBridge(private val context: Context) {
         val files = sessionsDir.listFiles { f -> f.isFile && f.name.endsWith(".json") } ?: emptyArray()
         val sorted = files.sortedByDescending { it.lastModified() }.take(50)
         val arr = JSONArray()
-        sorted.forEach { f ->
-            try { arr.put(JSONObject(f.readText())) } catch (_: Throwable) {}
-        }
+        sorted.forEach { f -> try { arr.put(JSONObject(f.readText())) } catch (_: Throwable) {} }
         arr.toString()
     } catch (t: Throwable) { "[]" }
 
@@ -203,16 +199,14 @@ class NativeBridge(private val context: Context) {
         "ok"
     } catch (t: Throwable) { "fail" }
 
-    // ---------------- 工具 ----------------
-
-    @Volatile private var lastChatNote: String = ""
+    // ========== 内部工具 ==========
 
     private fun diagDetail(): String {
         val sb = StringBuilder()
         sb.append("enabled=").append(AgentClient.enabled)
         sb.append(" probe=").append(if (AgentClient.lastProbeOk()) "OK" else "FAIL")
         if (AgentClient.lastProbeError.isNotBlank()) sb.append(" err=").append(AgentClient.lastProbeError)
-        sb.append(" last=").append(AgentClient.lastChatNote.ifBlank { "(未调用过)" })
+        sb.append(" last=").append(AgentClient.lastChatNote.ifBlank { "(未调用)" })
         if (!AgentClient.lastProbeOk()) sb.append(" net=").append(AgentClient.selfTest())
         return sb.toString()
     }

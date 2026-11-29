@@ -1,63 +1,43 @@
-/* 永无止境 — 模块：sessions
- * 会话存储、抽屉、导航
+/**
+ * sessions.js — 会话列表管理
  */
-(function () {
+(function(YWZJ){
   'use strict';
-  if (window.YWZJ && window.YWZJ.sessions) return;
-  (window.YWZJ = window.YWZJ || {}).sessions = {};
 
-  var call = window.YWZJ.bridge.call;
-  var els = window.YWZJ.dom.els;
-  var state = window.YWZJ.core.state;
+  var Y=YWZJ;
 
-  // ========== 会话 ==========
-  window.YWZJ.sessions.newChat = function () {
-    state.sessionId = Date.now().toString(36);
-    state.messages = [];
-    els.messages.innerHTML = '';
-    els.welcome.style.display = '';
-    els.topTitle.textContent = '新对话';
-    els.input.value = '';
-    window.YWZJ.chat.autoGrow();
-    window.YWZJ.sessions.closeDrawer();
-    window.YWZJ.pages.show('chat');
-    window.YWZJ.chat.renderSuggestions();
-  };
+  function render(){
+    var list=Y.bridge.listSessions();
+    var el=Y.dom.q('#sessionList');
+    if(!el)return;
+    if(!list||list.length===0){
+      el.innerHTML='<div style="padding:20px;text-align:center;color:var(--dim);font-size:13px">暂无对话</div>';
+      return;
+    }
+    var html='';
+    for(var i=0;i<list.length;i++){
+      var s=list[i];
+      var name=esc(s.name||'新对话');
+      var time=s.updated?new Date(s.updated).toLocaleDateString():'';
+      html+='<div class="session-item" data-id="'+esc(s.id)+'">'+
+        '<div class="session-name">'+name+'</div>'+
+        '<div class="session-meta">'+time+'</div>'+
+        '</div>';
+    }
+    el.innerHTML=html;
+    // 绑定点击
+    var items=Y.dom.qa('.session-item');
+    for(var j=0;j<items.length;j++){
+      items[j].addEventListener('click',function(){
+        var id=this.getAttribute('data-id');
+        Y.chat.switchTo(id);
+        Y.dom.clsRm('#sideOverlay','open');
+      });
+    }
+  }
 
-  window.YWZJ.sessions.save = function () {
-    try {
-      call('saveSession', state.sessionId, JSON.stringify({
-        id: state.sessionId,
-        title: els.topTitle.textContent,
-        time: Date.now(),
-        messages: state.messages
-      }));
-    } catch (e) {}
-  };
+  function esc(s){var d=document.createElement('div');d.appendChild(document.createTextNode(s||''));return d.innerHTML}
 
-  // ========== 抽屉 ==========
-  window.YWZJ.sessions.openDrawer = function () {
-    els.drawer.classList.add('show');
-    els.drawerMask.classList.add('show');
-  };
+  YWZJ.sessions={render:render};
 
-  window.YWZJ.sessions.closeDrawer = function () {
-    els.drawer.classList.remove('show');
-    els.drawerMask.classList.remove('show');
-  };
-
-  els.btnMenu.onclick = window.YWZJ.sessions.openDrawer;
-  els.drawerMask.onclick = window.YWZJ.sessions.closeDrawer;
-  els.btnNew.onclick = window.YWZJ.sessions.newChat;
-  els.btnBack.onclick = function () { els.subpage.classList.remove('show'); };
-
-  // ========== 导航 ==========
-  Array.prototype.forEach.call(document.querySelectorAll('.nav-item'), function (btn) {
-    btn.onclick = function () {
-      var p = btn.getAttribute('data-page');
-      window.YWZJ.sessions.closeDrawer();
-      if (p === 'chat') { window.YWZJ.pages.show('chat'); return; }
-      window.YWZJ.pages.show(p);
-    };
-  });
-}());
+})(window.YWZJ||(window.YWZJ={}));

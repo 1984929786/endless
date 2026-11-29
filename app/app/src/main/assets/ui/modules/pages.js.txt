@@ -1,198 +1,253 @@
-/* 永无止境 — 模块：pages
- * 子页面渲染：历史 / 网关状态 / 设置 / 关于
+/**
+ * pages.js — 页面渲染与主初始化
  */
-(function () {
+(function(YWZJ){
   'use strict';
-  if (window.YWZJ && window.YWZJ.pages) return;
-  (window.YWZJ = window.YWZJ || {}).pages = {};
 
-  var call = window.YWZJ.bridge.call;
-  var els = window.YWZJ.dom.els;
-  var PAGE_TITLES = {
-    history: '历史会话',
-    gateway: '网关状态',
-    settings: '设置',
-    about: '关于'
-  };
+  var Y=YWZJ;
 
-  window.YWZJ.pages.show = function (name) {
-    if (name === 'chat') { els.subpage.classList.remove('show'); return; }
-    els.subTitle.textContent = PAGE_TITLES[name] || name;
-    els.subContent.innerHTML = '<div class="empty">加载中…</div>';
-    els.subpage.classList.add('show');
-    if (name === 'history') window.YWZJ.pages.renderHistory();
-    else if (name === 'gateway') window.YWZJ.pages.renderGateway();
-    else if (name === 'settings') window.YWZJ.pages.renderSettings();
-    else if (name === 'about') window.YWZJ.pages.renderAbout();
-  };
+  // ---- 渲染太极悬浮球 ----
+  function drawOrb(){
+    var c=Y.dom.q('#orbCanvas');
+    if(!c)return;
+    var ctx=c.getContext('2d'),w=56,h=56,cx=28,cy=28,R=24,r=12;
+    // 浅色底
+    ctx.beginPath();ctx.arc(cx,cy,R,0,Math.PI*2);ctx.fillStyle='#f0f0e8';ctx.fill();
+    // 上半深色
+    ctx.beginPath();ctx.arc(cx,cy,R,Math.PI,0);ctx.fillStyle='#1a1a1a';ctx.fill();
+    // 下凸深大半圆
+    ctx.beginPath();ctx.arc(cx,cy+R/2,r,-Math.PI/2,Math.PI/2);ctx.fillStyle='#1a1a1a';ctx.fill();
+    // 上凹浅小半圆
+    ctx.beginPath();ctx.arc(cx,cy-R/2,r,Math.PI/2,3*Math.PI/2);ctx.fillStyle='#f0f0e8';ctx.fill();
+    // 深眼
+    ctx.beginPath();ctx.arc(cx,cy-R/2,4,0,Math.PI*2);ctx.fillStyle='#1a1a1a';ctx.fill();
+    // 浅眼
+    ctx.beginPath();ctx.arc(cx,cy+R/2,4,0,Math.PI*2);ctx.fillStyle='#f0f0e8';ctx.fill();
+  }
 
-  // ========== 历史 ==========
-  window.YWZJ.pages.renderHistory = function () {
-    call('listSessions').then(function (json) {
-      var list = [];
-      try { list = JSON.parse(json || '[]'); } catch (e) {}
-      if (!list.length) {
-        els.subContent.innerHTML = '<div class="empty">还没有历史会话<br>开始一次对话吧</div>';
-        return;
-      }
-      list.sort(function (a, b) { return (b.time || 0) - (a.time || 0); });
-      els.subContent.innerHTML = '';
-      list.forEach(function (s) {
-        var d = document.createElement('div');
-        d.className = 'session-card';
-        var t = document.createElement('div');
-        t.className = 'session-card-title';
-        t.textContent = s.title || '未命名对话';
-        var m = document.createElement('div');
-        m.className = 'session-card-meta';
-        m.textContent = (s.messages ? s.messages.length : 0) + ' 条消息 · ' + window.YWZJ.pages.fmtTime(s.time);
-        d.appendChild(t);
-        d.appendChild(m);
-        d.onclick = function () { window.YWZJ.pages.openSession(s); };
-        els.subContent.appendChild(d);
+  // ---- 渲染模型列表 ----
+  function renderModels(){
+    var list=Y.dom.q('#modelList');
+    if(!list)return;
+    var models=Y.core.state.models;
+    var cur=Y.core.state.currentModel;
+    var html='';
+    for(var i=0;i<models.length;i++){
+      var m=models[i],active=m.id===cur;
+      html+='<div class="model-item'+(active?' active':'')+'" data-id="'+Y.core.esc(m.id)+'">'+
+        '<div><div>'+Y.core.esc(m.name||m.id)+'</div><div style="font-size:11px;color:var(--dim)">'+Y.core.esc(m.baseUrl)+'</div></div>'+
+        (models.length>1?'<span class="del" data-id="'+Y.core.esc(m.id)+'">✕</span>':'')+
+        '</div>';
+    }
+    list.innerHTML=html;
+    // 绑定选择
+    var items=Y.dom.qa('.model-item');
+    for(var j=0;j<items.length;j++){
+      items[j].addEventListener('click',function(e){
+        if(e.target.classList.contains('del'))return;
+        var id=this.getAttribute('data-id');
+        Y.core.state.currentModel=id;
+        Y.core.save();
+        renderModels();
+        updateBadge();
+        Y.dom.clsRm('#modelOverlay','open');
       });
-    }).catch(function () {
-      els.subContent.innerHTML = '<div class="empty">读取历史失败</div>';
+    }
+    // 绑定删除
+    var dels=Y.dom.qa('.model-item .del');
+    for(var k=0;k<dels.length;k++){
+      dels[k].addEventListener('click',function(e){
+        e.stopPropagation();
+        var id=this.getAttribute('data-id');
+        if(Y.core.removeModel(id))renderModels();
+      });
+    }
+  }
+
+  function updateBadge(){
+    var m=Y.core.getCurrentModel();
+    var b=Y.dom.q('#modelBadge');
+    if(b)b.textContent='🧠 '+(m.name||m.id);
+  }
+
+  // ---- 渲染欢迎页 ----
+  function renderWelcome(){
+    var chat=Y.dom.q('#chat');
+    if(!chat)return;
+    chat.innerHTML=
+      '<div class="empty">'+
+      '<div class="taiji-md"></div>'+
+      '<h3>永无止境</h3>'+
+      '<p>面板已就绪<br>选择「脑」开始对话</p>'+
+      '</div>';
+  }
+
+  // ---- 渲染聊天 ----
+  function renderChat(){
+    var chat=Y.dom.q('#chat');
+    if(!chat)return;
+    var s=Y.chat.cur();
+    if(!s||!s.messages||s.messages.length===0){renderWelcome();return}
+    var html='';
+    for(var i=0;i<s.messages.length;i++){
+      var m=s.messages[i],role=m.role==='user'?'user':'agent';
+      var icon=role==='agent'?'☯':'你';
+      html+='<div class="msg '+role+'">'+
+        '<div class="avatar">'+icon+'</div>'+
+        '<div class="bubble">'+Y.core.md(m.content||'')+'</div>'+
+        '</div>';
+    }
+    chat.innerHTML=html;
+    Y.dom.scrollBot();
+  }
+
+  // ---- 渲染侧边菜单 ----
+  function renderMenu(){
+    var body=Y.dom.q('#panelBody');
+    if(!body)return;
+    body.innerHTML=
+      '<div class="menu-item" onclick="YWZJ.pages.showPage(\'sessions\')"><span class="icon">💬</span><span class="label">对话历史</span><span class="arrow">›</span></div>'+
+      '<div class="menu-item" onclick="YWZJ.pages.showPage(\'settings\')"><span class="icon">⚙️</span><span class="label">设置</span><span class="arrow">›</span></div>'+
+      '<div class="menu-divider"></div>'+
+      '<div class="menu-item" onclick="YWZJ.bridge.gwStart();YWZJ.pages.showPage(\'gateway\')"><span class="icon">🔌</span><span class="label">网关诊断</span><span class="arrow">›</span></div>'+
+      '<div class="menu-item" onclick="YWZJ.pages.showPage(\'about\')"><span class="icon">☯</span><span class="label">关于</span><span class="arrow">›</span></div>';
+  }
+
+  // ---- 子页面 ----
+  function showPage(name){
+    var body=Y.dom.q('#panelBody');
+    var title=Y.dom.q('#panelTitle');
+    if(!body)return;
+    if(name==='sessions'){
+      if(title)title.textContent='对话历史';
+      body.innerHTML='<div id="sessionList" style="padding:4px"></div>';
+      Y.sessions.render();
+    }else if(name==='settings'){
+      if(title)title.textContent='设置';
+      var key=Y.bridge.getApiKeyMasked();
+      body.innerHTML=
+        '<div class="setting-group"><h4>模型配置</h4>'+
+        '<div class="setting-item"><label>当前模型</label><span class="val">'+(Y.core.getCurrentModel().name||Y.core.state.currentModel)+'</span></div>'+
+        '<div class="setting-item"><label>API Key</label><span class="val">'+(key||'未设置')+'</span></div>'+
+        '</div>'+
+        '<div class="setting-group"><h4>网关</h4>'+
+        '<div class="setting-item"><label>状态</label><span class="val" id="gwStatus">检测中…</span></div>'+
+        '<div class="setting-item"><label>操作</label><button onclick="YWZJ.bridge.gwStart()">启动网关</button></div>'+
+        '</div>'+
+        '<div class="setting-group"><h4>数据</h4>'+
+        '<div class="setting-item"><label>会话数</label><span class="val" id="sessionCount">0</span></div>'+
+        '<div class="setting-item"><label>内存</label><span class="val" id="memVal">-</span></div>'+
+        '</div>';
+      var st=Y.dom.q('#gwStatus');if(st)st.textContent=Y.bridge.status();
+      var sc=Y.dom.q('#sessionCount');if(sc)sc.textContent=Object.keys(Y.chat.get?{}:_sessions||{}).length;
+      var mv=Y.dom.q('#memVal');if(mv)mv.textContent=Y.bridge.memInfo();
+    }else if(name==='gateway'){
+      if(title)title.textContent='网关诊断';
+      body.innerHTML='<div style="padding:8px;font-size:13px;color:var(--dim);white-space:pre-wrap" id="gwDiag">'+(Y.bridge.gwInfo()||'无信息')+'</div>';
+    }else if(name==='about'){
+      if(title)title.textContent='关于';
+      body.innerHTML=
+        '<div style="padding:20px;text-align:center">'+
+        '<div style="width:60px;height:60px;border-radius:50%;margin:0 auto 16px;background:conic-gradient(from 45deg,#f0f0e8 0deg 180deg,#1a1a1a 180deg 360deg);border:2px solid var(--bronze)"></div>'+
+        '<h3 style="letter-spacing:4px;margin-bottom:8px">永无止境</h3>'+
+        '<p style="color:var(--dim);font-size:12px">v4.0.0</p>'+
+        '<p style="color:var(--dim);font-size:12px;margin-top:12px">App=面板 | OpenClaw=手 | 模型=脑</p>'+
+        '</div>';
+    }
+  }
+
+  // ---- 主入口 ----
+  function init(){
+    Y.core.load();
+    Y.chat.loadAll();
+
+    drawOrb();
+    renderModels();
+    updateBadge();
+    renderMenu();
+    renderChat();
+
+    // 绑定事件
+    bindEvents();
+
+    // 同步模型到 Native
+    var m=Y.core.getCurrentModel();
+    if(m&&m.apiKey)Y.bridge.setApiKey(m.apiKey);
+  }
+
+  function bindEvents(){
+    // 发送
+    var sendBtn=Y.dom.q('#btnSend');
+    var input=Y.dom.q('#msgInput');
+    if(sendBtn)sendBtn.addEventListener('click',function(){
+      var t=Y.dom.val('#msgInput');
+      if(t.trim())Y.chat.send(t.trim());
     });
-  };
+    if(input){
+      input.addEventListener('keydown',function(e){
+        if(e.key==='Enter'&&!e.shiftKey){
+          e.preventDefault();
+          var t=this.value.trim();
+          if(t)Y.chat.send(t);
+        }
+      });
+    }
 
-  window.YWZJ.pages.fmtTime = function (ms) {
-    if (!ms) return '';
-    var d = new Date(ms);
-    return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
-  };
+    // 菜单
+    var menuBtn=Y.dom.q('#btnMenu');
+    var overlay=Y.dom.q('#sideOverlay');
+    var closeBtn=Y.dom.q('#btnClosePanel');
+    if(menuBtn&&overlay)menuBtn.addEventListener('click',function(){Y.dom.clsToggle('#sideOverlay','open')});
+    if(closeBtn&&overlay)closeBtn.addEventListener('click',function(){Y.dom.clsRm('#sideOverlay','open')});
+    if(overlay)overlay.addEventListener('click',function(e){if(e.target===overlay)Y.dom.clsRm('#sideOverlay','open')});
 
-  window.YWZJ.pages.openSession = function (s) {
-    var state = window.YWZJ.core.state;
-    state.sessionId = s.id || Date.now().toString(36);
-    state.messages = (s.messages || []).slice();
-    els.messages.innerHTML = '';
-    els.welcome.style.display = 'none';
-    els.topTitle.textContent = s.title || '对话';
-    state.messages.forEach(function (m) {
-      window.YWZJ.chat.renderMsg(m.role === 'user' ? 'user' : 'ai', m.content);
-    });
-    els.subpage.classList.remove('show');
-  };
+    // 模型切换
+    var modelBtn=Y.dom.q('#btnModel');
+    var modelOverlay=Y.dom.q('#modelOverlay');
+    if(modelBtn&&modelOverlay)modelBtn.addEventListener('click',function(){renderModels();Y.dom.clsToggle('#modelOverlay','open')});
+    if(modelOverlay)modelOverlay.addEventListener('click',function(e){if(e.target===modelOverlay)Y.dom.clsRm('#modelOverlay','open')});
 
-  // ========== 网关 ==========
-  window.YWZJ.pages.renderGateway = function () {
-    call('gwInfo').then(function (json) {
-      var info = {};
-      try { info = JSON.parse(json || '{}'); } catch (e) {}
-      var html = '';
-
-      html += '<div class="card"><div class="card-title">连接状态</div>';
-      html += '<div style="display:flex;flex-direction:column;gap:8px;margin-top:4px;">';
-      html += window.YWZJ.pages.item('网关进程', info.proc ? '<span class="status-dot on"></span>运行中' : '<span class="status-dot off"></span>未运行');
-      html += window.YWZJ.pages.item('端口探活', info.probe ? '<span class="status-dot on"></span>正常' : '<span class="status-dot off"></span>不通');
-      html += window.YWZJ.pages.item('健康检查', info.health || '-');
-      html += window.YWZJ.pages.item('运行时', info.extracted ? '已释放' : '未释放');
-      html += window.YWZJ.pages.item('配置文件', info.hasConfig ? '存在' : '缺失');
-      html += '</div></div>';
-
-      if (info.steps) {
-        html += '<div class="card"><div class="card-title">启动诊断</div>';
-        html += '<pre class="log-pre">' + window.YWZJ.chat.formatText(info.steps) + '</pre></div>';
+    // 添加模型
+    var addBtn=Y.dom.q('#btnAddModel');
+    if(addBtn)addBtn.addEventListener('click',function(){
+      var url=Y.dom.val('#modelApiUrl');
+      var key=Y.dom.val('#modelApiKey');
+      var mid=Y.dom.val('#modelModelId');
+      if(!mid||!url)return;
+      if(Y.core.addModel({id:mid,name:mid,baseUrl:url,apiKey:key})){
+        renderModels();
+        Y.dom.val('#modelApiKey','');
       }
-
-      if (info.logTail) {
-        html += '<div class="card"><div class="card-title">日志</div>';
-        html += '<pre class="log-pre">' + window.YWZJ.chat.formatText(info.logTail) + '</pre></div>';
-      }
-
-      html += '<div style="display:flex;gap:8px;flex-wrap:wrap;">';
-      html += '<button class="btn btn-primary" onclick="__gwStart()">启动网关</button>';
-      html += '<button class="btn" onclick="__gwTest()">测试连接</button>';
-      html += '<button class="btn" onclick="__exportLog()">导出日志</button>';
-      html += '</div>';
-      html += '<div id="gwResult" style="margin-top:12px;font-size:13px;color:var(--text2);"></div>';
-
-      els.subContent.innerHTML = html;
-    }).catch(function () {
-      els.subContent.innerHTML = '<div class="empty">读取网关信息失败</div>';
     });
-  };
 
-  window.YWZJ.pages.item = function (label, val) {
-    return '<div style="display:flex;justify-content:space-between;align-items:center;font-size:14px;">' +
-      '<span style="color:var(--text2);">' + window.YWZJ.chat.formatText(label) + '</span>' +
-      '<span style="color:var(--text);font-weight:500;">' + val + '</span></div>';
-  };
-
-  window.__gwStart = function () {
-    var el = document.getElementById('gwResult');
-    if (el) el.textContent = '启动中…';
-    call('gwStart').then(function (r) {
-      if (el) el.textContent = String(r);
-      setTimeout(function () { window.YWZJ.pages.renderGateway(); }, 2000);
-    }).catch(function (e) {
-      if (el) el.textContent = '失败：' + (e && e.message ? e.message : String(e));
+    // 新对话
+    var newBtn=Y.dom.q('#btnNewChat');
+    if(newBtn)newBtn.addEventListener('click',function(){
+      var s=Y.chat.create();
+      Y.chat.switchTo(s.id);
+      Y.dom.clsRm('#sideOverlay','open');
     });
-  };
 
-  window.__gwTest = function () {
-    var el = document.getElementById('gwResult');
-    if (el) el.textContent = '测试中…';
-    call('gwTest').then(function (r) { if (el) el.textContent = String(r); })
-      .catch(function (e) { if (el) el.textContent = '失败：' + (e && e.message ? e.message : String(e)); });
-  };
+    // 悬浮球拖拽
+    setupOrb();
+  }
 
-  window.__exportLog = function () {
-    call('exportLog').then(function (r) { alert('日志已导出：' + String(r)); })
-      .catch(function (e) { alert('导出失败：' + (e && e.message ? e.message : String(e)); });
-  };
+  function setupOrb(){
+    var orb=Y.dom.q('#orb');
+    if(!orb)return;
+    var dragging=false,ox,oy;
+    orb.addEventListener('touchstart',function(e){
+      dragging=true;var t=e.touches[0];ox=t.clientX-orb.offsetLeft;oy=t.clientY-orb.offsetTop;
+    },{passive:true});
+    orb.addEventListener('touchmove',function(e){
+      if(!dragging)return;var t=e.touches[0];
+      orb.style.left=(t.clientX-ox)+'px';orb.style.top=(t.clientY-oy)+'px';
+      orb.style.right='auto';orb.style.bottom='auto';
+    },{passive:true});
+    orb.addEventListener('touchend',function(){dragging=false});
+    orb.addEventListener('click',function(){Y.dom.clsToggle('#sideOverlay','open')});
+  }
 
-  // ========== 设置 ==========
-  window.YWZJ.pages.renderSettings = function () {
-    call('getApiKeyMasked').then(function (masked) {
-      masked = String(masked || '');
-      var html = '';
-      html += '<div class="card"><div class="card-title">StepFun API Key</div>';
-      html += '<div class="card-desc">填入你的 StepFun API Key 以启用云端 AI 能力</div>';
-      html += '<input id="apiKeyInput" class="api-input" type="text" placeholder="sk-..." value="' + window.YWZJ.chat.formatText(masked) + '">';
-      html += '<button class="btn btn-primary" style="width:100%;" onclick="__saveKey()">保存 Key</button>';
-      html += '</div>';
+  YWZJ.pages={init:init,renderChat:renderChat,renderSessions:Y.sessions.render,showPage:showPage};
 
-      html += '<div class="card"><div class="card-title">关于</div>';
-      html += '<div class="card-desc">永无止境 v3.9.0<br>OpenClaw 网关 + StepFun 云端大脑<br>包名 com.xundao.yongwuzhijing<br>内嵌端口 18800</div>';
-      html += '</div>';
-
-      els.subContent.innerHTML = html;
-    }).catch(function () {
-      els.subContent.innerHTML = '<div class="empty">读取设置失败</div>';
-    });
-  };
-
-  window.__saveKey = function () {
-    var input = document.getElementById('apiKeyInput');
-    if (!input) return;
-    var key = input.value.trim();
-    if (!key || key.indexOf('…') > 0) { alert('请输入完整的 API Key'); return; }
-    call('setApiKey', key).then(function (r) { alert(String(r)); })
-      .catch(function (e) { alert('保存失败：' + (e && e.message ? e.message : String(e))); });
-  };
-
-  // ========== 关于 ==========
-  window.YWZJ.pages.renderAbout = function () {
-    els.subContent.innerHTML = '';
-    els.subContent.appendChild(window.YWZJ.pages.makeCard('永无止境', 'v3.9.0', 'OpenClaw 网关 + StepFun 云端大脑'));
-    els.subContent.appendChild(window.YWZJ.pages.makeCard('架构', 'App = 面板', 'OpenClaw = 手 · StepFun API = 脑'));
-    els.subContent.appendChild(window.YWZJ.pages.makeCard('包名', 'com.xundao.yongwuzhijing', '内嵌网关端口 18800'));
-    els.subContent.appendChild(window.YWZJ.pages.makeCard('能力', '文件 / 命令 / 浏览器 / 记忆 / 定时', '通过 OpenClaw agent 路径调用'));
-  };
-
-  window.YWZJ.pages.makeCard = function (title, desc, sub) {
-    var c = document.createElement('div');
-    c.className = 'card';
-    var t = document.createElement('div');
-    t.className = 'card-title';
-    t.textContent = title;
-    c.appendChild(t);
-    if (desc) { var d = document.createElement('div'); d.className = 'card-desc'; d.textContent = desc; c.appendChild(d); }
-    if (sub) { var s = document.createElement('div'); s.className = 'card-desc'; s.style.fontSize = '12px'; s.style.color = 'var(--text3)'; s.textContent = sub; c.appendChild(s); }
-    return c;
-  };
-
-  function pad(n) { return n < 10 ? '0' + n : '' + n; }
-}());
+})(window.YWZJ||(window.YWZJ={}));

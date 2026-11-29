@@ -1,25 +1,60 @@
-/* 永无止境 — 模块：core
- * 全局状态与配置常量
+/**
+ * core.js — YWZJ 核心工具层
+ * 命名空间注入点
  */
-(function () {
+(function(YWZJ){
   'use strict';
-  if (window.YWZJ && window.YWZJ.core) return;
-  (window.YWZJ = window.YWZJ || {}).core = {};
 
-  window.YWZJ.core.state = {
-    messages: [],
-    busy: false,
-    agentReady: false,
-    sessionId: Date.now().toString(36),
-    pending: false
+  // ---- 工具函数 ----
+  function id(){return 'm'+Math.random().toString(36).slice(2,9)+Date.now().toString(36)}
+  function esc(s){var d=document.createElement('div');d.appendChild(document.createTextNode(s||''));return d.innerHTML}
+  function md(s){
+    s=s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    s=s.replace(/```(\w*)\n([\s\S]*?)```/g,function(_,l,c){return '<pre><code>'+(l?('<span class="lang">'+esc(l)+'</span>'):'')+esc(c)+'</code></pre>'});
+    s=s.replace(/`([^`]+)`/g,'<code>$1</code>');
+    s=s.replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>');
+    s=s.replace(/\*(.+?)\*/g,'<em>$1</em>');
+    s=s.replace(/\n/g,'<br>');
+    return s;
+  }
+
+  // ---- 状态 ----
+  var state={
+    models:[{id:'step-3.7-flash',name:'StepFun step-3.7-flash',baseUrl:'https://api.stepfun.com/v1',apiKey:''}],
+    currentModel:'step-3.7-flash',
+    busy:false
   };
 
-  window.YWZJ.core.SUGGESTIONS = [
-    '今天天气怎么样？',
-    '帮我写一段 Python 代码',
-    '解释一下什么是量子计算',
-    '给我讲个有趣的历史故事'
-  ];
+  // ---- 存储 ----
+  function save(){
+    try{localStorage.setItem('ywzj_models',JSON.stringify(state.models))}catch(e){}
+    try{localStorage.setItem('ywzj_cur',state.currentModel)}catch(e){}
+  }
+  function load(){
+    try{var m=localStorage.getItem('ywzj_models');if(m)state.models=JSON.parse(m)||state.models}catch(e){}
+    try{var c=localStorage.getItem('ywzj_cur');if(c)state.currentModel=c}catch(e){}
+  }
 
-  window.YWZJ.core.DEFAULT_MODEL = 'step-3.7-flash';
-}());
+  // ---- 模型操作 ----
+  function addModel(m){
+    if(!m.id||!m.baseUrl)return false;
+    for(var i=0;i<state.models.length;i++){if(state.models[i].id===m.id)return false}
+    state.models.push(m);
+    save();return true;
+  }
+  function removeModel(id){
+    if(state.models.length<=1)return false;
+    state.models=state.models.filter(function(m){return m.id!==id});
+    if(state.currentModel===id)state.currentModel=state.models[0].id;
+    save();return true;
+  }
+  function getCurrentModel(){
+    for(var i=0;i<state.models.length;i++){if(state.models[i].id===state.currentModel)return state.models[i]}
+    return state.models[0];
+  }
+
+  // ---- 导出 ----
+  YWZJ.core={id:id,esc:esc,md:md,state:state,save:save,load:load,
+    addModel:addModel,removeModel:removeModel,getCurrentModel:getCurrentModel};
+
+})(window.YWZJ||(window.YWZJ={}));

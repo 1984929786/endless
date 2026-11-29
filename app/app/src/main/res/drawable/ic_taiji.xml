@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 外圈玄黑底 -->
+    <path
+        android:fillColor="#0d0f13"
+        android:pathData="M54,0a54,54 0 1,0 1,0z" />
+
+    <!-- 太极浅色底圆 -->
+    <path
+        android:fillColor="#f0f0e8"
+        android:pathData="M54,8a46,46 0 1,0 1,0z" />
+
+    <!-- 上半深色半圆 -->
+    <path
+        android:fillColor="#1a1a1a"
+        android:pathData="M8,54a46,46 0 0,1 92,0a46,46 0 0,1 -92,0z"
+        android:fillType="evenOdd" />
+
+    <!-- 下凸大半圆（深色鱼身下半） -->
+    <path
+        android:fillColor="#1a1a1a"
+        android:pathData="M54,54a23,23 0 0,1 0,46a23,23 0 0,1 0,-46z"
+        android:fillType="evenOdd" />
+
+    <!-- 上凹小半圆（浅色鱼眼上半，切出深色区的浅眼） -->
+    <path
+        android:fillColor="#f0f0e8"
+        android:pathData="M54,54a23,23 0 0,0 0,-46a23,23 0 0,0 0,46z"
+        android:fillType="evenOdd" />
+
+    <!-- 深色鱼眼（在浅色鱼头上） -->
+    <path
+        android:fillColor="#1a1a1a"
+        android:pathData="M54,81a6,6 0 1,0 0.1,0a6,6 0 1,0 -0.1,0z" />
+
+    <!-- 浅色鱼眼（在深色鱼头上） -->
+    <path
+        android:fillColor="#f0f0e8"
+        android:pathData="M54,27a6,6 0 1,0 0.1,0a6,6 0 1,0 -0.1,0z" />
+
+    <!-- 青铜色外环（装饰） -->
+    <path
+        android:fillColor="#cd7f32"
+        android:pathData="M54,2a52,52 0 1,0 1,0a52,52 0 1,0 -1,0z"
+        android:fillType="evenOdd" />
+
+    <!-- 青铜环内遮（形成环状） -->
+    <path
+        android:fillColor="#0d0f13"
+        android:pathData="M54,8a46,46 0 1,0 1,0a46,46 0 1,0 -1,0z"
+        android:fillType="evenOdd" />
+
+</vector>

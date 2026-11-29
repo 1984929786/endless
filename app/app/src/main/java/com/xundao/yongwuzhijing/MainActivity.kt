@@ -1,6 +1,8 @@
 package com.xundao.yongwuzhijing
 
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.webkit.ConsoleMessage
@@ -9,92 +11,95 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.appcompat.app.AppCompatActivity
 
+/**
+ * 主 Activity：太极启动页 → WebView 主界面
+ */
 class MainActivity : AppCompatActivity() {
 
     private lateinit var web: WebView
     private lateinit var native: NativeBridge
-    private lateinit var gw: GatewayLauncher
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         Boot.trace(applicationContext, "MainActivity.onCreate 入口")
         CrashCatcher.install(applicationContext)
+        CrashCatcher.init(applicationContext)
         CrashCatcher.stage("onCreate 开始")
-
-        Boot.trace(applicationContext, "super.onCreate 之前")
         super.onCreate(savedInstanceState)
-        Boot.trace(applicationContext, "super.onCreate 之后")
+        Boot.trace(applicationContext, "super.onCreate 完成")
 
         try {
-            Boot.trace(applicationContext, "创建 NativeBridge")
             native = NativeBridge(applicationContext)
-            Boot.trace(applicationContext, "创建 GatewayLauncher")
-            gw = GatewayLauncher.get(applicationContext)
+            Boot.trace(applicationContext, "NativeBridge 创建完成")
 
-            // 网关在后台线程启动
+            // 后台启动网关
             Thread({
                 try {
                     val t0 = System.currentTimeMillis()
-                    val ok = gw.start()
+                    val ok = GatewayLauncher.get(applicationContext).start()
                     val ms = System.currentTimeMillis() - t0
-                    Boot.trace(applicationContext, "内嵌网关启动结果=$ok 耗时=${ms}ms")
+                    Boot.trace(applicationContext, "网关启动=$ok 耗时=${ms}ms")
                     if (ok) {
-                        val cfg = java.io.File(applicationContext.filesDir, "openclaw/home/openclaw.json")
-                        val gotToken = AgentClient.loadToken(cfg)
-                        Boot.trace(applicationContext, "网关 token 读取结果=$gotToken | ${gw.diag()}")
-                    } else {
-                        Boot.trace(applicationContext, "网关启动失败: ${gw.lastError()} | ${gw.diag()}")
+                        AgentClient.loadToken(File(applicationContext.filesDir, "openclaw/home/openclaw.json"))
                     }
                 } catch (t: Throwable) {
-                    Boot.trace(applicationContext, "网关启动异常: ${t.javaClass.simpleName}: ${t.message}")
+                    Boot.trace(applicationContext, "网关启动异常: ${t.message}")
                 }
             }, "gateway-boot").start()
 
-            Boot.trace(applicationContext, "创建 WebView")
+            // 启动前台服务
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(Intent(this, GatewayService::class.java))
+            } else {
+                startService(Intent(this, GatewayService::class.java))
+            }
 
-            window.decorView.post { gw.requestIgnoreBatteryOptimizations(this) }
+            // 创建 WebView
             web = WebView(this)
+            setupWebView(web)
             setContentView(web)
 
-            web.settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                allowFileAccess = true
-                allowContentAccess = true
-                loadWithOverviewMode = true
-                useWideViewPort = true
-                textZoom = 100
-                mediaPlaybackRequiresUserGesture = false
-            }
-
-            web.setBackgroundColor(0xFF0d0f13.toInt())
-            web.isVerticalScrollBarEnabled = false
-            web.overScrollMode = WebView.OVER_SCROLL_NEVER
-
-            web.addJavascriptInterface(native, "Native")
-
-            web.webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    Log.i(TAG, "页面加载完成 $url")
-                    CrashCatcher.stage("页面加载完成")
-                }
-            }
-
-            web.webChromeClient = object : WebChromeClient() {
-                override fun onConsoleMessage(m: ConsoleMessage): Boolean {
-                    Log.i(TAG, "[JS] ${m.message()} @${m.lineNumber()}")
-                    return true
-                }
-            }
-
-            web.loadUrl("file:///android_asset/ui/index.html")
-            Boot.trace(applicationContext, "已加载 HTML")
+            // 加载太极启动页
+            web.loadUrl("file:///android_asset/ui/splash.html")
+            Boot.trace(applicationContext, "已加载启动页")
             CrashCatcher.stage("onCreate 完成")
 
         } catch (t: Throwable) {
             Log.e(TAG, "onCreate 失败", t)
             CrashCatcher.stage("onCreate 失败: ${t.message}")
             finish()
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun setupWebView(wv: WebView) {
+        wv.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = true
+            allowContentAccess = true
+            loadWithOverviewMode = true
+            useWideViewPort = true
+            textZoom = 100
+            mediaPlaybackRequiresUserGesture = false
+        }
+        wv.setBackgroundColor(0xFF0d0f13.toInt())
+        wv.isVerticalScrollBarEnabled = false
+        wv.overScrollMode = WebView.OVER_SCROLL_NEVER
+        wv.addJavascriptInterface(native, "Native")
+
+        wv.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                Log.i(TAG, "页面加载完成 $url")
+                CrashCatcher.stage("页面加载完成: $url")
+            }
+        }
+
+        wv.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+                Log.i(TAG, "[JS] ${m.message()} @${m.lineNumber()}")
+                return true
+            }
         }
     }
 
@@ -107,6 +112,7 @@ class MainActivity : AppCompatActivity() {
         } catch (t: Throwable) {
             Log.w(TAG, "清理异常", t)
         }
+        GatewayLauncher.get(applicationContext).stop()
         super.onDestroy()
     }
 
@@ -131,7 +137,5 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    companion object {
-        private const val TAG = "YWZJ"
-    }
+    companion object { private const val TAG = "YWZJ" }
 }

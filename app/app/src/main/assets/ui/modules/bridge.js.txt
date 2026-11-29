@@ -1,25 +1,48 @@
-/* 永无止境 — 模块：bridge
- * Native 桥接调用封装
+/**
+ * bridge.js — Native 调用层
  */
-(function () {
+(function(YWZJ){
   'use strict';
-  if (window.YWZJ && window.YWZJ.bridge) return;
-  (window.YWZJ = window.YWZJ || {}).bridge = {};
 
-  var N = window.Native || null;
-  function call(fn) {
-    if (!N || typeof N[fn] !== 'function') return Promise.reject(new Error('原生接口不可用: ' + fn));
-    try {
-      var r;
-      var n = arguments.length;
-      if (n <= 1) r = N[fn]();
-      else if (n === 2) r = N[fn](arguments[1]);
-      else if (n === 3) r = N[fn](arguments[1], arguments[2]);
-      else if (n === 4) r = N[fn](arguments[1], arguments[2], arguments[3]);
-      else r = N[fn](arguments[1], arguments[2], arguments[3], arguments[4]);
-      return Promise.resolve(r);
-    } catch (e) { return Promise.reject(e); }
+  var _native=window.Native;
+  var _handlers={};
+
+  function call(method,args){
+    try{
+      if(!_native)return null;
+      var a=args||'';
+      if(typeof a==='object')a=JSON.stringify(a);
+      return _native[method](a);
+    }catch(e){return null}
   }
 
-  window.YWZJ.bridge.call = call;
-}());
+  function on(name,fn){_handlers[name]=fn}
+  function fire(name,data){if(_handlers[name])_handlers[name](data)}
+
+  YWZJ.bridge={
+    call:call,
+    on:on,
+    fire:fire,
+    enterMain:function(){call('enterMain')},
+    appVersion:function(){return call('appVersion')||'4.0.0'},
+    status:function(){return call('status')||'offline'},
+    mode:function(){return call('mode')||'local'},
+    gwInfo:function(){var r=call('gwInfo');return r?JSON.parse(r):{}},
+    gwStart:function(){return call('gwStart')||''},
+    gwTest:function(){return call('gwTest')||''},
+    getApiKeyMasked:function(){return call('getApiKeyMasked')||''},
+    setApiKey:function(k){return call('setApiKey',k)||''},
+    diag:function(){return call('diag')||''},
+    netTest:function(){return call('netTest')||''},
+    crashLog:function(){return call('crashLog')||''},
+    exportLog:function(){return call('exportLog')||''},
+    exportCrash:function(){return call('exportCrash')||''},
+    lastStage:function(){return call('lastStage')||''},
+    memInfo:function(){return call('memInfo')||''},
+    modelInfo:function(){var r=call('modelInfo');return r?JSON.parse(r):{}},
+    saveSession:function(id,json){return call('saveSession',[id,json])},
+    listSessions:function(){var r=call('listSessions');return r?JSON.parse(r):[]},
+    clearSessions:function(){return call('clearSessions')||''}
+  };
+
+})(window.YWZJ||(window.YWZJ={}));

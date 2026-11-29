@@ -1,33 +1,24 @@
-/* 永无止境 — 模块：dom
- * DOM 元素缓存
+/**
+ * dom.js — DOM 查询与操作
  */
-(function () {
+(function(YWZJ){
   'use strict';
-  if (window.YWZJ && window.YWZJ.dom) return;
-  (window.YWZJ = window.YWZJ || {}).dom = {};
 
-  window.YWZJ.dom.els = {
-    bootPage: document.getElementById('boot'),
-    mainPage: document.getElementById('main'),
-    bootStatus: document.getElementById('bootStatus'),
-    bootBar: document.getElementById('bootBar'),
-    bootRetry: document.getElementById('bootRetry'),
-    bootSkip: document.getElementById('bootSkip'),
-    chat: document.getElementById('chat'),
-    messages: document.getElementById('messages'),
-    welcome: document.getElementById('welcome'),
-    input: document.getElementById('input'),
-    btnSend: document.getElementById('btnSend'),
-    topTitle: document.getElementById('topTitle'),
-    drawer: document.getElementById('drawer'),
-    drawerMask: document.getElementById('drawerMask'),
-    subpage: document.getElementById('subpage'),
-    subTitle: document.getElementById('subTitle'),
-    subContent: document.getElementById('subContent'),
-    modelBadge: document.getElementById('modelBadge'),
-    btnMenu: document.getElementById('btnMenu'),
-    btnNew: document.getElementById('btnNew'),
-    btnBack: document.getElementById('btnBack'),
-    suggestions: function () { return document.getElementById('suggestions'); }
-  };
-}());
+  function q(sel){return document.querySelector(sel)}
+  function qa(sel){return document.querySelectorAll(sel)}
+  function show(id){var e=q('#'+id);if(e)e.style.display=''}
+  function hide(id){var e=q('#'+id);if(e)e.style.display='none'}
+  function toggle(id){var e=q('#'+id);if(e)e.style.display=e.style.display==='none'?'':'none'}
+  function html(id,h){var e=q('#'+id);if(e)e.innerHTML=h}
+  function val(id,v){var e=q('#'+id);if(e){if(arguments.length>1)e.value=v;return e.value}}
+  function text(id,t){var e=q('#'+id);if(e)e.textContent=t}
+  function clsAdd(id,c){var e=q('#'+id);if(e)e.classList.add(c)}
+  function clsRm(id,c){var e=q('#'+id);if(e)e.classList.remove(c)}
+  function clsToggle(id,c){var e=q('#'+id);if(e)e.classList.toggle(c)}
+  function on(sel,ev,fn){var es=qa(sel);for(var i=0;i<es.length;i++)es[i].addEventListener(ev,fn)}
+  function scrollBot(){var c=q('#chat');if(c)c.scrollTop=c.scrollHeight}
+
+  YWZJ.dom={q:q,qa:qa,show:show,hide:hide,toggle:toggle,html:html,val:val,text:text,
+    clsAdd:clsAdd,clsRm:clsRm,clsToggle:clsToggle,on:on,scrollBot:scrollBot};
+
+})(window.YWZJ||(window.YWZJ={}));
