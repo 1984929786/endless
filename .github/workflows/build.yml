@@ -68,7 +68,11 @@ jobs:
       - name: 校验源码（不通过就不打包）
         run: |
           set -euo pipefail
-          node --version
+          ls -la app/src/main/java/com/xundao/yongwuzhijing/ | head -20
+          echo "--- manifest exists?"
+          test -f app/src/main/AndroidManifest.xml || { echo "FATAL: manifest missing"; exit 1; }
+          echo "--- node_modules acorn:"
+          ls node_modules/acorn/package.json && node -e "require('acorn');console.log('acorn OK')"
           # Kotlin：括号平衡 / 字符串闭合 / 块注释嵌套
           node ci/check_kt.js app/src/main/java/com/xundao/yongwuzhijing
           # 资源：图标别名 / 壁纸 / UI 每个按钮在原生侧有实现
