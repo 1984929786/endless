@@ -1,7 +1,7 @@
 /**
- * orb.js — 悬浮球
- *  - 外圈青铜环持续旋转（canvas 主动画，不是滤镜）
- *  - 中间太极随网关状态呼吸：就绪=金铜，启动中=琥珀闪，停=灰
+ * orb.js — 悬浮球（太极八卦，持续缓慢旋转）
+ *  - 完整八卦八象 + 太极，整体匀速慢转
+ *  - 网关状态决定配色：就绪=青铜，启动中=琥珀，停=灰
  *  - 可拖动换边；轻点打开「脑」
  */
 (function () {
@@ -13,9 +13,9 @@
   var dragging = false, moved = false, sx = 0, sy = 0, ox = 0, oy = 0;
 
   var COLORS = {
-    on: { ring: '205,127,50', fish: '#f0f0e8', fishDark: '#1a1a1a' },
-    wait: { ring: '251,191,36', fish: '#f5e6c8', fishDark: '#2a2013' },
-    off: { ring: '120,130,145', fish: '#c9ced6', fishDark: '#2b3038' }
+    on: { ring: '205,127,50', fish: '#f4f2e8', fishDark: '#141414', lit: '#E8DCC4' },
+    wait: { ring: '251,191,36', fish: '#f8ecd2', fishDark: '#2a2013', lit: '#f7e3b8' },
+    off: { ring: '120,130,145', fish: '#cdd2da', fishDark: '#2b3038', lit: '#aeb6c2' }
   };
 
   function stateKey() {
@@ -24,63 +24,106 @@
     return 'off';
   }
 
+  /* 画一个爻段（沿切向的横条） */
+  function bar(cx, cy, ux, uy, tx, ty, rMid, along, halfL, halfT) {
+    var px = cx + ux * rMid + tx * along, py = cy + uy * rMid + ty * along;
+    ctx.beginPath();
+    ctx.moveTo(px + tx * -halfL + ux * -halfT, py + ty * -halfL + uy * -halfT);
+    ctx.lineTo(px + tx * halfL + ux * -halfT, py + ty * halfL + uy * -halfT);
+    ctx.lineTo(px + tx * halfL + ux * halfT, py + ty * halfL + uy * halfT);
+    ctx.lineTo(px + tx * -halfL + ux * halfT, py + ty * -halfL + uy * halfT);
+    ctx.closePath(); ctx.fill();
+  }
+
   function draw() {
     if (!ctx) return;
-    var W = cvs.width, c = W / 2, R = c * 0.86;
+    var W = cvs.width, c = W / 2;
     ctx.clearRect(0, 0, W, W);
     var st = COLORS[stateKey()];
-    var breath = stateKey() === 'off' ? 0.35 : 0.6 + 0.4 * Math.abs(Math.sin(t / 60));
+    var R = c * 0.94;
 
-    // 底盘
-    var g = ctx.createRadialGradient(c * 0.8, c * 0.75, 4, c, c, R);
-    g.addColorStop(0, 'rgba(40,34,26,' + (0.9 * breath + 0.1) + ')');
-    g.addColorStop(1, 'rgba(12,14,18,0.95)');
+    // 底盘（暗色玻璃圆）
+    var g = ctx.createRadialGradient(c * 0.78, c * 0.72, 2, c, c, R);
+    g.addColorStop(0, 'rgba(46,38,28,.96)');
+    g.addColorStop(1, 'rgba(10,12,16,.98)');
     ctx.fillStyle = g;
     ctx.beginPath(); ctx.arc(c, c, R, 0, Math.PI * 2); ctx.fill();
 
-    // 外圈旋转弧
+    // 整体旋转：八卦 + 太极一起慢转
     ctx.save();
     ctx.translate(c, c);
     ctx.rotate(ang);
-    ctx.strokeStyle = 'rgba(' + st.ring + ',0.9)';
-    ctx.lineWidth = W * 0.035;
-    ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.arc(0, 0, R * 0.93, 0, Math.PI * 0.62); ctx.stroke();
-    ctx.strokeStyle = 'rgba(' + st.ring + ',0.45)';
-    ctx.beginPath(); ctx.arc(0, 0, R * 0.93, Math.PI, Math.PI * 1.32); ctx.stroke();
-    ctx.restore();
 
-    // 太极（反方向慢转）
-    ctx.save();
-    ctx.translate(c, c);
-    ctx.rotate(-ang * 0.45);
-    var r = R * 0.5;
-    ctx.fillStyle = st.fish; ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+    var rOut = R * 0.80, rIn = R * 0.60;
+
+    // 外环
+    ctx.strokeStyle = 'rgba(' + st.ring + ',.95)';
+    ctx.lineWidth = R * 0.075;
+    ctx.beginPath(); ctx.arc(0, 0, rOut, 0, Math.PI * 2); ctx.stroke();
+
+    // 八卦爻线
+    var gua = [
+      [-90, [1, 1, 1]], [-45, [1, 1, 0]], [0, [1, 0, 1]], [45, [0, 0, 1]],
+      [90, [0, 0, 0]], [135, [0, 1, 1]], [180, [0, 1, 0]], [-135, [1, 0, 0]]
+    ];
+    var step = (rOut - rIn) / 3.4;
+    ctx.fillStyle = st.lit;
+    for (var i = 0; i < gua.length; i++) {
+      var a = gua[i][0] * Math.PI / 180, lines = gua[i][1];
+      var ux = Math.cos(a), uy = Math.sin(a), tx = -uy, ty = ux;
+      for (var j = 0; j < 3; j++) {
+        var rMid = rIn + step * (j + 0.5) + R * 0.03;
+        var halfL = R * 0.098, halfT = R * 0.016;
+        if (lines[j]) {
+          bar(0, 0, ux, uy, tx, ty, rMid, 0, halfL, halfT);
+        } else {
+          bar(0, 0, ux, uy, tx, ty, rMid, -R * 0.055, R * 0.036, halfT);
+          bar(0, 0, ux, uy, tx, ty, rMid, R * 0.055, R * 0.036, halfT);
+        }
+      }
+    }
+
+    // 内环
+    ctx.strokeStyle = 'rgba(' + st.ring + ',.95)';
+    ctx.lineWidth = R * 0.055;
+    ctx.beginPath(); ctx.arc(0, 0, rIn, 0, Math.PI * 2); ctx.stroke();
+
+    // 太极
+    var r = rIn * 0.90;
+    ctx.fillStyle = st.fish;
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+
     ctx.fillStyle = st.fishDark;
-    ctx.beginPath(); ctx.arc(0, 0, r, Math.PI, Math.PI * 2, false); ctx.fill();
+    ctx.beginPath(); ctx.arc(0, 0, r, Math.PI / 2, Math.PI * 1.5, false); ctx.fill();
     ctx.beginPath(); ctx.arc(0, -r / 2, r / 2, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = st.fish; ctx.beginPath(); ctx.arc(0, r / 2, r / 2, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = st.fishDark; ctx.beginPath(); ctx.arc(0, -r / 2, r / 5.5, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = st.fish; ctx.beginPath(); ctx.arc(0, r / 2, r / 5.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = st.fish;
+    ctx.beginPath(); ctx.arc(0, r / 2, r / 2, 0, Math.PI * 2); ctx.fill();
+
+    // 鱼眼
+    ctx.fillStyle = st.fish;
+    ctx.beginPath(); ctx.arc(0, -r / 2, r / 6.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = st.fishDark;
+    ctx.beginPath(); ctx.arc(0, r / 2, r / 6.5, 0, Math.PI * 2); ctx.fill();
+
     ctx.restore();
 
-    // 边框
-    ctx.strokeStyle = 'rgba(' + st.ring + ',0.8)';
+    // 外描边
+    ctx.strokeStyle = 'rgba(' + st.ring + ',.85)';
     ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(c, c, R, 0, Math.PI * 2); ctx.stroke();
   }
 
   var raf = null;
   function loop() {
-    ang += 0.018;
+    ang += 0.012;   // 缓慢匀速
     t += 1;
     draw();
     raf = requestAnimationFrame(loop);
   }
 
   function setPos(x, y) {
-    x = Math.max(4, Math.min(window.innerWidth - 60, x));
-    y = Math.max(60, Math.min(window.innerHeight - 60, y));
+    x = Math.max(4, Math.min(window.innerWidth - 68, x));
+    y = Math.max(60, Math.min(window.innerHeight - 68, y));
     host.style.right = 'auto';
     host.style.bottom = 'auto';
     host.style.left = x + 'px';
@@ -90,8 +133,8 @@
   function init() {
     host = C.$('#orb');
     cvs = C.$('#orbC');
+    if (!host || !cvs) return;
     ctx = cvs.getContext('2d');
-    // 恢复上次位置
     try {
       var saved = JSON.parse(localStorage.getItem('ywzj_orb_pos') || 'null');
       if (saved) setPos(saved.x, saved.y);
@@ -111,7 +154,7 @@
       if (!dragging) return;
       var t0 = e.touches[0];
       var dx = t0.clientX - sx, dy = t0.clientY - sy;
-      if (Math.abs(dx) + Math.abs(dy) > 6) moved = true;
+      if (Math.abs(dx) > 6 || Math.abs(dy) > 6) moved = true;
       setPos(ox + dx, oy + dy);
       e.preventDefault();
     }, { passive: false });
@@ -119,14 +162,18 @@
     host.addEventListener('touchend', function () {
       if (!dragging) return;
       dragging = false;
-      var rect = host.getBoundingClientRect();
-      try { localStorage.setItem('ywzj_orb_pos', JSON.stringify({ x: rect.left, y: rect.top })); } catch (e) { }
-      if (!moved) Y.pages.openBrain();
+      if (!moved) {
+        try { Y.pages.openBrain(); } catch (e) { }
+      } else {
+        var rect = host.getBoundingClientRect();
+        try { localStorage.setItem('ywzj_orb_pos', JSON.stringify({ x: rect.left, y: rect.top })); } catch (e) { }
+      }
     });
 
-    host.addEventListener('click', function (e) {
-      // 桌面上没有 touch 时兜底
-      if (!('ontouchstart' in window) && !moved) Y.pages.openBrain();
+    // 桌面端点击
+    host.addEventListener('click', function () {
+      if (!moved) { try { Y.pages.openBrain(); } catch (e) { } }
+      moved = false;
     });
   }
 

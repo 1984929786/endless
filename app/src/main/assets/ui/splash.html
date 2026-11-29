@@ -8,143 +8,249 @@
   html,body{height:100%;margin:0;background:#0d0f13;overflow:hidden;
     font-family:-apple-system,system-ui,'Noto Sans SC',sans-serif;
     -webkit-tap-highlight-color:transparent}
-  #stage{position:fixed;inset:0;display:flex;flex-direction:column;
-    align-items:center;justify-content:center;overflow:hidden;
+  #stage{position:fixed;inset:0;overflow:hidden;
     background:radial-gradient(circle at 50% 45%,#1d1710 0%,#0d0f13 58%,#06070a 100%)}
 
-  /* 背景星尘 */
-  #dust{position:absolute;inset:0;pointer-events:none;opacity:.55}
+  /* 石壁质感 */
+  #wall{position:absolute;inset:0;opacity:.35;pointer-events:none}
 
-  /* 太极主视觉 */
-  #wrap{position:relative;width:min(58vw,300px);aspect-ratio:1/1;z-index:4}
-  #taiji{position:absolute;inset:0;will-change:transform;
-    animation:spin 4.4s linear infinite;
-    filter:drop-shadow(0 0 26px rgba(205,127,50,.55)) drop-shadow(0 0 60px rgba(205,127,50,.22))}
-  #taiji canvas{width:100%;height:100%;display:block}
+  /* 门内的太极（门开后才看清） */
+  #inner{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:min(56vw,300px);aspect-ratio:1/1;z-index:1;
+    filter:drop-shadow(0 0 34px rgba(255,196,110,.85)) drop-shadow(0 0 90px rgba(205,127,50,.45))}
+  #inner canvas{width:100%;height:100%;display:block;animation:spin 5.2s linear infinite}
   @keyframes spin{to{transform:rotate(360deg)}}
 
-  /* 旋转更快 + 放大后淡出，营造「开门」错觉 */
-  #stage.enter #taiji{animation:spin 1.05s linear infinite, zoomOut 1.35s .1s cubic-bezier(.4,0,.6,1) forwards}
-  @keyframes zoomOut{
-    0%{transform:scale(1);opacity:1}
-    55%{transform:scale(1.35);opacity:1}
-    100%{transform:scale(2.6);opacity:0}
-  }
+  /* 门缝里的光 */
+  #glow{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:6px;height:min(78vh,640px);z-index:3;
+    background:linear-gradient(180deg,transparent,rgba(255,214,150,.95) 22%,rgba(255,236,200,1) 50%,rgba(255,214,150,.95) 78%,transparent);
+    filter:blur(3px);box-shadow:0 0 40px 12px rgba(255,190,110,.75);
+    animation:breathe 2.4s ease-in-out infinite}
+  @keyframes breathe{0%,100%{opacity:.65;transform:translate(-50%,-50%) scaleX(1)}
+    50%{opacity:1;transform:translate(-50%,-50%) scaleX(1.5)}}
 
-  /* 四道光线向外扩散（开门的替代表现） */
-  #rays{position:absolute;width:min(58vw,300px);aspect-ratio:1/1;z-index:3;opacity:0;
-    border-radius:50%;
-    background:radial-gradient(circle,rgba(255,214,140,.85) 0%,rgba(205,127,50,.32) 34%,transparent 68%)}
-  #stage.enter #rays{animation:burst 1.9s .2s ease-out forwards}
-  @keyframes burst{
-    0%{opacity:0;transform:scale(.6)}
-    28%{opacity:.95}
-    100%{opacity:0;transform:scale(4.2)}
-  }
+  /* 两扇青铜门 */
+  .door{position:absolute;top:0;bottom:0;width:50%;z-index:5;overflow:hidden;
+    background:
+      repeating-linear-gradient(180deg,rgba(0,0,0,.22) 0 2px,transparent 2px 46px),
+      linear-gradient(180deg,#6b4a26 0%,#8a6134 18%,#7a5530 50%,#8a6134 82%,#6b4a26 100%);
+    box-shadow:inset 0 0 40px rgba(0,0,0,.6)}
+  #dl{left:0;border-right:2px solid rgba(30,18,8,.9)}
+  #dr{right:0;border-left:2px solid rgba(30,18,8,.9)}
+  .door canvas{position:absolute;inset:0;width:100%;height:100%;opacity:.92}
+  /* 门上铆钉/纹路高光 */
+  .door::after{content:'';position:absolute;inset:0;pointer-events:none;
+    background:linear-gradient(105deg,rgba(255,225,170,.16) 0%,transparent 38%,rgba(0,0,0,.18) 62%,transparent 100%)}
 
-  /* 光环 */
-  #ring{position:absolute;width:min(58vw,300px);aspect-ratio:1/1;z-index:2;
-    border:1px solid rgba(205,127,50,.28);border-radius:50%;
-    animation:pulse 3.2s ease-in-out infinite}
-  @keyframes pulse{0%,100%{transform:scale(1);opacity:.35}50%{transform:scale(1.09);opacity:.8}}
+  /* 开门：两扇向两侧滑出并轻微倾斜 */
+  #stage.open #dl{transform:translateX(-102%) rotateY(18deg);transition:transform 1.15s cubic-bezier(.55,0,.85,.6)}
+  #stage.open #dr{transform:translateX(102%) rotateY(-18deg);transition:transform 1.15s cubic-bezier(.55,0,.85,.6)}
+  #stage.open #glow{animation:none;opacity:0;transition:opacity .35s}
 
   /* 标题 */
-  #title{margin-top:9vh;z-index:5;opacity:0;
+  #title{position:absolute;left:50%;bottom:12vh;transform:translateX(-50%);
+    z-index:8;opacity:0;white-space:nowrap;
     font-size:21px;letter-spacing:13px;color:#e8d3b0;text-indent:13px;
-    text-shadow:0 0 20px rgba(205,127,50,.6);
-    animation:titleIn 1.1s .35s forwards}
-  #title small{display:block;font-size:10.5px;letter-spacing:6px;color:rgba(205,127,50,.75);
-    margin-top:10px;text-indent:6px}
-  @keyframes titleIn{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+    text-shadow:0 0 22px rgba(205,127,50,.7);
+    animation:titleIn 1s .4s forwards}
+  #title small{display:block;font-size:10.5px;letter-spacing:6px;color:rgba(205,127,50,.8);
+    margin-top:10px;text-indent:6px;text-align:center}
+  @keyframes titleIn{from{opacity:0;transform:translate(-50%,14px)}to{opacity:1;transform:translate(-50%,0)}}
 
-  /* 整体淡出 */
-  #stage.fin{animation:stageOut .5s forwards}
+  /* 结束淡出 */
+  #stage.fin{animation:stageOut .45s forwards}
   @keyframes stageOut{to{opacity:0}}
 </style>
 </head>
 <body>
 <div id="stage">
-  <canvas id="dust"></canvas>
-  <div id="rays"></div>
-  <div id="ring"></div>
-  <div id="wrap"><div id="taiji"><canvas id="tc" width="420" height="420"></canvas></div></div>
+  <canvas id="wall"></canvas>
+  <div id="inner"><canvas id="tc" width="480" height="480"></canvas></div>
+  <div id="glow"></div>
+  <div class="door" id="dl"><canvas class="mark" width="240" height="700"></canvas></div>
+  <div class="door" id="dr"><canvas class="mark" width="240" height="700"></canvas></div>
   <div id="title">永无止境<small>ENDLESS · 道</small></div>
 </div>
 <script>
 (function(){
   'use strict';
-  /* ---------- 画太极（黑鱼白鱼 + 青铜环） ---------- */
-  var tc=document.getElementById('tc'), x=tc.getContext('2d');
-  function drawTaiji(){
-    var S=420, c=S/2, R=S*0.445;
-    x.clearRect(0,0,S,S);
 
-    // 外圈青铜环（双层）
-    x.strokeStyle='rgba(205,127,50,.9)'; x.lineWidth=9;
-    x.beginPath(); x.arc(c,c,R+11,0,Math.PI*2); x.stroke();
-    x.strokeStyle='rgba(205,127,50,.28)'; x.lineWidth=3;
-    x.beginPath(); x.arc(c,c,R+26,0,Math.PI*2); x.stroke();
+  /* ============ 画太极八卦 ============ */
+  function drawBagua(ctx, S, spinBase){
+    var c=S/2, R=S*0.285;            // 太极半径（留出外面八卦环）
+    var rOut=0.468*S, rIn=0.372*S;  // 八卦环带（在两条青铜环之间）
+    ctx.clearRect(0,0,S,S);
 
-    // 白底圆（阳）
-    x.fillStyle='#F2F0E6';
-    x.beginPath(); x.arc(c,c,R,0,Math.PI*2); x.fill();
+    // 外环
+    ctx.strokeStyle='rgba(205,127,50,.95)'; ctx.lineWidth=S*0.022;
+    ctx.beginPath(); ctx.arc(c,c,rOut,0,Math.PI*2); ctx.stroke();
+    ctx.strokeStyle='rgba(205,127,50,.35)'; ctx.lineWidth=S*0.008;
+    ctx.beginPath(); ctx.arc(c,c,rOut+S*0.035,0,Math.PI*2); ctx.stroke();
 
-    // 黑鱼（阴）：右半 + 上小圆 + 下大圆
-    x.fillStyle='#141414';
-    x.beginPath(); x.arc(c,c,R,-Math.PI/2,Math.PI/2,false); x.fill();
-    x.beginPath(); x.arc(c,c-R/2,R/2,0,Math.PI*2); x.fill();
-    x.beginPath(); x.arc(c,c+R/2,R/2,0,Math.PI*2); x.fill();
-
-    // 白眼（在黑鱼里）
-    x.fillStyle='#141414';
-    x.beginPath(); x.arc(c,c-R/2,R*0.155,0,Math.PI*2); x.fill();
-    // 黑眼（在白鱼里）
-    x.fillStyle='#F2F0E6';
-    x.beginPath(); x.arc(c,c+R/2,R*0.155,0,Math.PI*2); x.fill();
-
-    // 环内细描边，收边
-    x.strokeStyle='rgba(20,20,20,.55)'; x.lineWidth=2;
-    x.beginPath(); x.arc(c,c,R,0,Math.PI*2); x.stroke();
-  }
-  drawTaiji();
-
-  /* ---------- 背景星尘 ---------- */
-  var dc=document.getElementById('dust'), dx=dc.getContext('2d');
-  function sizeDust(){
-    dc.width=innerWidth*devicePixelRatio; dc.height=innerHeight*devicePixelRatio;
-    dx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
-    var n=42, arr=[];
-    for(var i=0;i<n;i++)arr.push({
-      x:Math.random()*innerWidth, y:Math.random()*innerHeight,
-      r:Math.random()*1.6+.3, a:Math.random()*.5+.15, s:Math.random()*.25+.05
-    });
-    return arr;
-  }
-  var pts=sizeDust();
-  (function loop(){
-    dx.clearRect(0,0,innerWidth,innerHeight);
-    for(var i=0;i<pts.length;i++){
-      var p=pts[i];
-      p.y-=p.s; if(p.y<-4){p.y=innerHeight+4;p.x=Math.random()*innerWidth;}
-      dx.beginPath(); dx.arc(p.x,p.y,p.r,0,Math.PI*2);
-      dx.fillStyle='rgba(205,167,110,'+p.a+')'; dx.fill();
+    // 八卦爻线（先天八卦：乾南在上）
+    var gua=[
+      [-90,[1,1,1]],[-45,[1,1,0]],[0,[1,0,1]],[45,[0,0,1]],
+      [90,[0,0,0]],[135,[0,1,1]],[180,[0,1,0]],[-135,[1,0,0]]
+    ];
+    var band=rOut-S*0.012, step=(rOut-rIn)/3.4;
+    ctx.fillStyle='#E8DCC4';
+    for(var g=0;g<gua.length;g++){
+      var a=gua[g][0]*Math.PI/180, lines=gua[g][1];
+      var ux=Math.cos(a), uy=Math.sin(a), tx=-uy, ty=ux;
+      for(var i=0;i<3;i++){
+        var rMid=rIn+step*(i+0.5)+S*0.008;
+        var halfL=S*0.062, halfT=S*0.0095;
+        if(lines[i]){
+          bar(ctx,c,ux,uy,tx,ty,rMid,0,halfL,halfT);
+        }else{
+          bar(ctx,c,ux,uy,tx,ty,rMid,-S*0.036,S*0.020,halfT);
+          bar(ctx,c,ux,uy,tx,ty,rMid, S*0.036,S*0.020,halfT);
+        }
+      }
     }
-    requestAnimationFrame(loop);
+
+    // 内圈（太极边框）
+    ctx.strokeStyle='rgba(205,127,50,.95)'; ctx.lineWidth=S*0.016;
+    ctx.beginPath(); ctx.arc(c,c,R+S*0.012,0,Math.PI*2); ctx.stroke();
+
+    // 白鱼底
+    ctx.fillStyle='#F2F0E6';
+    ctx.beginPath(); ctx.arc(c,c,R,0,Math.PI*2); ctx.fill();
+
+    // 黑鱼：左半 + 上大圆(黑) + 下小圆(白) → 标准 S 分界
+    ctx.fillStyle='#141414';
+    ctx.beginPath(); ctx.arc(c,c,R,Math.PI/2,Math.PI*1.5,false); ctx.fill();
+    ctx.beginPath(); ctx.arc(c,c-R/2,R/2,0,Math.PI*2); ctx.fill();   // 上：黑鱼头
+    ctx.fillStyle='#F2F0E6';
+    ctx.beginPath(); ctx.arc(c,c+R/2,R/2,0,Math.PI*2); ctx.fill();   // 下：白鱼头
+
+    // 鱼眼：黑鱼头里白点，白鱼头里黑点
+    ctx.fillStyle='#F2F0E6';
+    ctx.beginPath(); ctx.arc(c,c-R/2,R*0.155,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#141414';
+    ctx.beginPath(); ctx.arc(c,c+R/2,R*0.155,0,Math.PI*2); ctx.fill();
+  }
+  function bar(ctx,cx,cy,ux,uy,tx,ty,rMid,along,halfL,halfT){
+    var px=cx+ux*rMid+tx*along, py=cy+uy*rMid+ty*along;
+    ctx.beginPath();
+    ctx.moveTo(px+tx*-halfL+ux*-halfT, py+ty*-halfL+uy*-halfT);
+    ctx.lineTo(px+tx* halfL+ux*-halfT, py+ty* halfL+uy*-halfT);
+    ctx.lineTo(px+tx* halfL+ux* halfT, py+ty* halfL+uy* halfT);
+    ctx.lineTo(px+tx*-halfL+ux* halfT, py+ty*-halfL+uy* halfT);
+    ctx.closePath(); ctx.fill();
+  }
+
+  var tc=document.getElementById('tc');
+  drawBagua(tc.getContext('2d'), 480);
+
+  /* ============ 门上刻八卦（两扇各半） ============ */
+  function drawDoorMark(cv, flip){
+    var g=cv.getContext('2d'), W=cv.width, H=cv.height;
+    g.clearRect(0,0,W,H);
+    // 门上竖向纹饰：一排卦象
+    g.strokeStyle='rgba(35,22,10,.55)'; g.lineWidth=2;
+    for(var y=H*0.15;y<H*0.85;y+=H*0.055){
+      g.beginPath(); g.moveTo(W*0.2,y); g.lineTo(W*0.8,y); g.stroke();
+    }
+    // 中心大卦形（乾/坤各一）
+    g.strokeStyle='rgba(255,220,160,.30)'; g.lineWidth=W*0.055;
+    g.lineCap='butt';
+    for(var i=0;i<3;i++){
+      var yy=H*0.40+i*H*0.075;
+      g.beginPath(); g.moveTo(W*0.30,yy); g.lineTo(W*0.70,yy); g.stroke();
+    }
+  }
+  var marks=document.querySelectorAll('.door .mark');
+  drawDoorMark(marks[0],false); drawDoorMark(marks[1],true);
+
+  /* ============ 背景石壁 ============ */
+  (function(){
+    var cv=document.getElementById('wall'), g=cv.getContext('2d');
+    function size(){ cv.width=innerWidth*devicePixelRatio; cv.height=innerHeight*devicePixelRatio;
+      g.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
+      g.clearRect(0,0,innerWidth,innerHeight);
+      // 石纹
+      for(var i=0;i<70;i++){
+        var x=Math.random()*innerWidth, y=Math.random()*innerHeight;
+        var w=40+Math.random()*120, h=30+Math.random()*90;
+        g.fillStyle='rgba('+(90+Math.random()*40|0)+','+(70+Math.random()*30|0)+','+(50+Math.random()*20|0)+',.05)';
+        g.fillRect(x,y,w,h);
+      }
+    }
+    size(); window.addEventListener('resize',size);
   })();
 
-  /* ---------- 时序 ---------- */
+  /* ============ 青铜门开启音效（WebAudio 合成，不依赖音频文件） ============ */
+  var audioCtx=null;
+  function playDoorSound(){
+    try{
+      var AC=window.AudioContext||window.webkitAudioContext;
+      if(!AC) return;
+      audioCtx=audioCtx||new AC();
+      if(audioCtx.state==='suspended'){ audioCtx.resume(); }
+      var now=audioCtx.currentTime;
+
+      /* 1. 深沉的低频轰鸣（石头/青铜摩擦） */
+      var bufSize=audioCtx.sampleRate*2.2;
+      var buf=audioCtx.createBuffer(1,bufSize,audioCtx.sampleRate);
+      var data=buf.getChannelData(0);
+      for(var i=0;i<bufSize;i++){
+        var t=i/audioCtx.sampleRate;
+        // 摩擦噪声：白噪 + 起伏
+        var env=Math.min(1,t*3)*Math.exp(-t*0.9);
+        data[i]=(Math.random()*2-1)*env*0.5;
+      }
+      var noise=audioCtx.createBufferSource(); noise.buffer=buf;
+      var lp=audioCtx.createBiquadFilter(); lp.type='lowpass';
+      lp.frequency.setValueAtTime(380,now); lp.frequency.exponentialRampToValueAtTime(120,now+1.8);
+      var ng=audioCtx.createGain(); ng.gain.setValueAtTime(0.34,now);
+      ng.gain.exponentialRampToValueAtTime(0.001,now+2.1);
+      noise.connect(lp); lp.connect(ng); ng.connect(audioCtx.destination);
+      noise.start(now); noise.stop(now+2.2);
+
+      /* 2. 青铜门"咚"的低音（tube 共振） */
+      var osc=audioCtx.createOscillator(); osc.type='sine';
+      osc.frequency.setValueAtTime(62,now);
+      osc.frequency.exponentialRampToValueAtTime(38,now+1.6);
+      var og=audioCtx.createGain();
+      og.gain.setValueAtTime(0.0001,now);
+      og.gain.exponentialRampToValueAtTime(0.55,now+0.06);
+      og.gain.exponentialRampToValueAtTime(0.001,now+1.9);
+      osc.connect(og); og.connect(audioCtx.destination);
+      osc.start(now); osc.stop(now+2.0);
+
+      /* 3. 高频金属余响 */
+      var osc2=audioCtx.createOscillator(); osc2.type='triangle';
+      osc2.frequency.setValueAtTime(1180,now+0.05);
+      var og2=audioCtx.createGain();
+      og2.gain.setValueAtTime(0.0001,now+0.05);
+      og2.gain.exponentialRampToValueAtTime(0.12,now+0.15);
+      og2.gain.exponentialRampToValueAtTime(0.0001,now+1.5);
+      osc2.connect(og2); og2.connect(audioCtx.destination);
+      osc2.start(now+0.05); osc2.stop(now+1.6);
+    }catch(e){}
+  }
+
+  /* ============ 时序 ============ */
   var stage=document.getElementById('stage'), went=false;
   function go(){
     if(went) return; went=true;
     stage.classList.add('fin');
     try{ if(window.Native && Native.enterMain) Native.enterMain(); }catch(e){}
-    setTimeout(function(){ try{ if(window.Native && Native.enterMain) Native.enterMain(); }catch(e){} }, 650);
+    setTimeout(function(){ try{ if(window.Native && Native.enterMain) Native.enterMain(); }catch(e){} }, 600);
   }
-  // 0.75s 开始放大淡出，同时标题已入场
-  setTimeout(function(){ stage.classList.add('enter'); }, 750);
-  // 2.55s 切主界面（原生 3.6s 也有保底）
-  setTimeout(go, 2550);
-  document.body.addEventListener('click', function(){ setTimeout(go,0); });
+  // 0.5s：开始开门 + 音效
+  setTimeout(function(){
+    stage.classList.add('open');
+    playDoorSound();
+  }, 500);
+  // 3.0s：切主界面（原生也有保底）
+  setTimeout(go, 3000);
+  document.body.addEventListener('click', function(){
+    if(audioCtx && audioCtx.state==='suspended'){ audioCtx.resume(); }
+    setTimeout(go,0);
+  });
 })();
 </script>
 </body>
