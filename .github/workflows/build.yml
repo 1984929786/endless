@@ -11,6 +11,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -21,19 +22,31 @@ jobs:
           java-version: 17
           cache: gradle
 
-      # Gradle 8.5 (项目无 wrapper)
+      # Gradle 8.5
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.5'
           cache-disabled: true
 
-      # 下载 OpenClaw 运行时 tgz 并解压
-      - name: Fetch OpenClaw runtime
+      # 缓存 npm 下载（避免每次重下 105MB）
+      - uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-openclaw-${{ hashFiles('**/package.json') }}-${{ runner.os }}
+          restore-keys: |
+            npm-openclaw-${{ runner.os }}
+
+      # 用 npm install 下载 openclaw（带 retry + 缓存）
+      - name: Install OpenClaw runtime
         run: |
-          mkdir -p app/app/src/main/assets/openclaw/runtime
-          curl -fL -o /tmp/openclaw.tgz https://registry.npmjs.org/openclaw/-/openclaw-2026.11.11.tgz
-          tar -xzf /tmp/openclaw.tgz -C /tmp/
-          cp -a /tmp/package/runtime/. app/app/src/main/assets/openclaw/runtime/
+          npm set fetch-retries 5
+          npm set fetch-retry-mintimeout 10000
+          npm set fetch-retry-maxtimeout 120000
+          npm install openclaw@2026.11.11 --ignore-scripts --no-optional --prefix /tmp/oc_install
+          echo "install ok"
+          # 复制 runtime 到 assets
+          mkdir -p app/app/src/main/assets/openclaw
+          cp -a /tmp/oc_install/lib/node_modules/openclaw/runtime/. app/app/src/main/assets/openclaw/runtime/
           echo "runtime files:"
           find app/app/src/main/assets/openclaw/runtime -maxdepth 1 -type f | sort
 
@@ -41,13 +54,14 @@ jobs:
       - name: Fetch Node.js for ARM64
         run: |
           NODE_VER=v22.22.1
-          curl -L -o /tmp/node.tar.xz https://nodejs.org/dist/$NODE_VER/node-$NODE_VER-linux-arm64.tar.xz
+          mkdir -p app/app/src/main/assets/openclaw/runtime
+          curl -fL --retry 3 --retry-delay 5 -o /tmp/node.tar.xz https://nodejs.org/dist/$NODE_VER/node-$NODE_VER-linux-arm64.tar.xz
           tar -xf /tmp/node.tar.xz -C /tmp/
           cp /tmp/node-$NODE_VER-linux-arm64/bin/node app/app/src/main/assets/openclaw/runtime/node
           chmod +x app/app/src/main/assets/openclaw/runtime/node
           echo "node size: $(wc -c < app/app/src/main/assets/openclaw/runtime/node)"
 
-      # 构建 APK — 显式注入 JAVA_HOME
+      # 构建 APK
       - name: Build APK
         env:
           VERSION_CODE: ${{ github.run_number }}
