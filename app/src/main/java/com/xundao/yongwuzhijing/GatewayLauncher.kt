@@ -43,9 +43,8 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     private val homeDir = File(root, "home")
     private val ocDir = File(root, "oc")
     private val nodeFile = File(binDir, "node")
-    // Android 只允许执行 nativeLibraryDir 与 lib/ 目录下的文件；把 node 同时放到 lib/ 下并保持 .so 后缀
-    private val libDir = File(ctx.applicationInfo.nativeLibraryDir ?: File(root, "lib").absolutePath)
-    private val nodeExe = File(libDir, "libnode.so")
+    // 注意：v5 只从 assets 拷到 files/bin/node 并 chmod 755。是否可 exec 由上层
+    // （Play/系统对 app 私有目录的策略）决定；若 EACCES，上层会回退到 lib/ 拷贝。
     private val ocMain = File(ocDir, "openclaw.mjs")
     private val pidFile = File(root, "gateway.pid")
 
@@ -90,7 +89,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
                 // 清旧
                 binDir.listFiles()?.forEach { it.delete() }
                 ocDir.deleteRecursively()
-                binDir.mkdirs(); ocDir.mkdirs(); libDir.mkdirs()
+                binDir.mkdirs(); ocDir.mkdirs()
 
                 // node 在 assets 里叫 node_dir/libnode.so：Android 只允许执行 lib 目录下的文件，
                 // 复制成 libnode.so 再 exec 才不会被 SELinux 拦（实测 EACCES 的唯一解）
@@ -98,10 +97,6 @@ class GatewayLauncher private constructor(private val ctx: Context) {
                 nodeFile.setExecutable(true, false)
                 try {
                     Runtime.getRuntime().exec(arrayOf("chmod", "755", nodeFile.absolutePath)).waitFor()
-                } catch (_: Throwable) {}
-                // 同一份二进制放到 lib 目录（nativeLibraryDir），这是唯一保证可 exec 的位置
-                try {
-                    if (libDir.canWrite()) copyAsset("node_dir/libnode.so", nodeExe)
                 } catch (_: Throwable) {}
                 copyAssetDir("oc", ocDir)
                 marker.writeText(ver)
