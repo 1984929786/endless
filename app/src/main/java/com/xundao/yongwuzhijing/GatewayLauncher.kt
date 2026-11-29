@@ -236,6 +236,10 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             env["HOME"] = root.absolutePath
             env["TMPDIR"] = File(root, "tmp").apply { mkdirs() }.absolutePath
             env["NODE_OPTIONS"] = "--max-old-space-size=768"
+            // Termux 版 libnode.so 依赖同目录的 libc++_shared/libicu/libssl 等，
+            // 必须把 nativeLibraryDir 放进 LD_LIBRARY_PATH，否则 dlopen 失败
+            val libDirPath = libDir.absolutePath
+            env["LD_LIBRARY_PATH"] = libDirPath + ":" + (env["LD_LIBRARY_PATH"] ?: "")
             pb.redirectErrorStream(true)
             val process = pb.start()
             proc = process

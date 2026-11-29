@@ -9,20 +9,30 @@
     font-family:-apple-system,system-ui,'Noto Sans SC',sans-serif;
     -webkit-tap-highlight-color:transparent}
   #stage{position:fixed;inset:0;overflow:hidden;
-    background:radial-gradient(circle at 50% 45%,#0f1a1c 0%,#080d10 58%,#030506 100%)}
+    background:
+      radial-gradient(1.4px 1.4px at 18% 22%,rgba(255,255,255,.85),transparent),
+      radial-gradient(1.2px 1.2px at 72% 14%,rgba(210,230,255,.75),transparent),
+      radial-gradient(1.6px 1.6px at 85% 38%,rgba(255,255,255,.8),transparent),
+      radial-gradient(1.1px 1.1px at 32% 62%,rgba(200,220,255,.7),transparent),
+      radial-gradient(1.5px 1.5px at 64% 78%,rgba(255,255,255,.75),transparent),
+      radial-gradient(1.2px 1.2px at 12% 82%,rgba(210,230,255,.65),transparent),
+      radial-gradient(1.3px 1.3px at 90% 88%,rgba(255,255,255,.7),transparent),
+      radial-gradient(1.1px 1.1px at 48% 8%,rgba(220,235,255,.7),transparent),
+      radial-gradient(1.4px 1.4px at 42% 94%,rgba(255,255,255,.6),transparent),
+      radial-gradient(circle at 50% 45%,#0b1424 0%,#070c16 55%,#020408 100%)}
 
   /* 门内幽光（门开前只透一线） */
   #inner{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
     width:min(64vw,340px);aspect-ratio:1/1;z-index:1;
-    filter:drop-shadow(0 0 40px rgba(120,200,190,.55)) drop-shadow(0 0 100px rgba(60,140,130,.35))}
+    filter:drop-shadow(0 0 42px rgba(150,190,240,.55)) drop-shadow(0 0 110px rgba(70,110,180,.35))}
   #inner canvas{width:100%;height:100%;display:block;animation:spin 7s linear infinite}
   @keyframes spin{to{transform:rotate(360deg)}}
 
   /* 门缝幽绿光 */
   #glow{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
     width:3px;height:min(74vh,600px);z-index:3;
-    background:linear-gradient(180deg,transparent,rgba(150,230,215,.85) 24%,rgba(210,255,248,1) 50%,rgba(150,230,215,.85) 76%,transparent);
-    filter:blur(2px);box-shadow:0 0 46px 10px rgba(90,200,185,.6);
+    background:linear-gradient(180deg,transparent,rgba(180,210,255,.85) 24%,rgba(240,248,255,1) 50%,rgba(180,210,255,.85) 76%,transparent);
+    filter:blur(2px);box-shadow:0 0 48px 11px rgba(120,160,230,.6);
     animation:breathe 3.2s ease-in-out infinite}
   @keyframes breathe{0%,100%{opacity:.55;transform:translate(-50%,-50%) scaleX(1)}
     50%{opacity:.95;transform:translate(-50%,-50%) scaleX(1.6)}}
@@ -87,22 +97,25 @@
     ctx.clearRect(0,0,S,S);
 
     // 外环（幽绿青铜）
-    ctx.strokeStyle='rgba(120,200,185,.95)'; ctx.lineWidth=S*0.020;
+    ctx.strokeStyle='rgba(175,205,240,.94)'; ctx.lineWidth=S*0.020;
     ctx.beginPath(); ctx.arc(c,c,rOut,0,Math.PI*2); ctx.stroke();
-    ctx.strokeStyle='rgba(120,200,185,.32)'; ctx.lineWidth=S*0.007;
+    ctx.strokeStyle='rgba(175,205,240,.30)'; ctx.lineWidth=S*0.007;
     ctx.beginPath(); ctx.arc(c,c,rOut+S*0.034,0,Math.PI*2); ctx.stroke();
 
     // 八卦爻线（八象八色，醒目区分）
+    // 星辰神秘：月白/冷银/幽蓝三段，明暗区分八象而不显花哨
     var gua=[
-      [-90,[1,1,1],'#FFD84D'],   // 乾·上·金
-      [-45,[1,1,0],'#4DD2FF'],   // 兑·东南·天青
-      [0,[1,0,1],'#FF6B6B'],     // 离·东·赤
-      [45,[0,0,1],'#9B7BFF'],    // 震·东北·紫
-      [90,[0,0,0],'#5EE6A8'],    // 坤·下·青碧
-      [135,[0,1,1],'#FF9F45'],   // 艮·西北·橙
-      [180,[0,1,0],'#FF7FD6'],   // 坎·西·粉
-      [-135,[1,0,0],'#8FE34D']   // 巽·西南·嫩绿
+      [-90,[1,1,1],'#F4F8FF'],   // 乾·上·月白
+      [-45,[1,1,0],'#CFE0F5'],   // 兑·东南·霜银
+      [0,[1,0,1],'#A8C4E8'],     // 离·东·星蓝
+      [45,[0,0,1],'#7E9CC9'],    // 震·东北·夜幕蓝
+      [90,[0,0,0],'#E8EEF7'],    // 坤·下·素月
+      [135,[0,1,1],'#B9D0EA'],   // 艮·西北·云银
+      [180,[0,1,0],'#8FB0DA'],   // 坎·西·远星
+      [-135,[1,0,0],'#6D8AB5']   // 巽·西南·夜穹
     ];
+    // 星芒：爻线先画一层冷光晕，再压实体，制造灼灼微光
+    ctx.shadowColor='rgba(200,225,255,.95)'; ctx.shadowBlur=S*0.038;
     var step=(rOut-rIn)/3.4;
     for(var g=0;g<gua.length;g++){
       var a=gua[g][0]*Math.PI/180, lines=gua[g][1];
@@ -110,35 +123,36 @@
       ctx.fillStyle=gua[g][2];
       for(var i=0;i<3;i++){
         var rMid=rIn+step*(i+0.5)+S*0.008;
-        var halfL=S*0.070, halfT=S*0.0160;
+        var halfL=S*0.058, halfT=S*0.0088;
         if(lines[i]){
           bar(ctx,c,c,ux,uy,tx,ty,rMid,0,halfL,halfT);
         }else{
-          bar(ctx,c,c,ux,uy,tx,ty,rMid,-S*0.036,S*0.020,halfT);
-          bar(ctx,c,c,ux,uy,tx,ty,rMid, S*0.036,S*0.020,halfT);
+          bar(ctx,c,c,ux,uy,tx,ty,rMid,-S*0.030,S*0.017,halfT);
+          bar(ctx,c,c,ux,uy,tx,ty,rMid, S*0.030,S*0.017,halfT);
         }
       }
     }
 
-    // 内圈
-    ctx.strokeStyle='rgba(120,200,185,.95)'; ctx.lineWidth=S*0.014;
+    ctx.shadowBlur=0; ctx.shadowColor='transparent';
+    // 内圈（星辰冷辉）
+    ctx.strokeStyle='rgba(175,205,240,.92)'; ctx.lineWidth=S*0.014;
     ctx.beginPath(); ctx.arc(c,c,R+S*0.012,0,Math.PI*2); ctx.stroke();
 
-    // 白鱼
-    ctx.fillStyle='#EAE6D8';
+    // 白鱼（月白）
+    ctx.fillStyle='#E9EEF6';
     ctx.beginPath(); ctx.arc(c,c,R,0,Math.PI*2); ctx.fill();
 
     // 黑鱼：左半 + 上圆黑 + 下圆白
-    ctx.fillStyle='#0d1614';
+    ctx.fillStyle='#0a1220';
     ctx.beginPath(); ctx.arc(c,c,R,Math.PI/2,Math.PI*1.5,false); ctx.fill();
     ctx.beginPath(); ctx.arc(c,c-R/2,R/2,0,Math.PI*2); ctx.fill();
-    ctx.fillStyle='#EAE6D8';
+    ctx.fillStyle='#E9EEF6';
     ctx.beginPath(); ctx.arc(c,c+R/2,R/2,0,Math.PI*2); ctx.fill();
 
-    // 鱼眼
-    ctx.fillStyle='#EAE6D8';
+    // 鱼眼（一点冷星）
+    ctx.fillStyle='#E9EEF6';
     ctx.beginPath(); ctx.arc(c,c-R/2,R*0.155,0,Math.PI*2); ctx.fill();
-    ctx.fillStyle='#0d1614';
+    ctx.fillStyle='#0a1220';
     ctx.beginPath(); ctx.arc(c,c+R/2,R*0.155,0,Math.PI*2); ctx.fill();
   }
   function bar(ctx,cx,cy,ux,uy,tx,ty,rMid,along,halfL,halfT){
