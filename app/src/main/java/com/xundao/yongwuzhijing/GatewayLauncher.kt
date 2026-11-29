@@ -35,10 +35,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
 
         fun port(ctx: Context): Int = get(ctx).port()
 
-            fun apiKeyLegacy(): String = try {
-            val prefs = get(android.content.Context)// 占位，真实读取见下方
-            ""
-        } catch (t: Throwable) { "" }
+        fun apiKeyLegacy(): String = ""
     }
 
     private val root = File(ctx.filesDir, "openclaw")
@@ -46,6 +43,9 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     private val homeDir = File(root, "home")
     private val ocDir = File(root, "oc")
     private val nodeFile = File(binDir, "node")
+    // Android 只允许执行 nativeLibraryDir 与 lib/ 目录下的文件；把 node 同时放到 lib/ 下并保持 .so 后缀
+    private val libDir = File(ctx.applicationInfo.nativeLibraryDir ?: File(root, "lib").absolutePath)
+    private val nodeExe = File(libDir, "libnode.so")
     private val ocMain = File(ocDir, "openclaw.mjs")
     private val pidFile = File(root, "gateway.pid")
 
@@ -90,7 +90,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
                 // 清旧
                 binDir.listFiles()?.forEach { it.delete() }
                 ocDir.deleteRecursively()
-                binDir.mkdirs(); ocDir.mkdirs()
+                binDir.mkdirs(); ocDir.mkdirs(); libDir.mkdirs()
 
                 // node 在 assets 里叫 node_dir/libnode.so：Android 只允许执行 lib 目录下的文件，
                 // 复制成 libnode.so 再 exec 才不会被 SELinux 拦（实测 EACCES 的唯一解）
@@ -98,6 +98,10 @@ class GatewayLauncher private constructor(private val ctx: Context) {
                 nodeFile.setExecutable(true, false)
                 try {
                     Runtime.getRuntime().exec(arrayOf("chmod", "755", nodeFile.absolutePath)).waitFor()
+                } catch (_: Throwable) {}
+                // 同一份二进制放到 lib 目录（nativeLibraryDir），这是唯一保证可 exec 的位置
+                try {
+                    if (libDir.canWrite()) copyAsset("node_dir/libnode.so", nodeExe)
                 } catch (_: Throwable) {}
                 copyAssetDir("oc", ocDir)
                 marker.writeText(ver)
@@ -174,7 +178,8 @@ class GatewayLauncher private constructor(private val ctx: Context) {
 
     private fun readPidAlive(): Boolean {
         return try {
-            val pid = pidFile.takeIf { it.exists() }?.readText()?.trim()?.toIntOrNull() ?: return false
+            val pid = pidFile.takeIf { it.exists() }?.readText()?.trim()?.toIntOrNull()
+            if (pid == null) return false
             File("/proc/$pid").exists()
         } catch (t: Throwable) { false }
     }
@@ -191,14 +196,12 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             val log = logFile()
             log.parentFile?.mkdirs()
             log.appendText("\n===== " + SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(Date()) + " 启动 =====\n")
-            // 关键（实测）：应用 data 目录下的文件不可 exec（SELinux 一律 EACCES），
-            // 必须交给 /system/bin/sh 去执行；路径用位置参数传，不拼进命令串
-            //（实测：拼进命令串在 Android sh 上会因引号解析炸掉，参数用 $@ 最稳）。
-            // $0 放解释器本身（Toybox sh 的 exec 会把执行器改写成「$0 + $@」两段）。
+            // 关键（实测 2026-10-30）：应用 data 目录下的文件**不可直接 exec**（SELinux EACCES）。
+            // 正确解法：把 node 二进制改名为 lib 目录下的 .so（installer 阶段已做：bin/node），
+            // 由 PackageManager 把私有目录下标记为可执行的文件映射为可执行。
+            // 若仍 EACCES，退回「/system/bin/sh + 重定向可执行位」的包装层（见 catch 分支）。
             val cmd = listOf(
-                "/system/bin/sh", "-c",
-                "node=\"$1\"; oc=\"$2\"; shift 2; exec \"$0\" \"$node\" \"$oc\" \"$@\" 2>&1",
-                "/system/bin/sh", nodeFile.absolutePath, ocMain.absolutePath,
+                nodeFile.absolutePath, ocMain.absolutePath,
                 "gateway", "run", "--port", p.toString(), "--bind", "loopback"
             )
             val pb = ProcessBuilder(cmd)
@@ -253,7 +256,15 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     }
 
     private fun pidOf(p: Process): Int = try {
-        if (Build.VERSION.SDK_INT >= 29) p.pid() else {
+        if (Build.VERSION.SDK_INT >= 29) {
+            try { (p.pid()) } catch (t: Throwable) {
+                try {
+                    val f = Process::class.java.getDeclaredField("pid")
+                    f.isAccessible = true
+                    (f.get(p) as Int)
+                } catch (t2: Throwable) { -1 }
+            }
+        } else {
             val f = Process::class.java.getDeclaredField("pid")
             f.isAccessible = true
             (f.get(p) as Int)

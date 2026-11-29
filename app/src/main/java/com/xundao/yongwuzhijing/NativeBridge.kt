@@ -49,9 +49,9 @@ class NativeBridge(private val context: Context) {
         } catch (t: Throwable) { JSONObject() }
         val out = try {
             when (domain) {
-                "gateway" -> gateway(action, args)
-                "brain" -> brain(action, args)
-                "chat" -> chat(action, args)
+                "gateway" -> gateway(action, args, context)
+                "brain" -> brain(action, args, context)
+                "chat" -> chat(action, args, context)
                 "session" -> session(action, args)
                 "diag" -> diag(action, args)
                 "ui" -> ui(action, args)
@@ -69,7 +69,7 @@ class NativeBridge(private val context: Context) {
 
     // ================= gateway =================
 
-    private fun gateway(action: String, a: JSONObject): String = when (action) {
+    private fun gateway(action: String, a: JSONObject, c: Context): String = when (action) {
         "status" -> ok(JSONObject()
             .put("running", gw.isRunning())
             .put("starting", gw.isStarting)
@@ -91,7 +91,7 @@ class NativeBridge(private val context: Context) {
 
     // ================= brain =================
 
-    private fun brain(action: String, a: JSONObject): String = when (action) {
+    private fun brain(action: String, a: JSONObject, c: Context): String = when (action) {
         "list" -> ok(JSONObject()
             .put("providers", store.listProviders())
             .put("active", store.active()))
@@ -109,7 +109,7 @@ class NativeBridge(private val context: Context) {
         }
         "preset" -> {
             val pid = a.optString("id")
-            val p = store.presetById(pid)
+            val p = BrainStore.presetById(pid)
             if (p == null) err("没有这个预设: " + pid)
             else ok(JSONObject().put("provider", p))
         }
@@ -122,8 +122,8 @@ class NativeBridge(private val context: Context) {
 
     // ================= chat =================
 
-    private fun chat(action: String, a: JSONObject): String = when (action) {
-        "send" -> ok(beginChat(a))
+    private fun chat(action: String, a: JSONObject, c: Context): String = when (action) {
+        "send" -> { val r = ok(beginChat(a)); r }
         "streamRead" -> {
             val id = a.optString("id")
             val h = cache["stream:" + id] as? StreamHandle
