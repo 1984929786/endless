@@ -1,7 +1,16 @@
 // 校验：所有 JS 模块语法 + 跨模块引用的函数/字段是否真实存在
 const fs = require('fs');
 const path = require('path');
-const acorn = require('/data/data/com.xundao.openclaw/files/runtime/openclaw/node_modules/acorn');
+// acorn：优先本地 runtime，其次按模块名解析（CI 里 npm i acorn）
+function loadAcorn() {
+  const cands = [
+    '/data/data/com.xundao.openclaw/files/runtime/openclaw/node_modules/acorn',
+    'acorn',
+  ];
+  for (const c of cands) { try { return require(c); } catch (e) {} }
+  throw new Error('acorn not found: ' + cands.join(', '));
+}
+const acorn = loadAcorn();
 
 const ui = process.argv[2];
 const files = ['core.js', 'chat.js', 'pages.js', 'orb.js', 'app.js'];
