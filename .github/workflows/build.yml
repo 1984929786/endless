@@ -96,20 +96,31 @@ jobs:
           ls -l app/src/main/assets/oc.zip
           unzip -l app/src/main/assets/oc.zip | grep -E 'openclaw\.mjs|package\.json'
 
+      - name: 准备签名密钥（固定 keystore，不存在才生成）
+        env:
+          SIGN_STORE_B64: ${{ vars.SIGN_STORE_B64 }}
+        run: |
+          set -euo pipefail
+          mkdir -p .sign
+          if [ -n "${SIGN_STORE_B64:-}" ]; then
+            printf '%s' "$SIGN_STORE_B64" | base64 -d > .sign/keystore.p12
+            echo "使用仓库里固定的 keystore"
+          else
+            echo "::warning::没有固定 keystore，本次临时生成 —— 下次构建签名会变，无法覆盖安装"
+            keytool -genkeypair -v \
+              -keystore .sign/keystore.p12 -storetype PKCS12 \
+              -storepass "${{ vars.SIGN_PASS }}" -keypass "${{ vars.SIGN_PASS }}" \
+              -alias "${{ vars.SIGN_ALIAS }}" -keyalg RSA -keysize 2048 -validity 3650 \
+              -dname "CN=Xundao Yongwuzhijing, O=Xundao, C=CN"
+          fi
+          keytool -list -keystore .sign/keystore.p12 -storetype PKCS12 -storepass "${{ vars.SIGN_PASS }}"
+
       - name: 构建
         env:
           VERSION_NAME: ${{ inputs.version_name }}
           VERSION_CODE: ${{ github.run_number }}
         run: |
           set -euo pipefail
-          # 用 keytool 在 runner 上生成 PKCS12 keystore（Java 原生工具，格式绝对不会错）
-          mkdir -p .sign
-          keytool -genkeypair -v \
-            -keystore .sign/keystore.p12 -storetype PKCS12 \
-            -storepass "${{ vars.SIGN_PASS }}" -keypass "${{ vars.SIGN_PASS }}" \
-            -alias "${{ vars.SIGN_ALIAS }}" -keyalg RSA -keysize 2048 -validity 3650 \
-            -dname "CN=Xundao Yongwuzhijing, O=Xundao, C=CN"
-          keytool -list -keystore .sign/keystore.p12 -storetype PKCS12 -storepass "${{ vars.SIGN_PASS }}"
           # 仓库根就是 Gradle 根工程（settings.gradle / build.gradle 在根，模块在 app/）
           ls -l settings.gradle build.gradle app/build.gradle
           SIGN_STORE_B64="$(base64 -w0 .sign/keystore.p12)" \
@@ -118,13 +129,11 @@ jobs:
           gradle assembleRelease --no-daemon --stacktrace
           ls -l app/build/outputs/apk/release/
 
-      - name: 备份签名密钥（首次生成时）
-        if: success()
+      - name: 保存签名密钥指纹（校对用）
+        if: always()
         run: |
-          set -euo pipefail
-          # 把生成的 keystore 存到 artifact，道友可以下载保存；丢了就无法升级覆盖安装
-          cp .sign/keystore.p12 app/build/outputs/keystore-backup.p12 || true
-
+          keytool -list -keystore .sign/keystore.p12 -storetype PKCS12 -storepass "${{ vars.SIGN_PASS }}" \
+            | grep -Ei 'SHA1|SHA-1|指纹' || true
 
       - name: 上传产物
         uses: actions/upload-artifact@v4
@@ -133,6 +142,14 @@ jobs:
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: 上传签名密钥（仅当尚未固定时，务必定时删掉）
+        if: success() && vars.SIGN_STORE_B64 == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: keystore-once-${{ github.run_number }}
+          path: .sign/keystore.p12
+          retention-days: 1
 
       - name: 发布到 Release
         if: success()
