@@ -95,6 +95,9 @@ jobs:
         run: |
           set -euo pipefail
           cd app
+          gradle --version
+          ls -l build.gradle settings.gradle app/build.gradle
+          cat settings.gradle | head -20
           gradle assembleRelease --no-daemon --stacktrace
 
       - name: 上传产物
