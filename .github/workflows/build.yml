@@ -83,13 +83,17 @@ jobs:
       - name: 下载原生运行时
         run: |
           set -euo pipefail
+          # 1) node 二进制（arm64）→ jniLibs/arm64-v8a/libnode.so
+          #    只有 lib 目录下的文件 Android 才允许 exec（assets / files 一律 EACCES，见 error=13）
+          mkdir -p app/src/main/jniLibs/arm64-v8a
           mkdir -p app/src/main/assets/node_dir
-          # 1) node 二进制（arm64），重命名为 libnode.so 才能被 Android 允许执行
           curl -fsSL "$NODE_URL" -o /tmp/node.tar.xz
           tar -xJf /tmp/node.tar.xz -C /tmp
+          cp /tmp/node-v22.22.1-linux-arm64/bin/node app/src/main/jniLibs/arm64-v8a/libnode.so
+          chmod +x app/src/main/jniLibs/arm64-v8a/libnode.so
+          # 同时留一份在 assets，供「判断运行时是否就绪」做存在性检查
           cp /tmp/node-v22.22.1-linux-arm64/bin/node app/src/main/assets/node_dir/libnode.so
-          chmod +x app/src/main/assets/node_dir/libnode.so
-          ls -l app/src/main/assets/node_dir/
+          ls -l app/src/main/jniLibs/arm64-v8a/
           # 2) openclaw 包：不再展开进 assets（几万个 .mjs 会把 APK 条目数抬过 65535 上限），
           #    原样作为单个 assets/oc.zip 打进包，首次启动由 GatewayLauncher 解压到 files/oc。
           curl -fsSL "$OC_ZIP" -o app/src/main/assets/oc.zip

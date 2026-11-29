@@ -60,7 +60,19 @@ android {
     kotlinOptions { jvmTarget = '17' }
 
     packaging {
-        jniLibs { useLegacyPackaging = true }
+        // useLegacyPackaging: .so 不解压到 APK 内部而是在安装时落成真实文件，
+        // 这样 applicationInfo.nativeLibraryDir 里能直接 exec（node 必须走这条路）
+        jniLibs {
+            useLegacyPackaging = true
+            keepDebugSymbols += ['**/libnode.so']
+        }
+    }
+
+    // 绝不能让 Gradle strip libnode.so —— 那是 node 二进制，剥符号表就废了
+    androidComponents {
+        onVariants(selector().all()) { variant ->
+            variant.packaging.jniLibs.keepDebugSymbols.add('**/libnode.so')
+        }
     }
 
     // assets 里有 110MB 的 node 二进制和几万个 .mjs，绝不能压缩、不能被 aapt 解析

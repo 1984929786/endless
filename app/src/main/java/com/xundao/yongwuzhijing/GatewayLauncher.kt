@@ -42,9 +42,10 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     private val binDir = File(root, "bin")
     private val homeDir = File(root, "home")
     private val ocDir = File(root, "oc")
-    private val nodeFile = File(binDir, "node")
-    // 注意：v5 只从 assets 拷到 files/bin/node 并 chmod 755。是否可 exec 由上层
-    // （Play/系统对 app 私有目录的策略）决定；若 EACCES，上层会回退到 lib/ 拷贝。
+    // node 必须是 APK 内 jniLibs/arm64-v8a/libnode.so，安装后落在 nativeLibraryDir。
+    // Android 只允许执行 lib 目录下的文件；assets 和 files/ 一律 EACCES(error=13)。
+    private val libDir = File(ctx.applicationInfo.nativeLibraryDir)
+    private val nodeFile = File(libDir, "libnode.so")
     private val ocMain = File(ocDir, "openclaw.mjs")
     private val pidFile = File(root, "gateway.pid")
 
@@ -93,11 +94,12 @@ class GatewayLauncher private constructor(private val ctx: Context) {
 
                 // node 在 assets 里叫 node_dir/libnode.so：Android 只允许执行 lib 目录下的文件，
                 // 复制成 libnode.so 再 exec 才不会被 SELinux 拦（实测 EACCES 的唯一解）
-                copyAsset("node_dir/libnode.so", nodeFile)
-                nodeFile.setExecutable(true, false)
-                try {
-                    Runtime.getRuntime().exec(arrayOf("chmod", "755", nodeFile.absolutePath)).waitFor()
-                } catch (_: Throwable) {}
+                // node 已在 nativeLibraryDir（安装时由系统释放），这里只确认它存在
+                if (!nodeFile.exists()) {
+                    lastErr = "缺少 node：" + nodeFile.absolutePath
+                    Boot.trace(ctx, lastErr)
+                    return false
+                }
                 // openclaw 在 assets 里是单个 oc.zip（展开进 assets 会让 APK 条目超过 65535 上限），
                 // 首次启动/版本变更时解压到 files/oc；解压失败直接抛，由 catch 落 lastErr。
                 unzipAsset("oc.zip", ocDir)
@@ -117,7 +119,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     /** 校验打包进去的运行时是否齐全（CI 少打包一个文件就当场说，别等用户装完白屏） */
     fun verifyAssets(): String {
         val miss = ArrayList<String>()
-        try { ctx.assets.open("node_dir/libnode.so").close() } catch (t: Throwable) { miss.add("node_dir/libnode.so") }
+        if (!nodeFile.exists()) miss.add(nodeFile.absolutePath)
         try { ctx.assets.open("oc.zip").close() } catch (t: Throwable) { miss.add("oc.zip") }
         try { ctx.assets.open("kb/docs.bin.gz").close() } catch (t: Throwable) { miss.add("kb/docs.bin.gz") }
         return if (miss.isEmpty()) "" else "缺资源: " + miss.joinToString(",")
