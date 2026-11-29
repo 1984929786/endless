@@ -256,15 +256,11 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     }
 
     private fun pidOf(p: Process): Int = try {
-        if (Build.VERSION.SDK_INT >= 29) {
-            try { (p.pid()) } catch (t: Throwable) {
-                try {
-                    val f = Process::class.java.getDeclaredField("pid")
-                    f.isAccessible = true
-                    (f.get(p) as Int)
-                } catch (t2: Throwable) { -1 }
-            }
-        } else {
+        try {
+            // API 29+ 有 Process.pid()；低版本靠反射字段（运行时才校验）
+            val m = Process::class.java.getMethod("pid")
+            (m.invoke(p) as Int)
+        } catch (t: Throwable) {
             val f = Process::class.java.getDeclaredField("pid")
             f.isAccessible = true
             (f.get(p) as Int)
@@ -384,7 +380,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         for (i in arr.length() - 1 downTo 0) {
             val o = arr.optJSONObject(i) ?: continue
             if (o.optString("role") == "user") {
-                val t = o.optString("content").replace(Regex("\s+"), " ").trim()
+                val t = o.optString("content").replace(Regex("\\s+"), " ").trim()
                 if (t.isNotEmpty()) return if (t.length > 28) t.take(28) else t
             }
         }

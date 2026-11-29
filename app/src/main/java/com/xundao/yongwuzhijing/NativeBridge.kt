@@ -184,7 +184,7 @@ class NativeBridge(private val context: Context) {
                 pool.execute { GatewayClient.stream(port, tok, model, hist, h) }
             }
         }
-        return ok(JSONObject().put("id", hid).put("sessionId", sessionId).put("strategy", strategy))
+        return JSONObject().put("ok", true).put("id", hid).put("sessionId", sessionId).put("strategy", strategy)
     }
 
     // ================= session =================
@@ -352,18 +352,19 @@ class NativeBridge(private val context: Context) {
 /** 读文件尾部若干行（避免整文件进内存） */
 object Tail {
     fun read(f: File, n: Int): String = try {
-        if (!f.exists()) return "(无)"
-        val len = f.length()
-        if (len <= 512 * 1024L) {
-            val lines = f.readLines()
-            lines.takeLast(n).joinToString("\n")
-        } else {
-            java.io.RandomAccessFile(f, "r").use { raf ->
-                val start = maxOf(0L, len - 256 * 1024L)
-                raf.seek(start)
-                val buf = ByteArray((len - start).toInt())
-                raf.readFully(buf)
-                String(buf, Charsets.UTF_8).split('\n').takeLast(n).joinToString("\n")
+        if (!f.exists()) "(无)" else run {
+            val len = f.length()
+            if (len <= 512 * 1024L) {
+                val lines = f.readLines()
+                lines.takeLast(n).joinToString("\n")
+            } else {
+                java.io.RandomAccessFile(f, "r").use { raf ->
+                    val start = maxOf(0L, len - 256 * 1024L)
+                    raf.seek(start)
+                    val buf = ByteArray((len - start).toInt())
+                    raf.readFully(buf)
+                    String(buf, Charsets.UTF_8).split('\n').takeLast(n).joinToString("\n")
+                }
             }
         }
     } catch (t: Throwable) { "(读取失败: " + t.message + ")" }
