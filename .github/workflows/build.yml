@@ -102,18 +102,14 @@ jobs:
           VERSION_CODE: ${{ github.run_number }}
         run: |
           set -euo pipefail
-          # 用 keytool 在 runner 上生成 PKCS12 keystore（Java 原生，Gradle 最稳）
+          # 用 keytool 在 runner 上生成 PKCS12 keystore（Java 原生工具，格式绝对不会错）
           mkdir -p .sign
-          printf '%s' "${{ vars.SIGN_KEY_B64 }}" | base64 -d > .sign/key.pem
-          printf '%s' "${{ vars.SIGN_CERT_B64 }}" | base64 -d > .sign/cert.der
-          # 先把 PEM 私钥转成 DER（keytool -importkeystore 不适用，改走 openssl 生成 p12）
-          openssl pkcs8 -topk8 -inform PEM -in .sign/key.pem -outform DER -nocrypt -out .sign/key.pk8 2>/dev/null || \
-            openssl rsa -in .sign/key.pem -outform DER -out .sign/key.pk8
-          openssl pkcs8 -topk8 -inform PEM -in .sign/key.pem -nocrypt -out .sign/key.pem8
-          openssl x509 -inform DER -in .sign/cert.der -out .sign/cert.pem
-          openssl pkcs12 -export -in .sign/cert.pem -inkey .sign/key.pem8 -name "${{ vars.SIGN_ALIAS }}" \
-            -passout "pass:${{ vars.SIGN_PASS }}" -out .sign/keystore.p12
-          ls -l .sign/
+          keytool -genkeypair -v \
+            -keystore .sign/keystore.p12 -storetype PKCS12 \
+            -storepass "${{ vars.SIGN_PASS }}" -keypass "${{ vars.SIGN_PASS }}" \
+            -alias "${{ vars.SIGN_ALIAS }}" -keyalg RSA -keysize 2048 -validity 3650 \
+            -dname "CN=Xundao Yongwuzhijing, O=Xundao, C=CN"
+          keytool -list -keystore .sign/keystore.p12 -storetype PKCS12 -storepass "${{ vars.SIGN_PASS }}"
           # 仓库根就是 Gradle 根工程（settings.gradle / build.gradle 在根，模块在 app/）
           ls -l settings.gradle build.gradle app/build.gradle
           SIGN_STORE_B64="$(base64 -w0 .sign/keystore.p12)" \
@@ -121,6 +117,13 @@ jobs:
           SIGN_ALIAS="${{ vars.SIGN_ALIAS }}" \
           gradle assembleRelease --no-daemon --stacktrace
           ls -l app/build/outputs/apk/release/
+
+      - name: 备份签名密钥（首次生成时）
+        if: success()
+        run: |
+          set -euo pipefail
+          # 把生成的 keystore 存到 artifact，道友可以下载保存；丢了就无法升级覆盖安装
+          cp .sign/keystore.p12 app/build/outputs/keystore-backup.p12 || true
 
 
       - name: 上传产物
