@@ -103,17 +103,15 @@ jobs:
           VERSION_CODE: ${{ github.run_number }}
         run: |
           set -euo pipefail
-          cd app
-          gradle --version
-          ls -l build.gradle settings.gradle app/build.gradle
-          cat settings.gradle | head -20
+          # 仓库根就是 Gradle 根工程（settings.gradle / build.gradle 在根，模块在 app/）
+          ls -l settings.gradle build.gradle app/build.gradle
           gradle assembleRelease --no-daemon --stacktrace
 
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
           name: endless-apk-${{ github.run_number }}
-          path: app/app/build/outputs/apk/release/*.apk
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -124,7 +122,7 @@ jobs:
         run: |
           set -euo pipefail
           TAG="apk-$(date +%Y%m%d-%H%M)"
-          gh release create "$TAG" app/app/build/outputs/apk/release/*.apk \
+          gh release create "$TAG" app/build/outputs/apk/release/*.apk \
             --title "永无止境 $TAG" \
             --notes "自动构建 #${{ github.run_number }} · commit ${{ github.sha }}" \
             --repo "${{ github.repository }}"
