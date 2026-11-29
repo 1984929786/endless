@@ -5,6 +5,34 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>永无止境</title>
 <link rel="stylesheet" href="app.css">
+<script>
+/* 最先执行、不依赖任何模块的错误捕获：任何脚本错误直接上屏 */
+(function(){
+  var box=null;
+  function put(msg){
+    try{
+      if(!box){
+        box=document.createElement('div');
+        box.id='__err';
+        box.style.cssText='position:fixed;left:0;right:0;bottom:0;z-index:2147483647;max-height:45vh;overflow:auto;'+
+          'background:rgba(140,0,0,.97);color:#fff;font:11px/1.45 monospace;padding:8px;white-space:pre-wrap;word-break:break-all';
+        (document.body||document.documentElement).appendChild(box);
+      }
+      box.textContent += msg+'\n';
+      box.scrollTop = box.scrollHeight;
+    }catch(e){}
+  }
+  window.addEventListener('error', function(e){
+    if(e && e.target && e.target.tagName==='SCRIPT'){
+      put('[SCRIPT LOAD FAIL] '+(e.target.src||'')); return;
+    }
+    put('[ERROR] '+(e.message||e.error||'')+'\n  @ '+String(e.filename||'').split('/').pop()+':'+(e.lineno||''));
+  }, true);
+  window.addEventListener('unhandledrejection', function(e){
+    put('[PROMISE] '+((e.reason&&(e.reason.message||e.reason))||''));
+  });
+})();
+</script>
 </head>
 <body>
 <div id="app">

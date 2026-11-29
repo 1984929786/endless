@@ -58,6 +58,8 @@ class MainActivity : Activity() {
         w.settings.textZoom = 100
         w.setBackgroundColor(0xFF0d0f13.toInt())
         w.isVerticalScrollBarEnabled = false
+        w.settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
+        w.clearCache(true)
         w.addJavascriptInterface(bridge(), "Native")
         w.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
