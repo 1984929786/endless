@@ -1,4 +1,67 @@
 plugins {
-    id 'com.android.application' version '8.5.2' apply false
-    id 'org.jetbrains.kotlin.android' version '1.9.24' apply false
+    id 'com.android.application'
+    // 显式声明 Kotlin 插件：旧工程靠根 build.gradle 里的 apply false 声明，
+    // 新工程没有那条声明，kotlinOptions{} 就不存在（CI 第一次构建就炸在这）
+    id 'org.jetbrains.kotlin.android'
+}
+
+// 纯 Java/Kotlin 无第三方依赖：org.json、HttpURLConnection、Canvas 都是系统自带。
+// 不用 appcompat / core-ktx / coroutines / security-crypto —— 少一个依赖少一个坑，
+// 而且 EncryptedSharedPreferences 在部分 ROM 上会崩（旧版就踩过）。
+android {
+    namespace 'com.xundao.yongwuzhijing'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.xundao.yongwuzhijing"
+        minSdk 26
+        targetSdk 34
+        versionCode(Integer.parseInt(System.getenv("VERSION_CODE") ?: "5"))
+        versionName(System.getenv("VERSION_NAME") ?: "5.0.0")
+
+        ndk { abiFilters 'arm64-v8a' }
+    }
+
+    buildTypes {
+        debug { minifyEnabled false }
+        release { minifyEnabled false }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    kotlinOptions { jvmTarget = '17' }
+
+    packaging {
+        jniLibs { useLegacyPackaging = true }
+    }
+
+    // assets 里有 110MB 的 node 二进制和几万个 .mjs，绝不能压缩、不能被 aapt 解析
+    androidResources {
+        noCompress 'bin'
+        noCompress 'mjs'
+        noCompress 'cjs'
+        noCompress 'gz'
+        noCompress 'wasm'
+        noCompress 'json'
+        ignoreAssetsPattern '!_*:!.*:!.github:!*~:!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini'
+    }
+
+    // 不让 Gradle 自己去动 assets —— 由 CI 下载好后放进来，本地也可能没放（debug 用 UI）
+    sourceSets {
+        main {
+            assets.srcDirs = ['src/main/assets']
+        }
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    // 刻意留空
 }
