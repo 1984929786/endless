@@ -112,10 +112,10 @@
         var rMid=rIn+step*(i+0.5)+S*0.008;
         var halfL=S*0.070, halfT=S*0.0160;
         if(lines[i]){
-          bar(ctx,c,ux,uy,tx,ty,rMid,0,halfL,halfT);
+          bar(ctx,c,c,ux,uy,tx,ty,rMid,0,halfL,halfT);
         }else{
-          bar(ctx,c,ux,uy,tx,ty,rMid,-S*0.036,S*0.020,halfT);
-          bar(ctx,c,ux,uy,tx,ty,rMid, S*0.036,S*0.020,halfT);
+          bar(ctx,c,c,ux,uy,tx,ty,rMid,-S*0.036,S*0.020,halfT);
+          bar(ctx,c,c,ux,uy,tx,ty,rMid, S*0.036,S*0.020,halfT);
         }
       }
     }

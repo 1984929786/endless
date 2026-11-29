@@ -191,7 +191,7 @@ class NativeBridge(private val context: Context) {
     // ================= session =================
 
     private fun session(action: String, a: JSONObject): String = when (action) {
-        "list" -> ok(JSONObject().put("items", JSONArray(gw.sessionMeta())))
+        "list" -> ok(JSONObject().put("items", gw.sessionMeta()))
         "load" -> ok(JSONObject().put("id", a.optString("id")).put("messages", gw.sessionMessages(a.optString("id"))))
         "new" -> ok(JSONObject().put("id", gw.createSession()))
         "id" -> ok(JSONObject().put("id", a.optString("id").ifBlank { "main" }))

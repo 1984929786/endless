@@ -70,7 +70,7 @@ input,textarea{font:inherit;color:var(--text)}
 /* ---------- 侧栏会话 ---------- */
 #side{position:absolute;inset:0;z-index:30;display:none}
 #side.open{display:block}
-#sideMask{position:absolute;inset:0;background:rgba(0,0,0,.5)}
+#sideMask{position:absolute;inset:0;background:rgba(0,0,0,.68)}
 #sideBox{position:absolute;left:0;top:0;bottom:0;width:76%;max-width:320px;background:#12161d;
   border-right:1px solid rgba(205,127,50,.15);display:flex;flex-direction:column;animation:slideIn .2s ease}
 #sideBox .hdr h1{font-size:14px}
