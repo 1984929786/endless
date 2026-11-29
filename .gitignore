@@ -1,25 +1,14 @@
-# Gradle
-.gradle/
-build/
-*/build/
-.caches/
-
-# Local config
-local.properties
-
-# IDE
-.idea/
 *.iml
-*.swp
-*.swo
-
-# Keystore (CI 用 secret)
-*.keystore
-*.jks
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Logs
-*.log
+.gradle/
+local.properties
+keystore.properties
+.idea/
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+# 运行时由 CI 下载，不进仓库
+app/app/src/main/assets/oc/
+app/app/src/main/assets/node_dir/
