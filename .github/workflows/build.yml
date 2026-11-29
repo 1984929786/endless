@@ -102,35 +102,32 @@ jobs:
           VERSION_CODE: ${{ github.run_number }}
         run: |
           set -euo pipefail
+          # 用 keytool 在 runner 上生成 PKCS12 keystore（Java 原生，Gradle 最稳）
+          mkdir -p .sign
+          printf '%s' "${{ vars.SIGN_KEY_B64 }}" | base64 -d > .sign/key.pem
+          printf '%s' "${{ vars.SIGN_CERT_B64 }}" | base64 -d > .sign/cert.der
+          # 先把 PEM 私钥转成 DER（keytool -importkeystore 不适用，改走 openssl 生成 p12）
+          openssl pkcs8 -topk8 -inform PEM -in .sign/key.pem -outform DER -nocrypt -out .sign/key.pk8 2>/dev/null || \
+            openssl rsa -in .sign/key.pem -outform DER -out .sign/key.pk8
+          openssl pkcs8 -topk8 -inform PEM -in .sign/key.pem -nocrypt -out .sign/key.pem8
+          openssl x509 -inform DER -in .sign/cert.der -out .sign/cert.pem
+          openssl pkcs12 -export -in .sign/cert.pem -inkey .sign/key.pem8 -name "${{ vars.SIGN_ALIAS }}" \
+            -passout "pass:${{ vars.SIGN_PASS }}" -out .sign/keystore.p12
+          ls -l .sign/
           # 仓库根就是 Gradle 根工程（settings.gradle / build.gradle 在根，模块在 app/）
           ls -l settings.gradle build.gradle app/build.gradle
+          SIGN_STORE_B64="$(base64 -w0 .sign/keystore.p12)" \
+          SIGN_PASS="${{ vars.SIGN_PASS }}" \
+          SIGN_ALIAS="${{ vars.SIGN_ALIAS }}" \
           gradle assembleRelease --no-daemon --stacktrace
-
-      - name: 签名 APK
-        env:
-          SIGN_CERT_B64: ${{ vars.SIGN_CERT_B64 }}
-          SIGN_KEY_B64: ${{ vars.SIGN_KEY_B64 }}
-        run: |
-          set -euo pipefail
-          BT="${ANDROID_SDK_ROOT}/build-tools/34.0.0"
-          mkdir -p .sign
-          printf '%s' "$SIGN_CERT_B64" | base64 -d > .sign/cert.der
-          printf '%s' "$SIGN_KEY_B64" | base64 -d > .sign/key.rsa
-          UNSIGNED=$(ls app/build/outputs/apk/release/*-unsigned.apk)
-          SIGNED="app/build/outputs/apk/release/endless-signed.apk"
-          "$BT/apksigner" sign \
-            --key .sign/key.rsa --cert .sign/cert.der \
-            --min-sdk-version 26 --v1-signing-enabled true --v2-signing-enabled true \
-            --out "$SIGNED" "$UNSIGNED"
-          "$BT/apksigner" verify --print-certs "$SIGNED"
-          rm -f "$UNSIGNED"
           ls -l app/build/outputs/apk/release/
+
 
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
           name: endless-apk-${{ github.run_number }}
-          path: app/build/outputs/apk/release/endless-signed.apk
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -141,7 +138,7 @@ jobs:
         run: |
           set -euo pipefail
           TAG="apk-$(date +%Y%m%d-%H%M)"
-          gh release create "$TAG" app/build/outputs/apk/release/endless-signed.apk \
+          gh release create "$TAG" app/build/outputs/apk/release/*.apk \
             --title "永无止境 $TAG" \
             --notes "自动构建 #${{ github.run_number }} · commit ${{ github.sha }}" \
             --repo "${{ github.repository }}"

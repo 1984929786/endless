@@ -8,6 +8,31 @@ plugins {
 // 纯 Java/Kotlin 无第三方依赖：org.json、HttpURLConnection、Canvas 都是系统自带。
 // 不用 appcompat / core-ktx / coroutines / security-crypto —— 少一个依赖少一个坑，
 // 而且 EncryptedSharedPreferences 在部分 ROM 上会崩（旧版就踩过）。
+// 签名：CI 通过环境变量提供 PKCS#12 keystore（base64）+ 口令；本地无则跳过（debug 构建）
+// 为什么不直接让 apksigner 读 PEM：实测 apksigner 只认 PKCS#8 且对 PEM 标签敏感，
+// 而 Node 导出的 PKCS#8 带 NULL 算法参数也被 Java 拒；PKCS#12 是 Java 原生格式，稳。
+def signStore = System.getenv("SIGN_STORE_B64")
+def signPass = System.getenv("SIGN_PASS") ?: "xundao"
+if (signStore) {
+    def ks = file("${buildDir}/signing/keystore.p12")
+    ks.parentFile.mkdirs()
+    ks.bytes = signStore.decodeBase64()
+    android {
+        signingConfigs {
+            release {
+                storeFile ks
+                storeType 'pkcs12'
+                storePassword signPass
+                keyAlias System.getenv("SIGN_ALIAS") ?: "xundao"
+                keyPassword signPass
+            }
+        }
+        buildTypes {
+            release { signingConfig signingConfigs.release }
+        }
+    }
+}
+
 android {
     namespace 'com.xundao.yongwuzhijing'
     compileSdk 34
