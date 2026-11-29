@@ -106,11 +106,31 @@ jobs:
           ls -l settings.gradle build.gradle app/build.gradle
           gradle assembleRelease --no-daemon --stacktrace
 
+      - name: 签名 APK
+        env:
+          SIGN_CERT_B64: ${{ vars.SIGN_CERT_B64 }}
+          SIGN_KEY_B64: ${{ vars.SIGN_KEY_B64 }}
+        run: |
+          set -euo pipefail
+          BT="${ANDROID_SDK_ROOT}/build-tools/34.0.0"
+          mkdir -p .sign
+          printf '%s' "$SIGN_CERT_B64" | base64 -d > .sign/cert.der
+          printf '%s' "$SIGN_KEY_B64" | base64 -d > .sign/key.pem
+          UNSIGNED=$(ls app/build/outputs/apk/release/*-unsigned.apk)
+          SIGNED="app/build/outputs/apk/release/endless-signed.apk"
+          "$BT/apksigner" sign \
+            --key .sign/key.pem --cert .sign/cert.der \
+            --min-sdk-version 26 --v1-signing-enabled true --v2-signing-enabled true \
+            --out "$SIGNED" "$UNSIGNED"
+          "$BT/apksigner" verify --print-certs "$SIGNED"
+          rm -f "$UNSIGNED"
+          ls -l app/build/outputs/apk/release/
+
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
           name: endless-apk-${{ github.run_number }}
-          path: app/build/outputs/apk/release/*.apk
+          path: app/build/outputs/apk/release/endless-signed.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -121,7 +141,7 @@ jobs:
         run: |
           set -euo pipefail
           TAG="apk-$(date +%Y%m%d-%H%M)"
-          gh release create "$TAG" app/build/outputs/apk/release/*.apk \
+          gh release create "$TAG" app/build/outputs/apk/release/endless-signed.apk \
             --title "永无止境 $TAG" \
             --notes "自动构建 #${{ github.run_number }} · commit ${{ github.sha }}" \
             --repo "${{ github.repository }}"
