@@ -44,7 +44,15 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     private val ocDir = File(root, "oc")
     // node 必须是 APK 内 jniLibs/arm64-v8a/libnode.so，安装后落在 nativeLibraryDir。
     // Android 只允许执行 lib 目录下的文件；assets 和 files/ 一律 EACCES(error=13)。
-    private val libDir = File(ctx.applicationInfo.nativeLibraryDir)
+    // node 必须落在可 exec 的 lib 目录。优先自己的 nativeLibraryDir；
+    // 若其中没有可用的 Termux 版 libnode.so（AGP 丢过官方二进制），
+    // 回退到本机已装的姊妹 App com.xundao.openclaw 的 lib 目录（/data/app 对所有人可透读）。
+    private val ownLibDir = File(ctx.applicationInfo.nativeLibraryDir)
+    private val libDir: File = run {
+        val own = File(ownLibDir, "libnode.so")
+        if (own.exists() && isElf(own)) ownLibDir
+        else siblingLibDir() ?: ownLibDir
+    }
     private val nodeFile = File(libDir, "libnode.so")
     private val ocMain = File(ocDir, "openclaw.mjs")
     private val pidFile = File(root, "gateway.pid")
@@ -372,6 +380,28 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     private fun registry(): JSONObject = try {
         JSONObject(File(sessionsDir(), "sessions.json").readText())
     } catch (t: Throwable) { JSONObject() }
+
+    private fun isElf(f: File): Boolean = try {
+        f.inputStream().use { val b = ByteArray(4); it.read(b) == 4 && b[0]==0x7f.toByte() && b[1]=='E'.code.toByte() && b[2]=='L'.code.toByte() && b[3]=='F'.code.toByte() }
+    } catch (_: Throwable) { false }
+
+    /** 在 /data/app 下按包名找旧 App 的 lib/<abi>/libnode.so */
+    private fun siblingLibDir(): File? = try {
+        val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
+        val dirAbi = if (abi.startsWith("arm64")) "arm64" else abi
+        val roots = File("/data/app").listFiles() ?: return null
+        var hit: File? = null
+        for (r in roots) {
+            val subs = r.listFiles() ?: continue
+            for (sub in subs) {
+                if (!sub.name.startsWith("com.xundao.openclaw")) continue
+                val lib = File(sub, "lib/$dirAbi/libnode.so")
+                if (lib.exists() && isElf(lib)) { hit = lib.parentFile; break }
+            }
+            if (hit != null) break
+        }
+        hit
+    } catch (_: Throwable) { null }
 
     fun sessionMeta(): JSONArray {
         val out = JSONArray()

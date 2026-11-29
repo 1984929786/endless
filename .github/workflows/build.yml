@@ -81,7 +81,7 @@ jobs:
 
       - name: 下载原生运行时
         run: |
-          set -euo pipefail
+          set -eu
           # 1) node 运行时：必须用 Termux 编译的 libnode.so（真 ELF 共享库）。
           #    官方 node 二进制不是 .so，AGP 会静默丢弃，装完 nativeLibraryDir 里没有它 → error=2。
           #    Termux 的 deb 里就是 libnode.so + 一整套依赖 .so，全部是合法 ELF，能进 jniLibs。
@@ -104,8 +104,8 @@ jobs:
           deb_get "pool/main/libs/libsqlite/libsqlite_3.54.1-2_aarch64.deb"
           deb_get "pool/main/z/zlib/zlib_1.4_aarch64.deb"
           deb_get "pool/main/libf/libffi/libffi_3.8.2_aarch64.deb"
-          echo "--- 解出的 lib ---"
-          find /tmp/deb/root -path '*lib/*.so*' | head -40
+          echo "--- 解出的 lib（计数）---"
+          find /tmp/deb/root -path '*lib/*.so*' -name '*.so*' | wc -l
           # 收集 .so 实体到 jniLibs
           find /tmp/deb/root -path '*lib/*.so*' -type f | while read f; do
             bn=$(basename "$f")
@@ -114,7 +114,7 @@ jobs:
                 cp -fL "$f" "app/src/main/jniLibs/arm64-v8a/$bn" ;;
             esac
           done
-          echo "--- jniLibs ---"; ls -la app/src/main/jniLibs/arm64-v8a/
+          echo "--- jniLibs ---"; ls -la app/src/main/jniLibs/arm64-v8a/ || true
           test -f app/src/main/jniLibs/arm64-v8a/libnode.so || { echo "缺少 libnode.so"; exit 1; }
           cp app/src/main/jniLibs/arm64-v8a/libnode.so app/src/main/assets/node_dir/libnode.so
           # 2) openclaw 包：不再展开进 assets（几万个 .mjs 会把 APK 条目数抬过 65535 上限），
