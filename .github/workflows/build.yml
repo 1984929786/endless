@@ -87,33 +87,35 @@ jobs:
           #    Termux 的 deb 里就是 libnode.so + 一整套依赖 .so，全部是合法 ELF，能进 jniLibs。
           mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets/node_dir
           TMX=https://packages.termux.dev/apt/termux-main
-          DEBS="pool/main/n/nodejs/nodejs_26.13.1_aarch64.deb
-          pool/main/libc/libc++/libc++_30_aarch64.deb
-          pool/main/o/openssl/openssl_1:3.6.5_aarch64.deb
-          pool/main/c/c-ares/c-ares_1.34.9_aarch64.deb
-          pool/main/libi/libicu/libicu_79.1_aarch64.deb
-          pool/main/libs/libsqlite/libsqlite_3.54.1-2_aarch64.deb
-          pool/main/z/zlib/zlib_1.4_aarch64.deb
-          pool/main/libf/libffi/libffi_3.8.2_aarch64.deb"
-          mkdir -p /tmp/deb && cd /tmp/deb
-          for d in $DEBS; do
-            fn=$(basename "$d" | sed 's/%3a/:/g')
-            curl -fsSL "$TMX/$d" -o "$fn"
-            ar x "$fn"
-            tar xf data.tar.xz
-          done
-          # 把所有 lib/*.so* 收进 jniLibs（只留 .so 实体，符号链接跳过）
-          find /tmp/deb -path '*/lib/*.so*' -type f | while read f; do
+          rm -rf /tmp/deb && mkdir -p /tmp/deb
+          deb_get() {  # $1=path under pool
+            local url="$TMX/$1"
+            local fn=$(basename "$1")
+            echo "GET $fn"
+            curl -fsSL "$url" -o "/tmp/deb/$fn"
+            dpkg-deb -x "/tmp/deb/$fn" /tmp/deb/root
+          }
+          set -e
+          deb_get "pool/main/n/nodejs/nodejs_26.13.1_aarch64.deb"
+          deb_get "pool/main/libc/libc%2B%2B/libc%2B%2B_30_aarch64.deb"
+          deb_get "pool/main/o/openssl/openssl_1%3A3.6.5_aarch64.deb"
+          deb_get "pool/main/c/c-ares/c-ares_1.34.9_aarch64.deb"
+          deb_get "pool/main/libi/libicu/libicu_79.1_aarch64.deb"
+          deb_get "pool/main/libs/libsqlite/libsqlite_3.54.1-2_aarch64.deb"
+          deb_get "pool/main/z/zlib/zlib_1.4_aarch64.deb"
+          deb_get "pool/main/libf/libffi/libffi_3.8.2_aarch64.deb"
+          echo "--- 解出的 lib ---"
+          find /tmp/deb/root -path '*lib/*.so*' | head -40
+          # 收集 .so 实体到 jniLibs
+          find /tmp/deb/root -path '*lib/*.so*' -type f | while read f; do
             bn=$(basename "$f")
             case "$bn" in
               libnode.so|libc++_shared.so|libcares.so|libcrypto*.so|libssl*.so|libicu*.so|libsqlite*.so|libz*.so|libffi*.so)
-                cp -f "$f" "app/src/main/jniLibs/arm64-v8a/$bn" ;;
+                cp -fL "$f" "app/src/main/jniLibs/arm64-v8a/$bn" ;;
             esac
           done
-          ls -la app/src/main/jniLibs/arm64-v8a/
-          # node 可执行入口：judge 用 libnode.so 本身（它带 main）
+          echo "--- jniLibs ---"; ls -la app/src/main/jniLibs/arm64-v8a/
           test -f app/src/main/jniLibs/arm64-v8a/libnode.so || { echo "缺少 libnode.so"; exit 1; }
-          # 留一份到 assets 供存在性检查
           cp app/src/main/jniLibs/arm64-v8a/libnode.so app/src/main/assets/node_dir/libnode.so
           # 2) openclaw 包：不再展开进 assets（几万个 .mjs 会把 APK 条目数抬过 65535 上限），
           #    原样作为单个 assets/oc.zip 打进包，首次启动由 GatewayLauncher 解压到 files/oc。
