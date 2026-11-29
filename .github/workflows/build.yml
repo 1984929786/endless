@@ -83,19 +83,18 @@ jobs:
       - name: 下载原生运行时
         run: |
           set -euo pipefail
-          mkdir -p app/src/main/assets/oc app/src/main/assets/node_dir
+          mkdir -p app/src/main/assets/node_dir
           # 1) node 二进制（arm64），重命名为 libnode.so 才能被 Android 允许执行
           curl -fsSL "$NODE_URL" -o /tmp/node.tar.xz
           tar -xJf /tmp/node.tar.xz -C /tmp
           cp /tmp/node-v22.22.1-linux-arm64/bin/node app/src/main/assets/node_dir/libnode.so
           chmod +x app/src/main/assets/node_dir/libnode.so
           ls -l app/src/main/assets/node_dir/
-          # 2) openclaw 包（zip 是直接以包根为根的，没有顶层目录）
-          curl -fsSL "$OC_ZIP" -o /tmp/oc.zip
-          unzip -q /tmp/oc.zip -d app/src/main/assets/oc
-          du -sh app/src/main/assets/oc
-          test -f app/src/main/assets/oc/openclaw.mjs
-          test -f app/src/main/assets/oc/package.json
+          # 2) openclaw 包：不再展开进 assets（几万个 .mjs 会把 APK 条目数抬过 65535 上限），
+          #    原样作为单个 assets/oc.zip 打进包，首次启动由 GatewayLauncher 解压到 files/oc。
+          curl -fsSL "$OC_ZIP" -o app/src/main/assets/oc.zip
+          ls -l app/src/main/assets/oc.zip
+          unzip -l app/src/main/assets/oc.zip | grep -E 'openclaw\.mjs|package\.json'
 
       - name: 构建
         env:

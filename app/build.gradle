@@ -46,6 +46,7 @@ android {
         noCompress 'gz'
         noCompress 'wasm'
         noCompress 'json'
+        noCompress 'zip'
         ignoreAssetsPattern '!_*:!.*:!.github:!*~:!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini'
     }
 

@@ -98,7 +98,9 @@ class GatewayLauncher private constructor(private val ctx: Context) {
                 try {
                     Runtime.getRuntime().exec(arrayOf("chmod", "755", nodeFile.absolutePath)).waitFor()
                 } catch (_: Throwable) {}
-                copyAssetDir("oc", ocDir)
+                // openclaw 在 assets 里是单个 oc.zip（展开进 assets 会让 APK 条目超过 65535 上限），
+                // 首次启动/版本变更时解压到 files/oc；解压失败直接抛，由 catch 落 lastErr。
+                unzipAsset("oc.zip", ocDir)
                 marker.writeText(ver)
                 installed = true
                 Boot.trace(ctx, "运行时安装完成 node=" + nodeFile.length() + " oc=" + ocDir.list()?.size)
@@ -116,7 +118,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     fun verifyAssets(): String {
         val miss = ArrayList<String>()
         try { ctx.assets.open("node_dir/libnode.so").close() } catch (t: Throwable) { miss.add("node_dir/libnode.so") }
-        try { ctx.assets.open("oc/openclaw.mjs").close() } catch (t: Throwable) { miss.add("oc/openclaw.mjs") }
+        try { ctx.assets.open("oc.zip").close() } catch (t: Throwable) { miss.add("oc.zip") }
         try { ctx.assets.open("kb/docs.bin.gz").close() } catch (t: Throwable) { miss.add("kb/docs.bin.gz") }
         return if (miss.isEmpty()) "" else "缺资源: " + miss.joinToString(",")
     }
@@ -131,6 +133,32 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         dst.parentFile?.mkdirs()
         ctx.assets.open(name).use { input ->
             dst.outputStream().use { out -> input.copyTo(out, 64 * 1024) }
+        }
+    }
+
+    /** 把 assets 里的一个 .zip 解到 dst 目录（条目有顶层目录也无妨，取剥离一层后的内容） */
+    private fun unzipAsset(name: String, dst: File) {
+        java.util.zip.ZipInputStream(ctx.assets.open(name).buffered(64 * 1024)).use { zin ->
+            var e = zin.nextEntry
+            while (e != null) {
+                val raw = e.name.replace('\\', '/')
+                // zip 是包根为根（无顶层目录），但仍兜底剥掉唯一顶层目录
+                if (raw.isNotEmpty()) {
+                    val target = File(dst, raw)
+                    val canonDst = dst.canonicalFile
+                    if (!target.canonicalFile.path.startsWith(canonDst.path + File.separator) && target.canonicalFile != canonDst) {
+                        throw SecurityException("zip 路径越界: " + raw)
+                    }
+                    if (e.isDirectory) {
+                        target.mkdirs()
+                    } else {
+                        target.parentFile?.mkdirs()
+                        java.io.FileOutputStream(target).use { out -> zin.copyTo(out, 64 * 1024) }
+                    }
+                }
+                zin.closeEntry()
+                e = zin.nextEntry
+            }
         }
     }
 
