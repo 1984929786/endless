@@ -15,7 +15,7 @@ import android.widget.FrameLayout
 
 /**
  * 单 Activity 双 WebView：
- *  - splash：assets/ui/splash.html，3 秒青铜门开 + 太极旋转
+ *  - splash：assets/ui/splash.html，5 秒青铜门开 + 太极八卦旋转
  *  - main  ：assets/ui/index.html（面板）
  * 两个 WebView 都注入 Native 桥；启动页通过原生回调切换到主界面（不依赖 window.Native 的时序）
  */
@@ -74,7 +74,7 @@ class MainActivity : Activity() {
         root.addView(w, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         w.loadUrl("file:///android_asset/ui/splash.html")
         // 保底：3.6 秒后无论如何进主界面（页面脚本失败也不能卡住）
-        root.postDelayed({ enterMain() }, 3600)
+        root.postDelayed({ enterMain() }, 6000)
     }
 
     fun enterMain() {

@@ -8,7 +8,6 @@
 (function () {
   'use strict';
   var Y = window.YWZJ, C = Y.core, S = Y.state;
-  if (!C.hasNative()) return;
 
   function loadBrain() {
     var r = C.call('brain', 'list', {});
@@ -46,12 +45,40 @@
     setTimeout(pollGw, (S.gw.starting) ? 1200 : 3000);
   }
 
+  /** 全局异常面板：任何 JS 错误直接显示到屏幕上，白屏/点不动时能看到原因 */
+  function showFatal(msg) {
+    try {
+      var d = document.getElementById('fatalBox');
+      if (!d) {
+        d = document.createElement('div');
+        d.id = 'fatalBox';
+        d.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:99999;max-height:42vh;overflow:auto;' +
+          'background:rgba(120,20,20,.97);color:#fff;font:11px/1.5 monospace;padding:8px 10px;' +
+          'white-space:pre-wrap;word-break:break-all;border-top:2px solid #ff6b6b';
+        (document.body || document.documentElement).appendChild(d);
+      }
+      d.textContent += msg + '\n';
+      d.scrollTop = d.scrollHeight;
+    } catch (e) { }
+  }
+  window.addEventListener('error', function (e) {
+    showFatal('[ERROR] ' + (e.message || '') + '\n  @ ' + (e.filename || '').split('/').pop() + ':' + (e.lineno || ''));
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    showFatal('[PROMISE] ' + ((e.reason && (e.reason.message || e.reason)) || ''));
+  });
+
+  function step(name, fn) {
+    try { fn(); } catch (e) { showFatal('[INIT ' + name + '] ' + (e && e.message ? e.message : e)); }
+  }
+
   function boot() {
-    if (!C.hasNative()) {
+    var bridgeOK = C.hasNative();
+    if (!bridgeOK) {
       C.toast('原生桥不可用：无法启动网关', 6000);
       C.$('#statusText').textContent = '原生桥缺失';
       C.$('#dot').className = 'dot off';
-      return;
+      showFatal('[INIT] window.Native 缺失，桥未注入。按钮/悬浮球不可用。');
     }
     // 记住上次会话
     try {
@@ -59,17 +86,19 @@
       if (last) S.sessionId = last;
     } catch (e) { }
 
-    loadBrain();
-    Y.chat.init();
-    Y.pages.init();
-    Y.orb.init();
-    Y.chat.loadSession(S.sessionId);
-    pollGw();
+    // 每一步独立，一步失败不影响其余（按钮必须绑上）
+    step('brain', loadBrain);
+    step('chat', function () { Y.chat.init(); });
+    step('pages', function () { Y.pages.init(); });
+    step('orb', function () { Y.orb.init(); });
+    step('session', function () { Y.chat.loadSession(S.sessionId); });
+    if (bridgeOK) step('poll', pollGw);
 
-    // 状态变化刷新悬浮球配色
     setInterval(function () {
-      var r = C.call('gateway', 'status', {});
-      if (r.ok) { S.gw.running = r.running; S.gw.starting = r.starting; }
+      try {
+        var r = C.call('gateway', 'status', {});
+        if (r.ok) { S.gw.running = r.running; S.gw.starting = r.starting; }
+      } catch (e) { }
     }, 2500);
   }
 

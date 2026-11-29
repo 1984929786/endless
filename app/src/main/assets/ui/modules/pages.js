@@ -332,37 +332,44 @@
   Y.pages = {
     init: function () {
       var C_ = C;
-      C_('#btnMenu').addEventListener('click', openSessions);
-      C_('#btnSideClose').addEventListener('click', closeSessions);
-      C_('#sideMask').addEventListener('click', closeSessions);
-      C_('#btnNew').addEventListener('click', function () { Y.chat.newSession(); closeSessions(); });
-      C_('#btnBrain').addEventListener('click', openBrain);
-      C_('#btnSet').addEventListener('click', openSet);
-      C_('#btnBrainBack').addEventListener('click', back);
-      C_('#btnEditBack').addEventListener('click', back);
-      C_('#btnSetBack').addEventListener('click', back);
-      C_('#btnAddBrain').addEventListener('click', function () { openEdit(''); });
-      C_('#btnSave').addEventListener('click', save);
-      C_('#btnDel').addEventListener('click', del);
-      C_('#btnProbe').addEventListener('click', probe);
-      C_('#btnFetch').addEventListener('click', fetchModels);
-      C_('#btnGwRestart').addEventListener('click', function () {
+      function B(sel, fn) {
+        try {
+          var el = C_(sel);
+          if (!el) { console.warn('缺元素: ' + sel); return; }
+          el.addEventListener('click', fn);
+        } catch (e) { console.error('绑定失败 ' + sel + ': ' + (e && e.message)); }
+      }
+      B('#btnMenu', openSessions);
+      B('#btnSideClose', closeSessions);
+      B('#sideMask', closeSessions);
+      B('#btnNew', function () { Y.chat.newSession(); closeSessions(); });
+      B('#btnBrain', openBrain);
+      B('#btnSet', openSet);
+      B('#btnBrainBack', back);
+      B('#btnEditBack', back);
+      B('#btnSetBack', back);
+      B('#btnAddBrain', function () { openEdit(''); });
+      B('#btnSave', save);
+      B('#btnDel', del);
+      B('#btnProbe', probe);
+      B('#btnFetch', fetchModels);
+      B('#btnGwRestart', function () {
         C.toast('重启网关…');
         var r = C.call('gateway', 'restart', {});
-        C.toast(r.ok && r.ok ? '网关已重启' : ('重启失败：' + (r.err || '')));
+        C.toast(r.ok ? '网关已重启' : ('重启失败：' + (r.err || '')));
         renderSet();
       });
-      C_('#btnGwLog').addEventListener('click', gwLog);
-      C_('#btnCrash').addEventListener('click', crash);
-      C_('#btnBattery').addEventListener('click', function () {
+      B('#btnGwLog', gwLog);
+      B('#btnCrash', crash);
+      B('#btnBattery', function () {
         var r = C.call('ui', 'requestBattery', {});
         C.toast(r.ok ? '已打开电池优化设置' : ('失败：' + (r.err || '')));
       });
-      C_('#btnExportLog').addEventListener('click', function () {
+      B('#btnExportLog', function () {
         var r = C.call('diag', 'exportLog', {});
         C.toast(r.ok ? ('已导出：' + r.path) : ('导出失败：' + (r.err || '')), 4000);
       });
-      C_('#btnWallpaper').addEventListener('click', function () {
+      B('#btnWallpaper', function () {
         C.toast('在系统设置 → 壁纸里选「永无止境·太极」');
       });
     },
