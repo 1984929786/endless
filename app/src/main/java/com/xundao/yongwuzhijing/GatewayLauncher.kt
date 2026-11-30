@@ -422,7 +422,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
                 } catch (_: Throwable) { false }
                 if (!linked) src.copyTo(dst, overwrite = true)
             }
-        } catch (_: Throwable) { CrashCatcher.stage("soname 链接失败", null) }
+        } catch (t: Throwable) { CrashCatcher.stage("soname 链接失败", t) }
         return dir
     }
 
