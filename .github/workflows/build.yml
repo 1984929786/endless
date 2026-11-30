@@ -108,6 +108,11 @@ jobs:
           #    改名为 libnode.so 放进 jniLibs，依赖 .so 一起放进 jniLibs，
           #    运行时用 LD_LIBRARY_PATH 指向 nativeLibraryDir（GatewayLauncher 已做）。
           #  * AGP 会丢弃不带 .so 后缀的文件，所以收集时一律改名成 lib*.so。
+          #  * **AGP 只认 `lib<名字>.so` 一种文件名**：`libcrypto.so.3`/`libssl.so.3`/
+          #    `libz.so.1`/`libicu*.so.79` 全被静默丢弃（2026-11-30 实测：11 个只进 5 个）。
+          #    所以 jniLibs 里用合法名（libcrypto3.so 等），真实 soname 由 GatewayLauncher
+          #    启动前在 files/nodelibs/ 里软链出来，再把它放进 LD_LIBRARY_PATH。
+          #    两边名字的对应关系写死在运行时 NODE_LIB_MAP（见 GatewayLauncher.kt），改这边要同步改那边。
           # ----------------------------------------------------------------
           mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets/node_dir
           TMX=https://packages.termux.dev/apt/termux-main
@@ -149,15 +154,15 @@ jobs:
           }
           miss=""
           pick libc++_shared.so libc++_shared.so || miss="$miss libc++_shared.so"
-          pick libcrypto.so.3     libcrypto.so.3 || miss="$miss libcrypto.so.3"
-          pick libssl.so.3        libssl.so.3 || miss="$miss libssl.so.3"
+          pick libcrypto3.so     libcrypto.so.3 || miss="$miss libcrypto.so.3"
+          pick libssl3.so        libssl.so.3 || miss="$miss libssl.so.3"
           pick libcares.so        libcares.so || miss="$miss libcares.so"
           pick libsqlite3.so      libsqlite3.so.3.54.1 || miss="$miss libsqlite3.so"
-          pick libz.so.1          libz.so.1.4 || miss="$miss libz.so.1"
+          pick libz1.so           libz.so.1.4 || miss="$miss libz.so.1"
           pick libffi.so          libffi.so.8.3 libffi.so || miss="$miss libffi.so"
-          pick libicui18n.so.79   libicui18n.so.79.1 || miss="$miss libicui18n.so.79"
-          pick libicuuc.so.79     libicuuc.so.79.1 || miss="$miss libicuuc.so.79"
-          pick libicudata.so.79   libicudata.so.79.1 || miss="$miss libicudata.so.79"
+          pick libicui18n79.so    libicui18n.so.79.1 || miss="$miss libicui18n.so.79"
+          pick libicuuc79.so      libicuuc.so.79.1 || miss="$miss libicuuc.so.79"
+          pick libicudata79.so    libicudata.so.79.1 || miss="$miss libicudata.so.79"
           if [ -n "$miss" ]; then echo "FATAL: 依赖缺失:$miss"; ls -l "$TLR/lib"; exit 1; fi
 
           echo "--- jniLibs ---"; ls -la "$OUT"
@@ -166,6 +171,10 @@ jobs:
             head -c4 "$f" | od -An -tx1 | tr -d ' \n' | grep -q '^7f454c46$' || { echo "FATAL: 不是 ELF: $f"; exit 1; }
           done
           echo "--- ELF 校验通过 ---"
+          # 3b) 个数硬校验：少一个名字就是 AGP 认不出来会丢的，构建期就报错（不再等到装机）
+          n=$(ls "$OUT"/*.so | wc -l)
+          [ "$n" -eq 11 ] || { echo "FATAL: jniLibs 应有 11 个 .so，实际 $n 个"; ls -l "$OUT"; exit 1; }
+          echo "--- 11 个 .so 齐全 ---"
 
           # GatewayLauncher 仍然照着 assets/node_dir/libnode.so 找节点（老代码兼容保留）
           cp -f "$OUT/libnode.so" app/src/main/assets/node_dir/libnode.so
@@ -175,6 +184,10 @@ jobs:
           ls -l app/src/main/assets/oc.zip
           unzip -l app/src/main/assets/oc.zip | grep -E 'openclaw\.mjs|package\.json' || { echo "FATAL: oc.zip 里没有 openclaw.mjs"; exit 1; }
           test "$(stat -c%s app/src/main/assets/oc.zip)" -gt 50000000 || { echo "FATAL: oc.zip 太小，下载不完整"; exit 1; }
+
+          # 5) 最终产物校验：APK 里 lib/arm64-v8a/ 必须真有 11 个 .so。
+          #    这一步就是“能用”与“看着构建成功”的分界线 —— 打包完直接查 APK 索引。
+          #    （打包后查，见下面的构建步骤）
 
       - name: 准备签名密钥（固定 keystore，不存在才生成）
         env:
@@ -208,6 +221,20 @@ jobs:
           SIGN_ALIAS="${{ vars.SIGN_ALIAS }}" \
           gradle assembleRelease --no-daemon --stacktrace
           ls -l app/build/outputs/apk/release/
+
+          # 2026-11-30 教训：构建成功 ≠ 能用。上次 11 个 .so 只进 5 个，
+          # 照样“全绿”发版，装机后网关进程立即退出。这里直接拆 APK 查清单。
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          echo "APK=$APK"
+          unzip -l "$APK" | grep -E 'lib/arm64-v8a/' | tee /tmp/apklibs.txt
+          n=$(grep -c 'lib/arm64-v8a/.*\.so$' /tmp/apklibs.txt || true)
+          echo "lib/arm64-v8a .so 个数 = $n"
+          [ "$n" -eq 11 ] || { echo "FATAL: APK 里只有 $n 个 .so，应为 11（AGP 把带版本号的库名丢了）"; exit 1; }
+          for f in libnode.so libc++_shared.so libcares.so libffi.so libsqlite3.so \
+                   libcrypto3.so libssl3.so libz1.so libicui18n79.so libicuuc79.so libicudata79.so; do
+            grep -q "lib/arm64-v8a/$f$" /tmp/apklibs.txt || { echo "FATAL: APK 缺 $f"; exit 1; }
+          done
+          echo "--- APK 原生库校验通过：11/11 ---"
 
       - name: 保存签名密钥指纹（校对用）
         if: always()

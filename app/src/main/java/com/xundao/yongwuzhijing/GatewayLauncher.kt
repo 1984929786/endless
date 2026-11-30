@@ -246,8 +246,15 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             env["NODE_OPTIONS"] = "--max-old-space-size=768"
             // Termux 版 libnode.so 依赖同目录的 libc++_shared/libicu/libssl 等，
             // 必须把 nativeLibraryDir 放进 LD_LIBRARY_PATH，否则 dlopen 失败
+            //
+            // 2026-11-30（实测）：AGP 只把 `lib<名字>.so` 打进 APK，带版本后缀的
+            // libcrypto.so.3 / libssl.so.3 / libz.so.1 / libicu*.so.79 全被静默丢弃。
+            // 所以 CI 在 jniLibs 里用合法名（libcrypto3.so …），这里启动前在
+            // files/nodelibs/ 里把它们软链回真名，再把这个目录排在 LD_LIBRARY_PATH 最前。
+            // 两边名字必须一致：改这里要同步改 .github/workflows/build.yml 的 pick 列表。
+            val sonameDir = prepareSonameLinks(libDir)
             val libDirPath = libDir.absolutePath
-            env["LD_LIBRARY_PATH"] = libDirPath + ":" + (env["LD_LIBRARY_PATH"] ?: "")
+            env["LD_LIBRARY_PATH"] = sonameDir.absolutePath + ":" + libDirPath + ":" + (env["LD_LIBRARY_PATH"] ?: "")
             pb.redirectErrorStream(true)
             val process = pb.start()
             proc = process
@@ -384,6 +391,40 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     private fun isElf(f: File): Boolean = try {
         f.inputStream().use { val b = ByteArray(4); it.read(b) == 4 && b[0]==0x7f.toByte() && b[1]=='E'.code.toByte() && b[2]=='L'.code.toByte() && b[3]=='F'.code.toByte() }
     } catch (_: Throwable) { false }
+
+    /**
+     * jniLibs 里的合法名 → 真实 soname。
+     * 为什么需要：AGP 只打包 `lib<名字>.so`，带版本号的（libcrypto.so.3 等）会被静默丢弃，
+     * 所以 CI 里一律存成 libcrypto3.so 这种合法名，运行时再软链回真名。
+     * **改这里必须同步改 .github/workflows/build.yml 里的 pick 列表。**
+     */
+    private fun prepareSonameLinks(libDir: File): File {
+        val map = listOf(
+            "libcrypto3.so" to "libcrypto.so.3",
+            "libssl3.so" to "libssl.so.3",
+            "libz1.so" to "libz.so.1",
+            "libicui18n79.so" to "libicui18n.so.79",
+            "libicuuc79.so" to "libicuuc.so.79",
+            "libicudata79.so" to "libicudata.so.79"
+        )
+        val dir = File(root, "nodelibs")
+        try {
+            dir.mkdirs()
+            for ((alias, soname) in map) {
+                val src = File(libDir, alias)
+                val dst = File(dir, soname)
+                if (!src.exists()) continue
+                if (dst.exists() && dst.length() == src.length() && dst.lastModified() >= src.lastModified()) continue
+                try { dst.delete() } catch (_: Throwable) {}
+                // 先试软链（不占空间）；ROM 不允许就复制
+                val linked = try {
+                    java.nio.file.Files.createSymbolicLink(dst.toPath(), src.toPath()); true
+                } catch (_: Throwable) { false }
+                if (!linked) src.copyTo(dst, overwrite = true)
+            }
+        } catch (_: Throwable) { CrashCatcher.stage("soname 链接失败", null) }
+        return dir
+    }
 
     /** 在 /data/app 下按包名找旧 App 的 lib/<abi>/libnode.so */
     private fun siblingLibDir(): File? {
