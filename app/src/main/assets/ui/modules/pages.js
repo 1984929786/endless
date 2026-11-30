@@ -500,6 +500,19 @@
         renderSet();
       });
       B('#btnGwLog', gwLog);
+      // 2026-12-01 网络自检：网关说 “Connection error” 但看不出原因，
+      // 用本 App 自己的 node 跑一次分级探测（node→证书→DNS→fetch），结果直接上屏。
+      B('#btnNetcheck', function () {
+        var out = C.$('#gwErr');
+        if (out) out.textContent = '网络自检中…';
+        C.toast('网络自检中…');
+        setTimeout(function () {
+          var r = C.call('gateway', 'netcheck', {});
+          var txt = r.ok ? (r.out || '(无输出)') : ('失败：' + (r.err || '未知'));
+          if (out) { out.textContent = txt; out.style.whiteSpace = 'pre-wrap'; }
+          C.toast(r.ok ? '自检完成，结果见下方' : '自检失败', 4000);
+        }, 50);
+      });
       B('#btnCrash', crash);
       B('#btnBattery', function () {
         var r = C.call('ui', 'requestBattery', {});

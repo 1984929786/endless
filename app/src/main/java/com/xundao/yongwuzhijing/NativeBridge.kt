@@ -82,6 +82,10 @@ class NativeBridge(private val context: Context) {
         "stop" -> { gw.stop(); ok(JSONObject().put("ok", true)) }
         "restart" -> ok(JSONObject().put("ok", gw.restart()).put("err", gw.lastError()))
         "info" -> ok(gw.diagJson(context))
+        // 2026-12-01：网络自检 —— 用本 App 自己的 node 发一次真实请求，
+        // 把完整错误栈显示出来。日志里只有 “Connection error.” 这种一句话，
+        // 根本看不出是 DNS、TLS 还是超时。
+        "netcheck" -> ok(gw.netCheck(a.optString("url", "https://api.stepfun.com/v1/models")))
         "log" -> {
             val n = a.optInt("lines", 200)
             ok(JSONObject().put("text", Tail.read(gw.logFile(), n)))

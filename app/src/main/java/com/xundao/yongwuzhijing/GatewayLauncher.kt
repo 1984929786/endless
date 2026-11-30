@@ -204,6 +204,66 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         } catch (t: Throwable) { false }
     }
 
+    /**
+     * 2026-12-01 网络自检：用本 App 自己的 libnode.so 发一次真实请求。
+     * 网关日志里只写 “LLM request failed: network connection error. rawError=Connection error.”，
+     * 看不出是 DNS 挂、证书挂、还是被防火墙拦。这里把 stage 一级级标出来。
+     */
+    fun netCheck(url: String): JSONObject {
+        val out = JSONObject()
+        val dir = File(root, "netcheck").apply { mkdirs() }
+        val js = File(dir, "probe.js")
+        js.writeText(
+            """
+            const st=(k,v)=>console.log('STAGE '+k+' '+v);
+            const tgt=${JSON.stringify(url)};
+            (async()=>{
+              st('node', process.version);
+              st('certs', require('tls').rootCertificates.length);
+              try{
+                const dns=require('dns').promises;
+                const h=new URL(tgt).hostname;
+                st('dns', 'resolving '+h);
+                const a=await dns.lookup(h,{all:true}).catch(e=>{throw new Error('DNS '+e.code)});
+                st('dns', JSON.stringify(a.map(x=>x.address)));
+              }catch(e){ st('dns-fail', e.message); }
+              try{
+                const r=await fetch(tgt,{method:'GET',headers:{Authorization:'Bearer probe'},signal:AbortSignal.timeout(12000)});
+                st('fetch', 'HTTP '+r.status);
+              }catch(e){
+                st('fetch-fail', (e&&e.message||'')+' | cause='+((e&&e.cause&&(e.cause.code||e.cause.message))||'none'));
+              }
+              st('done','');
+            })();
+            """.trimIndent()
+        )
+        return try {
+            if (!ensureInstalled()) return out.put("ok", false).put("err", "node 未就绪")
+            val pb = ProcessBuilder(nodeFile.absolutePath, js.absolutePath)
+            pb.directory(root)
+            val env = pb.environment()
+            env["HOME"] = root.absolutePath
+            env["TMPDIR"] = File(root, "tmp").apply { mkdirs() }.absolutePath
+            val sonameDir = prepareSonameLinks(libDir)
+            env["LD_LIBRARY_PATH"] = sonameDir.absolutePath + ":" + libDir.absolutePath + ":" + (env["LD_LIBRARY_PATH"] ?: "")
+            pb.redirectErrorStream(true)
+            val p = pb.start()
+            val sb = StringBuilder()
+            p.inputStream.bufferedReader().use { r ->
+                val deadline = System.currentTimeMillis() + 30000
+                while (System.currentTimeMillis() < deadline) {
+                    val line = r.readLine() ?: break
+                    sb.append(line).append('\n')
+                    if (line.contains("STAGE done")) break
+                }
+            }
+            p.waitFor()
+            out.put("ok", true).put("out", sb.toString())
+        } catch (t: Throwable) {
+            out.put("ok", false).put("err", t.toString())
+        }
+    }
+
     /** 纯端口探测（不改状态），供诊断用 */
     fun probePort(p: Int): Boolean = try {
         val c = URL("http://127.0.0.1:$p/").openConnection() as HttpURLConnection
