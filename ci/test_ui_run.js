@@ -21,12 +21,18 @@ function makeEl(id) {
   };
 }
 const els = new Map();
+// 2026-12-01 修：原来用选择器做 key，`#fKey` 和 `fKey` 会变成两个不同对象，
+// 真浏览器里是同一个元素 —— 假 DOM 不等价会掩盖 bug。现在统一归一化成 id。
+function normKey(sel) {
+  return String(sel || '').replace(/^[#.\s]+/, '').split(/[\s>]/)[0];
+}
 function getEl(sel) {
-  if (!els.has(sel)) els.set(sel, makeEl(sel));
-  return els.get(sel);
+  const k = normKey(sel);
+  if (!els.has(k)) els.set(k, makeEl(k));
+  return els.get(k);
 }
 const doc = {
-  getElementById: id => getEl('#' + id),
+  getElementById: id => getEl(id),
   querySelector: sel => getEl(sel),
   querySelectorAll: () => [],
   createElement: () => makeEl('tmp'),
@@ -86,6 +92,27 @@ ok = tryCall("openEdit('')", () => Y.pages.openEdit('')) && ok;
 ok = tryCall("setKind('api')", () => Y.pages.setKind('api')) && ok;
 // 3. 选本机类型
 ok = tryCall("setKind('local')", () => Y.pages.setKind('local')) && ok;
+
+// 4. API Key 可见性开关（点 👁 要能真切 input.type，且不抛）
+ok = tryCall("showKey 切换", () => {
+  Y.pages.openEdit('');
+  Y.pages.setKind('api');
+  const inp = doc.getElementById('fKey');
+  const before = inp.type;
+  Y.pages.toggleKey();
+  if (inp.type === before) throw new Error('type 没变化：' + before + ' → ' + inp.type);
+  Y.pages.toggleKey();
+  if (inp.type !== before) throw new Error('再切一次没回原状：' + inp.type);
+}) && ok;
+
+// 5. key 回显提示：填了 12 个字符后必须显示字数
+ok = tryCall("keyHint 字数回显", () => {
+  const inp = doc.getElementById('fKey');
+  inp.value = 'sk-abcdef123456';
+  Y.pages.keyHint();
+  const h = doc.getElementById('keyHint').textContent || '';
+  if (!h.includes('15')) throw new Error('字数没显示，得到: ' + h);
+}) && ok;
 
 console.log('backend calls: ' + calls.join(', '));
 if (!calls.some(c => c === 'brain.presets')) { console.log('FAIL: 没调到 brain.presets'); ok = false; }

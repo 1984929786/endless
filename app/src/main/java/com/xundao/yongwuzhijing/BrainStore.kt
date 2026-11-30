@@ -406,7 +406,18 @@ class BrainStore(private val ctx: Context) {
                 val text = j.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content", "") ?: ""
                 JSONObject().put("ok", true).put("ms", r.ms).put("text", text.take(40))
             } else {
-                JSONObject().put("ok", false).put("err", "HTTP " + r.code + ": " + r.text.take(160))
+                // 2026-12-01：把常见错误翻成人话，别只堆一串 JSON
+                val raw = r.text
+                val hint = when {
+                    r.code == 401 || r.code == 403 || raw.contains("invalid_api_key", true) || raw.contains("Incorrect API key", true) ->
+                        "API Key 无效或没权限。请到服务商后台重新复制完整的 key（一般以 sk- 开头）"
+                    r.code == 404 -> "接口地址不对（404）。检查 baseUrl 是否以 /v1 结尾，模型名是否拼对"
+                    r.code == 429 -> "请求太频繁或额度用尽（429）"
+                    r.code == 402 || raw.contains("insufficient", true) -> "余额不足（402），去服务商充值"
+                    r.code >= 500 -> "服务商内部错误（" + r.code + "），稍后再试"
+                    else -> "HTTP " + r.code
+                }
+                JSONObject().put("ok", false).put("err", hint + "\n原始返回：" + raw.take(220))
             }
         } catch (t: Throwable) {
             JSONObject().put("ok", false).put("err", (t.message ?: t.javaClass.simpleName).take(160))

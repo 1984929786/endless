@@ -161,6 +161,9 @@
     C.$('#fModels').placeholder = isLocal ? 'qwen3:8b, llama3.2:3b' : 'deepseek-chat, deepseek-reasoner';
     if (!quiet) {
       if (isLocal) { C.$('#fKey').value = ''; C.$('#fId').value = ''; C.$('#fName').value = ''; }
+      // 2026-12-01：切到 API 服务商时默认把 key 亮出来（用户要能看见自己填了什么）
+      if (!isLocal) showKey(true);
+      keyHint();
       renderPresets();
     }
   }
@@ -172,6 +175,34 @@
     C.$('#fKey').value = p.key || '';
     var ms = (p.models || []).map(function (m) { return m.id; }).join(', ');
     C.$('#fModels').value = ms;
+    keyHint();
+  }
+
+  // ---------- API Key 可见性 / 回显（2026-12-01）----------
+  // 起因：input type=password 没有开关，用户填完只看到一排圆点，
+  // 不知道到底填进去了什么（空着也看不出来）。现在可切换 + 实时字数提示。
+  function showKey(on) {
+    var el = C.$('#fKey');
+    if (el) el.type = on ? 'text' : 'password';
+    var b = C.$('#btnEye');
+    if (b) b.textContent = on ? '🙈' : '👁';
+    keyHint();
+  }
+
+  function keyHint() {
+    var el = C.$('#fKey'), h = C.$('#keyHint');
+    if (!el || !h) return;
+    var v = (el.value || '').trim();
+    if (!v) {
+      var isLocal = editKind === 'local';
+      h.textContent = isLocal ? '本地模型可留空' : '还没填 —— 请粘上服务商的 API Key';
+      h.style.color = isLocal ? '' : '#e0533d';
+      return;
+    }
+    var masked = v.length > 10 ? v.slice(0, 6) + '…' + v.slice(-4) : v;
+    h.style.color = '';
+    h.textContent = '已填 ' + v.length + ' 字符（' + masked + '）' +
+      (/\s/.test(v) ? ' ⚠ 含空格，请去掉' : '');
   }
 
   function renderPresets() {
@@ -310,15 +341,22 @@
   function probe() {
     var p = collect();
     p.cap = guessCap(p.id, p.baseUrl);
-    C.$('#probeOut').textContent = '测试中…';
+    if (!p.id) { C.$('#probeOut').textContent = '✗ 先填标识（小写英文）'; return; }
+    if (!p.baseUrl) { C.$('#probeOut').textContent = '✗ 先填接口地址'; return; }
+    if (!p.models.length) { C.$('#probeOut').textContent = '✗ 先填至少一个模型名'; return; }
+    // 2026-12-01：先自己把 key 的形态摆出来，出错时用户能一眼看出填错了
+    var head = '标识: ' + p.id + '\n地址: ' + p.baseUrl + '\n模型: ' + p.models[0].id +
+      '\nKey : ' + (p.key ? p.key.length + ' 字符 (' + (p.key.length > 10 ? p.key.slice(0, 6) + '…' + p.key.slice(-4) : p.key) + ')' : '空') +
+      (p.key ? (/\s/.test(p.key) ? ' ⚠ 含空格' : '') : ' ⚠ 未填') + '\n\n';
+    C.$('#probeOut').textContent = head + '测试中…';
     var r = C.call('brain', 'list', {});
     var exists = (r.providers || []).some(function (x) { return x.id === p.id; });
     if (!exists) { C.call('brain', 'addProvider', p); }
     else { C.call('brain', 'updateProvider', p); }
-    var pr = C.call('brain', 'probe', { id: p.id, model: p.models.length ? p.models[0].id : '' });
-    C.$('#probeOut').textContent = pr.ok
-      ? '✓ 连通（' + (pr.ms != null ? pr.ms + 'ms' : '') + '）：' + (pr.text || '（空回复）')
-      : '✗ ' + (pr.err || '失败');
+    var pr = C.call('brain', 'probe', { id: p.id, model: p.models[0].id });
+    C.$('#probeOut').textContent = head + (pr.ok
+      ? '✓ 连通' + (pr.ms != null ? '（' + pr.ms + 'ms）' : '') + '\n返回：' + (pr.text || '（空回复）')
+      : '✗ 失败\n' + (pr.err || '未知错误'));
   }
 
   function fetchModels() {
@@ -444,6 +482,8 @@
       B('#btnSave', save);
       B('#btnDel', del);
       B('#btnProbe', probe);
+      B('#btnEye', function () { showKey(C.$('#fKey').type === 'password'); });
+      try { C.$('#fKey').addEventListener('input', keyHint); } catch (e) {}
       B('#btnFetch', fetchModels);
       B('#btnGwRestart', function () {
         C.toast('重启网关…');
@@ -492,6 +532,8 @@
     renderBrain: renderBrain,
     openEdit: openEdit,
     setKind: setKind,
-    scanLocal: scanLocal
+    scanLocal: scanLocal,
+    toggleKey: function () { showKey(C.$('#fKey').type === 'password'); },
+    keyHint: keyHint
   };
 })();

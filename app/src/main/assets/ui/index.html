@@ -134,7 +134,13 @@
         <div class="row"><label>标识（小写英文）</label><input id="fId" placeholder="ollama" autocapitalize="off" autocomplete="off"></div>
         <div class="row"><label>显示名</label><input id="fName" placeholder="本地 Ollama"></div>
         <div class="row"><label>接口地址（OpenAI 兼容 /v1）</label><input id="fBase" placeholder="http://127.0.0.1:11434/v1" autocapitalize="off"></div>
-        <div class="row"><label id="keyLabel">API Key</label><input id="fKey" type="password" placeholder="sk-…" autocapitalize="off"></div>
+        <div class="row"><label id="keyLabel">API Key</label>
+          <div style="display:flex;gap:8px;align-items:center;flex:1">
+            <input id="fKey" type="password" placeholder="sk-…" autocapitalize="off" autocomplete="off" spellcheck="false" style="flex:1;min-width:0">
+            <button class="btn mini" id="btnEye" type="button" title="显示/隐藏">👁</button>
+          </div>
+          <div class="hint" id="keyHint"></div>
+        </div>
       </div>
       <div class="sec">
         <div class="h"><b>模型</b><button class="btn mini" id="btnFetch">从服务拉取</button></div>
@@ -145,7 +151,7 @@
       </div>
       <div class="sec">
         <div class="h"><b>测试</b><button class="btn mini ok" id="btnProbe">试连通</button></div>
-        <div class="logbox" id="probeOut" style="max-height:120px">未测试</div>
+        <div class="logbox" id="probeOut" style="max-height:160px;white-space:pre-wrap;word-break:break-all">未测试</div>
       </div>
       <div style="display:flex;gap:10px;padding:4px 2px">
         <button class="btn pri" id="btnSave" style="flex:1">保存并启用</button>
