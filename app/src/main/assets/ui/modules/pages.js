@@ -123,6 +123,7 @@
 
   // ---------- 编辑 ----------
   var editId = '';
+  var editKind = '';   // 'local' | 'api' | ''（编辑已有时不问）
 
   function openEdit(id) {
     editId = id || '';
@@ -131,14 +132,35 @@
     C.$('#btnDel').style.display = id ? '' : 'none';
     C.$('#probeOut').textContent = '未测试';
     C.$('#fetchHint').textContent = '';
-    renderPresets();
     if (id) {
+      // 编辑已有：不问类型，直接显表单（本机模型也当兼容协议用）
+      setKind('api', true);
       var r = C.call('brain', 'list', {});
       var p = null;
       (r.providers || []).forEach(function (x) { if (x.id === id) p = x; });
-      if (p) fill(p);
+      fill(p || {});
     } else {
+      // 新建：先只显两张大卡
+      editKind = '';
+      C.$('#kindPick').hidden = false;
+      C.$('#editForm').hidden = true;
       fill({});
+    }
+  }
+
+  function setKind(kind, quiet) {
+    editKind = kind;
+    C.$('#kindPick').hidden = true;
+    C.$('#editForm').hidden = false;
+    var isLocal = kind === 'local';
+    C.$('#scanSec').hidden = !isLocal;
+    C.$('#presetSec').hidden = isLocal;
+    C.$('#keyLabel').textContent = isLocal ? 'API Key（本地模型可留空）' : 'API Key';
+    C.$('#fBase').placeholder = isLocal ? 'http://192.168.1.10:11434/v1' : 'https://api.deepseek.com/v1';
+    C.$('#fModels').placeholder = isLocal ? 'qwen3:8b, llama3.2:3b' : 'deepseek-chat, deepseek-reasoner';
+    if (!quiet) {
+      if (isLocal) { C.$('#fKey').value = ''; C.$('#fId').value = ''; C.$('#fName').value = ''; }
+      renderPresets();
     }
   }
 
@@ -152,13 +174,16 @@
   }
 
   function renderPresets() {
-    var r = C.call('brain', 'preset', {});
-    // 原生侧未提供 preset 动作时，用内置兜底
-    var list = (r && r.ok && r.items) ? r.items : [];
+    // 2026-11-30 修：这里原来调 'preset'（单数），后端只有 'presets'（复数），
+    // 所以永远失败 → 永远显示“无预置”。一个字母的差距，插件区白置了。
+    var r = C.call('brain', 'presets', {});
     if (!list.length && Y.presets) list = Y.presets;
     var host = C.$('#presets');
     if (!host) return;
-    if (!list.length) { host.innerHTML = '<div class="hint">无预置，手动填写即可</div>'; return; }
+    if (!list.length) {
+      host.innerHTML = '<div class="hint">读取预置失败' + (r && r.err ? '：' + C.esc(r.err) : '') + '<br>可手动填写</div>';
+      return;
+    }
     var html = '';
     list.forEach(function (p) {
       html += '<button class="preset" data-p="' + C.esc(p.id) + '">' + C.esc(p.name) + '</button>';
@@ -176,6 +201,51 @@
         C.$('#fKey').value = C.$('#fKey').value || p.auth || '';
         var ms = (p.models || []).map(function (m) { return m.id; }).join(', ');
         C.$('#fModels').value = ms;
+      });
+    });
+  }
+
+  // ---------- 本机扫描 ----------
+  // 逐个试已知推理服务的端口，通了就问 /v1/models。
+  // 不只 127.0.0.1：同一 Wi-Fi 的电脑上跑的也算“本机可用”。
+  var SCAN = [
+    { id: 'ollama', name: 'Ollama', ports: [11434], path: '/v1' },
+    { id: 'lmstudio', name: 'LM Studio', ports: [1234], path: '/v1' },
+    { id: 'llamacpp', name: 'llama.cpp', ports: [8080, 8000], path: '/v1' },
+    { id: 'vllm', name: 'vLLM', ports: [8000], path: '/v1' },
+    { id: 'localai', name: 'LocalAI', ports: [8080], path: '/v1' }
+  ];
+
+  function scanLocal() {
+    var box = C.$('#scanList');
+    box.innerHTML = '扫描中…';
+    var r = C.call('brain', 'scanLocal', { hosts: [] });
+    if (!r || !r.ok) {
+      box.innerHTML = '扫描失败：' + C.esc((r && r.err) || 'unknown');
+      return;
+    }
+    var found = r.found || [];
+    if (!found.length) {
+      box.innerHTML = '没找到。<br><span style="opacity:.7">确认服务已启动，且监听 0.0.0.0 而不是仅 127.0.0.1；' +
+        '也可以手动填地址。</span>';
+      return;
+    }
+    var html = '';
+    found.forEach(function (it, i) {
+      html += '<div class="scanitem" data-i="' + i + '" style="padding:8px 6px;border-bottom:1px solid rgba(255,255,255,.08);cursor:pointer">' +
+        '<b>' + C.esc(it.name || it.id) + '</b> ' + C.esc(it.baseUrl) +
+        '<div style="opacity:.7;font-size:12px">' + C.esc((it.models || []).join(', ') || '（未报模型）') + '</div></div>';
+    });
+    box.innerHTML = html;
+    C.$all('#scanList .scanitem').forEach(function (n) {
+      n.addEventListener('click', function () {
+        var it = found[+n.getAttribute('data-i')];
+        if (!it) return;
+        C.$('#fId').value = it.id || '';
+        C.$('#fName').value = it.name || it.id || '';
+        C.$('#fBase').value = it.baseUrl || '';
+        C.$('#fModels').value = (it.models || []).join(', ');
+        C.$('#fetchHint').textContent = '已填入，点下面「保存并启用」';
       });
     });
   }
@@ -365,6 +435,10 @@
       B('#btnEditBack', back);
       B('#btnSetBack', back);
       B('#btnAddBrain', function () { openEdit(''); });
+      // 两选一卡片 + 本机扫描
+      B('#pickLocal', function () { setKind('local'); });
+      B('#pickApi', function () { setKind('api'); });
+      B('#btnScan', scanLocal);
       B('#btnSave', save);
       B('#btnDel', del);
       B('#btnProbe', probe);

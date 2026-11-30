@@ -108,7 +108,25 @@
   <div class="view over" id="viewEdit" hidden>
     <div class="hdr"><button class="icon" id="btnEditBack">‹</button><h1 id="editTitle">添加模型</h1><span style="width:36px"></span></div>
     <div class="body">
-      <div class="sec">
+      <!-- 添加时的两选一：本机模型 / API 服务商 -->
+      <div id="kindPick">
+        <div class="sec kindcard" id="pickLocal" data-kind="local">
+          <div class="h"><b>本机 / 局域网模型</b><span class="tag">免费</span></div>
+          <div class="hint">扫描手机或同一 Wi-Fi 下跑着的推理服务<br>Ollama · llama.cpp · LM Studio · vLLM</div>
+        </div>
+        <div class="sec kindcard" id="pickApi" data-kind="api">
+          <div class="h"><b>API 服务商</b><span class="tag">云端</span></div>
+          <div class="hint">填服务商地址和 Key，按量计费<br>DeepSeek · 阶跃 · OpenAI · Claude</div>
+        </div>
+      </div>
+
+      <!-- 选完之后才显示的表单 -->
+      <div id="editForm" hidden>
+      <div class="sec" id="scanSec" hidden>
+        <div class="h"><b>本机扫描</b><button class="btn mini" id="btnScan">扫描</button></div>
+        <div id="scanList" class="hint">点「扫描」查找本机与局域网的推理服务</div>
+      </div>
+      <div class="sec" id="presetSec">
         <div class="h"><b>预置</b><span class="tag">点一下自动填</span></div>
         <div class="preset-grid" id="presets"></div>
       </div>
@@ -116,7 +134,7 @@
         <div class="row"><label>标识（小写英文）</label><input id="fId" placeholder="ollama" autocapitalize="off" autocomplete="off"></div>
         <div class="row"><label>显示名</label><input id="fName" placeholder="本地 Ollama"></div>
         <div class="row"><label>接口地址（OpenAI 兼容 /v1）</label><input id="fBase" placeholder="http://127.0.0.1:11434/v1" autocapitalize="off"></div>
-        <div class="row"><label>API Key（本地模型可填任意值）</label><input id="fKey" type="password" placeholder="sk-…" autocapitalize="off"></div>
+        <div class="row"><label id="keyLabel">API Key</label><input id="fKey" type="password" placeholder="sk-…" autocapitalize="off"></div>
       </div>
       <div class="sec">
         <div class="h"><b>模型</b><button class="btn mini" id="btnFetch">从服务拉取</button></div>
@@ -132,6 +150,7 @@
       <div style="display:flex;gap:10px;padding:4px 2px">
         <button class="btn pri" id="btnSave" style="flex:1">保存并启用</button>
         <button class="btn danger" id="btnDel">删除</button>
+      </div>
       </div>
     </div>
   </div>

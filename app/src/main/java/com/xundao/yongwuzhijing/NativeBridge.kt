@@ -115,6 +115,12 @@ class NativeBridge(private val context: Context) {
             else ok(JSONObject().put("provider", p))
         }
         "presets" -> ok(JSONObject().put("items", BrainStore.presets()))
+        "scanLocal" -> {
+            val hs = ArrayList<String>()
+            a.optJSONArray("hosts")?.let { for (i in 0 until it.length()) hs.add(it.optString(i)) }
+            // 默认再探一下本机网关所在网卡的常见局域网地址（.1 和自身 IP）
+            ok(store.scanLocal(hs))
+        }
         "probe" -> ok(store.probe(a.optString("id"), a.optString("model")))
         "models" -> ok(store.fetchModels(a.optString("id")))
         "importEnv" -> ok(JSONObject().put("providers", store.importEnv()))

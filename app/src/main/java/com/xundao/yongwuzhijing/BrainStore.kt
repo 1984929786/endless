@@ -408,6 +408,52 @@ class BrainStore(private val ctx: Context) {
         }
     }
 
+    /**
+     * 扫描本机 / 局域网的推理服务。
+     * 为什么是“探端口”而不是真扫网：手机扫整个网段要几十秒还大概率被防火墙拦；
+     * 而推理服务的端口基本固定（Ollama 11434 / LM Studio 1234 / llama.cpp 8080 / vLLM 8000），
+     * 逐端口试一把就能覆盖 95% 场景。通了再问 /v1/models，模型名直接就有。
+     */
+    fun scanLocal(extraHosts: List<String>): JSONObject {
+        val rules = listOf(
+            Triple("ollama", "Ollama", listOf(11434)),
+            Triple("lmstudio", "LM Studio", listOf(1234)),
+            Triple("llamacpp", "llama.cpp", listOf(8080, 8000)),
+            Triple("vllm", "vLLM", listOf(8000)),
+            Triple("localai", "LocalAI", listOf(8080))
+        )
+        val hosts = (listOf("127.0.0.1") + extraHosts).distinct()
+        val found = JSONArray()
+        val seen = HashSet<String>()
+        for (h in hosts) for (rule in rules) for (port in rule.third) {
+            val base = "http://$h:$port/v1"
+            if (base in seen) continue
+            val models = try {
+                val r = Http.json("$base/models", "GET", mapOf("Authorization" to "Bearer x"), null, 2500)
+                if (r.code !in 200..299) continue
+                val j = JSONObject(r.text)
+                val arr = j.optJSONArray("data") ?: j.optJSONArray("models") ?: JSONArray()
+                val ms = JSONArray()
+                for (i in 0 until arr.length()) {
+                    val m = arr.optJSONObject(i) ?: continue
+                    val mid = m.optString("id").ifBlank { m.optString("name") }.ifBlank {
+                        m.optString("model")  // Ollama 原生接口用 model 字段
+                    }
+                    if (mid.isNotBlank()) ms.put(mid)
+                }
+                ms
+            } catch (t: Throwable) { continue }
+            seen.add(base)
+            found.put(JSONObject()
+                .put("id", rule.first)
+                .put("name", rule.second)
+                .put("baseUrl", base)
+                .put("models", models))
+            break  // 同一服务只报一次
+        }
+        return JSONObject().put("ok", true).put("found", found)
+    }
+
     private fun find(id: String): JSONObject? {
         val arr = listProviders()
         for (i in 0 until arr.length()) {

@@ -130,3 +130,10 @@ input,textarea{font:inherit;color:var(--text)}
   display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 3px 12px rgba(0,0,0,.55))}
 #orb canvas{width:100%;height:100%;display:block;border-radius:50%}
 #orb.hidden{display:none}
+
+/* 2026-11-30 添加模型：本机 / API 两选一卡片 */
+.kindcard{cursor:pointer;transition:transform .12s,border-color .12s}
+.kindcard:active{transform:scale(.985)}
+.kindcard{border:1px solid rgba(255,255,255,.10)}
+.kindcard:hover{border-color:var(--accent)}
+.scanitem:active{background:rgba(255,255,255,.06)}
