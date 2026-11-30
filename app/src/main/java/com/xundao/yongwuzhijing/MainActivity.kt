@@ -1,0 +1,146 @@
+package com.xundao.yongwuzhijing
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+
+/**
+ * 单 Activity 双 WebView：
+ *  - splash：assets/ui/splash.html，5 秒青铜门开 + 太极八卦旋转
+ *  - main  ：assets/ui/index.html（面板）
+ * 两个 WebView 都注入 Native 桥；启动页通过原生回调切换到主界面（不依赖 window.Native 的时序）
+ */
+class MainActivity : Activity() {
+
+    private lateinit var root: FrameLayout
+    private var splash: WebView? = null
+    private var main: WebView? = null
+    @Volatile private var swiched = false
+
+    private fun bridge(): NativeBridge = NativeBridge(applicationContext)
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        CrashCatcher.init(this)
+        CrashCatcher.install(this)
+        CrashCatcher.stage("MainActivity.onCreate")
+        Boot.trace(this, "onCreate v" + NativeBridge.VERSION)
+        root = FrameLayout(this)
+        root.setBackgroundColor(0xFF0d0f13.toInt())
+        setContentView(root, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        showSplash()
+        // 启动网关（前台服务）
+        GatewayService.start(this)
+        requestNotifPermission()
+        requestBatteryExemptionOnce()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun newWebView(): WebView {
+        val w = WebView(this)
+        w.settings.javaScriptEnabled = true
+        w.settings.domStorageEnabled = true
+        w.settings.allowFileAccess = true
+        w.settings.allowContentAccess = true
+        w.settings.mediaPlaybackRequiresUserGesture = false
+        w.settings.loadWithOverviewMode = false
+        w.settings.useWideViewPort = false
+        w.settings.textZoom = 100
+        w.setBackgroundColor(0xFF0d0f13.toInt())
+        w.isVerticalScrollBarEnabled = false
+        w.settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
+        w.clearCache(true)
+        w.addJavascriptInterface(bridge(), "Native")
+        w.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                Boot.trace(this@MainActivity, "page loaded: " + url)
+                CrashCatcher.stage("页面已加载: " + url)
+            }
+        }
+        return w
+    }
+
+    private fun showSplash() {
+        val w = newWebView()
+        splash = w
+        root.addView(w, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        w.loadUrl("file:///android_asset/ui/splash.html")
+        // 保底：3.6 秒后无论如何进主界面（页面脚本失败也不能卡住）
+        root.postDelayed({ enterMain() }, 6000)
+    }
+
+    fun enterMain() {
+        if (swiched) return
+        swiched = true
+        val r = Runnable {
+            if (main == null) {
+                val w = newWebView()
+                main = w
+                root.addView(w, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                w.loadUrl("file:///android_asset/ui/index.html")
+            }
+            splash?.let { s ->
+                s.animate().alpha(0f).setDuration(380).withEndAction {
+                    try { root.removeView(s); s.destroy() } catch (_: Throwable) {}
+                }.start()
+            }
+            splash = null
+            CrashCatcher.stage("主界面")
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) r.run() else runOnUiThread(r)
+    }
+
+    /** Android 13+ 前台服务通知要用户授权，否则通知栏没有「网关在跑」的指示 */
+    private fun requestNotifPermission() {
+        if (Build.VERSION.SDK_INT < 33) return
+        try {
+            if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED) return
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4301)
+        } catch (_: Throwable) {}
+    }
+
+    /** U 盘式导出：把诊断包写到外部 Download 目录，用户能用文件管理器拿到 */
+    fun exportToDownload(dir: java.io.File): String? {
+        return try {
+            val out = java.io.File(android.os.Environment.getExternalStoragePublicDirectory(
+                android.os.Environment.DIRECTORY_DOWNLOADS), dir.name)
+            dir.copyRecursively(out, overwrite = true)
+            out.absolutePath
+        } catch (_: Throwable) { null }
+    }
+
+    private fun requestBatteryExemptionOnce() {
+        if (Build.VERSION.SDK_INT < 23) return
+        try {
+            val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
+            if (pm.isIgnoringBatteryOptimizations(packageName)) return
+            val helper = getSharedPreferences("ywzj_flags", MODE_PRIVATE)
+            if (helper.getBoolean("asked_battery", false)) return
+            helper.edit().putBoolean("asked_battery", true).apply()
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                .setData(Uri.parse("package:$packageName")))
+        } catch (_: Throwable) {}
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        // 面板内没有可退栈页面：退到桌面（网关继续跑）
+        moveTaskToBack(true)
+    }
+
+    override fun onDestroy() {
+        try { main?.destroy(); splash?.destroy() } catch (_: Throwable) {}
+        super.onDestroy()
+    }
+}
