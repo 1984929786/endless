@@ -94,6 +94,9 @@ jobs:
           node ci/check_res.js app/src/main
           # UI：JS 语法 + 跨模块导出引用
           node ci/check_js.js app/src/main/assets/ui
+          # 2026-11-30 加：真在假 DOM 里跑 UI 函数。
+          # 起因：删了一行 var list / 忘了导出 setKind，check_js 全过，装机才炸 Script error。
+          node ci/test_ui_run.js app/src/main/assets/ui
 
       - name: 下载原生运行时
         run: |

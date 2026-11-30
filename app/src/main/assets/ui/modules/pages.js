@@ -145,6 +145,7 @@
       C.$('#kindPick').hidden = false;
       C.$('#editForm').hidden = true;
       fill({});
+      renderPresets();   // 预先把预设拉好，点“API 服务商”就立刻有东西
     }
   }
 
@@ -177,6 +178,7 @@
     // 2026-11-30 修：这里原来调 'preset'（单数），后端只有 'presets'（复数），
     // 所以永远失败 → 永远显示“无预置”。一个字母的差距，插件区白置了。
     var r = C.call('brain', 'presets', {});
+    var list = (r && r.ok && r.items) ? r.items : [];
     if (!list.length && Y.presets) list = Y.presets;
     var host = C.$('#presets');
     if (!host) return;
@@ -479,6 +481,8 @@
     back: back,
     refreshStatus: refreshStatus,
     renderBrain: renderBrain,
-    openEdit: openEdit
+    openEdit: openEdit,
+    setKind: setKind,
+    scanLocal: scanLocal
   };
 })();
