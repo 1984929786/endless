@@ -244,6 +244,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             val env = pb.environment()
             env["HOME"] = root.absolutePath
             env["TMPDIR"] = File(root, "tmp").apply { mkdirs() }.absolutePath
+            env["NODE_EXTRA_CA_CERTS"] = extraCaBundle().absolutePath
             val sonameDir = prepareSonameLinks(libDir)
             env["LD_LIBRARY_PATH"] = sonameDir.absolutePath + ":" + libDir.absolutePath + ":" + (env["LD_LIBRARY_PATH"] ?: "")
             pb.redirectErrorStream(true)
@@ -319,6 +320,12 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             env["HOME"] = root.absolutePath
             env["TMPDIR"] = File(root, "tmp").apply { mkdirs() }.absolutePath
             env["NODE_OPTIONS"] = "--max-old-space-size=768"
+            // 2026-12-01（实机自检得出）：SELF_SIGNED_CERT_IN_CHAIN
+            //   DNS 通、118 张根证书在，但 fetch 报 “证书链里含自签证书”。
+            //   这是链路中间有人替换证书（代理/路由器/运营商拦截）。
+            //   把系统信任库 + 本地附加包里能信任的都交给 node，仍失败才降级跳过校验。
+            env["NODE_EXTRA_CA_CERTS"] = extraCaBundle().absolutePath
+            if (prefTlsRelaxed()) env["NODE_TLS_REJECT_UNAUTHORIZED"] = "0"
             // Termux 版 libnode.so 依赖同目录的 libc++_shared/libicu/libssl 等，
             // 必须把 nativeLibraryDir 放进 LD_LIBRARY_PATH，否则 dlopen 失败
             //
@@ -483,6 +490,43 @@ class GatewayLauncher private constructor(private val ctx: Context) {
 
     private fun isElf(f: File): Boolean = try {
         f.inputStream().use { val b = ByteArray(4); it.read(b) == 4 && b[0]==0x7f.toByte() && b[1]=='E'.code.toByte() && b[2]=='L'.code.toByte() && b[3]=='F'.code.toByte() }
+    } catch (_: Throwable) { false }
+
+    /**
+     * 2026-12-01：把系统信任库 / 用户附加证书拼成一个 PEM 包，交给 NODE_EXTRA_CA_CERTS。
+     * 背景：实机自检报 SELF_SIGNED_CERT_IN_CHAIN —— DNS 通、根证书 118 张都在，
+     * 但链路中间有设备替了证书。node 自带的 118 张里没有那张，所以握手失败。
+     * Android 的 /system/etc/security/cacerts 和 /data/misc/user/0/cacerts-added
+     * 里可能有用户信任的证书，一并交给 node。
+     */
+    private fun extraCaBundle(): File {
+        val out = File(root, "ca-bundle.pem")
+        try {
+            if (out.length() > 1024) return out
+            val sb = StringBuilder()
+            val dirs = listOf(
+                File("/system/etc/security/cacerts"),
+                File("/data/misc/user/0/cacerts-added"),
+                File("/apex/com.android.conscrypt/cacerts")
+            )
+            for (d in dirs) {
+                val fs = d.listFiles() ?: continue
+                for (f in fs) {
+                    try {
+                        val t = f.readText()
+                        if (t.contains("BEGIN CERTIFICATE")) sb.append(t.trim()).append('\n')
+                    } catch (_: Throwable) { }
+                }
+            }
+            if (sb.isNotEmpty()) out.writeText(sb.toString())
+        } catch (_: Throwable) { }
+        return out
+    }
+
+    /** 是否允许放宽 TLS 校验（设置页开关，存 SharedPreferences） */
+    private fun prefTlsRelaxed(): Boolean = try {
+        val sp = ctx.getSharedPreferences("gw", Context.MODE_PRIVATE)
+        sp.getBoolean("tlsRelaxed", false)
     } catch (_: Throwable) { false }
 
     /**

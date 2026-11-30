@@ -500,6 +500,20 @@
         renderSet();
       });
       B('#btnGwLog', gwLog);
+      // 2026-12-01：链路中间替证书导致 SELF_SIGNED_CERT_IN_CHAIN。
+      // 默认靠拼系统信任库解决；实在不行手动放宽，重启网关生效。
+      try {
+        var t = C.call('gateway', 'getTls', {});
+        var el = C.$('#btnTls');
+        if (el) el.textContent = (t && t.tlsRelaxed) ? '证书校验：已放宽' : '放宽证书校验';
+      } catch (e) {}
+      B('#btnTls', function () {
+        var cur = C.call('gateway', 'getTls', {});
+        var on = !(cur && cur.tlsRelaxed);
+        var r = C.call('gateway', 'setTls', { on: on });
+        C.toast(r.ok ? (on ? '已放宽证书校验，重启网关后生效' : '已恢复严格校验，重启网关后生效') : '设置失败', 4000);
+        renderSet();
+      });
       // 2026-12-01 网络自检：网关说 “Connection error” 但看不出原因，
       // 用本 App 自己的 node 跑一次分级探测（node→证书→DNS→fetch），结果直接上屏。
       B('#btnNetcheck', function () {

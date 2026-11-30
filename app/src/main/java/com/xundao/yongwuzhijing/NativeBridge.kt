@@ -86,6 +86,15 @@ class NativeBridge(private val context: Context) {
         // 把完整错误栈显示出来。日志里只有 “Connection error.” 这种一句话，
         // 根本看不出是 DNS、TLS 还是超时。
         "netcheck" -> ok(gw.netCheck(a.optString("url", "https://api.stepfun.com/v1/models")))
+        // 2026-12-01：链路中间有人替证书（SELF_SIGNED_CERT_IN_CHAIN）。
+        // 默认只拼信任库（安全）；实在拼不上时允许手动放宽，重启后生效。
+        "setTls" -> {
+            val on = a.optBoolean("on", false)
+            context.getSharedPreferences("gw", Context.MODE_PRIVATE).edit().putBoolean("tlsRelaxed", on).apply()
+            ok(JSONObject().put("ok", true).put("tlsRelaxed", on))
+        }
+        "getTls" -> ok(JSONObject().put("tlsRelaxed",
+            context.getSharedPreferences("gw", Context.MODE_PRIVATE).getBoolean("tlsRelaxed", false)))
         "log" -> {
             val n = a.optInt("lines", 200)
             ok(JSONObject().put("text", Tail.read(gw.logFile(), n)))
