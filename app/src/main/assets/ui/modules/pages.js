@@ -277,17 +277,31 @@
       C.$('#gwPort').textContent = r.port || '—';
       C.$('#gwPid').textContent = (r.pid > 0 ? r.pid : '—') + (info.ok && info.procAlive ? ' · 存活' : ' · 未运行');
       C.$('#gwNode').textContent = (r.nodeOk ? '✓ ' : '✗ ') + (r.abi || '') + ' · ' + Math.round((r.nodeSize || 0) / 1048576) + 'MB';
+      // 链接自检单独一行显示 —— “文件在”与“能跑”是两回事（2026-11-30 血汄）
+      if (C.$('#gwLink')) C.$('#gwLink').textContent = r.linkOk || (r.nodeOk ? '未探测' : '—');
       C.$('#gwErr').textContent = r.err || '无';
       lastInfo = r;
+    } else {
+      // 2026-11-30：失败时不许静默留 —，把真实错误摆出来（之前“看着正常其实全空”）
+      C.$('#gwPort').textContent = '读取失败';
+      C.$('#gwErr').textContent = r.err || 'unknown';
     }
     if (info.ok) {
       C.$('#gwState').textContent = info.running ? '就绪' : (info.starting ? '启动中' : '未运行');
+    } else {
+      C.$('#gwState').textContent = '状态读取失败';
     }
     if (ui.ok) {
       C.$('#dvVersion').textContent = ui.version || '—';
       C.$('#dvSdk').textContent = 'API ' + (ui.sdk || '—');
       C.$('#dvModel').textContent = ui.device || '—';
       C.$('#dvMem').textContent = ui.mem || '—';
+    } else {
+      var e = '读取失败: ' + (ui.err || 'unknown');
+      C.$('#dvVersion').textContent = e;
+      C.$('#dvSdk').textContent = e;
+      C.$('#dvModel').textContent = e;
+      C.$('#dvMem').textContent = e;
     }
   }
 

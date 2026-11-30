@@ -587,6 +587,9 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     fun diagJson(c: Context): JSONObject {
         val binOk = nodeFile.exists() && nodeFile.canExecute()
         val ocOk = ocMain.exists()
+        // 链接自检：能链接（不管退出码，能跑到帮我输出就够了）才算真能跑。
+        // 之前 11 个 .so 只进 5 个，nodeOk 照样 true，界面照样打✓ —— “假绿”。
+        val linkProbe = if (!binOk) "没文件" else probeLink()
         return JSONObject()
             .put("running", isRunning())
             .put("starting", isStarting)
@@ -596,6 +599,9 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             .put("err", lastErr)
             .put("node", nodeFile.absolutePath)
             .put("nodeOk", binOk)
+            // 2026-11-30：nodeOk 只证明“文件在且可执行位”，不证明“能跑”。
+            // 真跑得起来看 linkOk —— 直接用 /system/bin/linker64 干跑一次看能否链接。
+            .put("linkOk", linkProbe)
             .put("nodeSize", nodeFile.length())
             .put("oc", ocMain.absolutePath)
             .put("ocOk", ocOk)
@@ -603,5 +609,31 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             .put("abi", Build.SUPPORTED_ABIS.joinToString(","))
             .put("sdk", Build.VERSION.SDK_INT)
             .put("log", logFile().absolutePath)
+    }
+
+    /**
+     * 真链接检查：拿 linker64 直接跑 libnode.so --version。
+     * 成功 → "ok: vX.Y.Z"；缺库 → linker 的 "CANNOT LINK EXECUTABLE ... not found" 原文。
+     * 这个是判断“能不能跑”的唯一硬指标，别再拿“文件存在”冒充。
+     */
+    private fun probeLink(): String {
+        return try {
+            val libs = File(root, "nodelibs").absolutePath
+            val pb = ProcessBuilder(
+                "/system/bin/sh", "-c",
+                "LD_LIBRARY_PATH=\"" + libs + ":" + libDir.absolutePath + "\" " +
+                    "/system/bin/linker64 \"" + nodeFile.absolutePath + "\" --version 2>&1"
+            )
+            pb.redirectErrorStream(true)
+            val p = pb.start()
+            val out = p.inputStream.bufferedReader().readText().trim()
+            p.waitFor()
+            when {
+                out.startsWith("v") -> "ok: " + out.lineSequence().first()
+                out.contains("CANNOT LINK") || out.contains("not found") -> "链接失败: " + out.lineSequence().first()
+                out.isBlank() -> "无输出（退出码 " + p.exitValue() + "）"
+                else -> "退出码 " + p.exitValue() + ": " + out.lineSequence().first()
+            }
+        } catch (t: Throwable) { "探测异常: " + (t.message ?: t.javaClass.simpleName) }
     }
 }

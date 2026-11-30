@@ -255,7 +255,9 @@ class NativeBridge(private val context: Context) {
             } catch (t: Throwable) { err(t.message ?: "") }
         }
         "info" -> ok(JSONObject()
-            .put("version", VERSION)
+            // 2026-11-30 修：原来 VERSION 是硬编码常量 "5.0.0"，改名升级后仍显示 5.0.0，
+            // 等于假数据。现在读真实包版本（versionName + versionCode）。
+            .put("version", appVersionName())
             .put("sdk", android.os.Build.VERSION.SDK_INT)
             .put("device", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
             .put("mem", memInfo(context)))
@@ -340,6 +342,14 @@ class NativeBridge(private val context: Context) {
     }
 
     private fun err(msg: String): String = JSONObject().put("ok", false).put("err", msg).toString()
+
+    /** 真实包版本（versionName + versionCode），不再用硬编码常量冒充 */
+    private fun appVersionName(): String = try {
+        val pi = context.packageManager.getPackageInfo(context.packageName, 0)
+        val vn = pi.versionName ?: "?"
+        val vc = if (android.os.Build.VERSION.SDK_INT >= 28) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
+        vn + " (" + vc + ")"
+    } catch (t: Throwable) { VERSION }
 
     private fun memInfo(ctx: Context): String = try {
         val rt = Runtime.getRuntime()
