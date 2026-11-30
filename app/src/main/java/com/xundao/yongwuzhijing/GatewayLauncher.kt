@@ -193,8 +193,20 @@ class GatewayLauncher private constructor(private val ctx: Context) {
 
     fun isRunning(): Boolean = try {
         val p = port()
+        // 2026-12-01 修假就绪：如果配置里的端口与本 App 默认端口不一致，
+        // 很可能是探测到了旁边另一个 App（com.xundao.openclaw 跑在 18789）的网关。
+        // 只要能通就返回 true，于是界面显示“就绪”，消息全发给了别人。
+        // 现在：必须同时要么本进程活着、要么 pid 文件对应进程存在，才算“自己的网关”。
+        val ok = probePort(p)
+        if (!ok) return false
+        if (proc?.isAlive == true) return true
+        return readPidAlive()
+    } catch (t: Throwable) { false }
+
+    /** 纯端口探测（不改状态），供诊断用 */
+    fun probePort(p: Int): Boolean = try {
         val c = URL("http://127.0.0.1:$p/").openConnection() as HttpURLConnection
-        c.connectTimeout = 1500; c.readTimeout = 1500
+        c.connectTimeout = 1200; c.readTimeout = 1200
         c.requestMethod = "GET"
         c.instanceFollowRedirects = true
         val tk = token()
@@ -218,7 +230,9 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     }
 
     fun start(): Boolean {
-        if (isRunning()) return true
+        // 2026-12-01：不能用 isRunning() 判断“已启动”，它会因为端口通了（可能是别的 App）而误判。
+        // 自己的进程活着才算。
+        if (procAlive()) return true
         if (isStarting) return false
         isStarting = true
         lastErr = ""
@@ -279,7 +293,9 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             // 等人握手：最多 90 秒
             val t0 = System.currentTimeMillis()
             while (System.currentTimeMillis() - t0 < 90000) {
-                if (isRunning()) {
+                // 2026-12-01：必须是“自己的进程活着 + 端口真的通”，才算就绪。
+                // 以前只看端口，旁边 App 占着 18800 以外的端口时会秒判成功。
+                if ((proc?.isAlive == true) && probePort(p)) {
                     Boot.trace(ctx, "网关就绪 ${System.currentTimeMillis() - t0}ms port=$p")
                     return true
                 }
@@ -353,6 +369,14 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         val gw = cfg.optJSONObject("gateway") ?: JSONObject()
         gw.put("mode", "local")
         if (!gw.has("port")) gw.put("port", DEFAULT_PORT)
+        // 2026-12-01：端口被别人（姊妹 App）占着且不是本 App 默认端口 → 纠正。
+        // 不然 isRunning 会探测到别人的网关，界面“就绪”，消息全发给别家。
+        val curPort = gw.optInt("port", DEFAULT_PORT)
+        if (curPort != DEFAULT_PORT && probePort(curPort) && !procAlive()) {
+            // 自己没进程而端口却通 → 一定是别人；改用默认端口
+            Boot.trace(ctx, "端口 $curPort 被其他进程占用，改用 $DEFAULT_PORT")
+            gw.put("port", DEFAULT_PORT)
+        }
         gw.put("bind", "loopback")
         val auth = gw.optJSONObject("auth") ?: JSONObject()
         if (auth.optString("token").isBlank()) auth.put("token", UUID.randomUUID().toString().replace("-", ""))
@@ -602,6 +626,11 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             .put("running", isRunning())
             .put("starting", isStarting)
             .put("port", port())
+            // 2026-12-01：直接告诉界面“端口通了但进程不是我的”的情况。
+            // 典型：旁边姊妹 App com.xundao.openclaw 占着 18789，而本 App 配置又被写成 18789。
+            .put("portOpen", probePort(port()))
+            .put("portOwner", if (probePort(port())) (if (procAlive()) "self" else "other") else "none")
+            .put("defaultPort", DEFAULT_PORT)
             .put("procAlive", procAlive())
             .put("pid", lastPid)
             .put("err", lastErr)

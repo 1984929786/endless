@@ -94,6 +94,7 @@ class StreamHandle(val id: String, val sessionId: String) {
     @Synchronized fun appendText(s: String) { text.append(s) }
     @Synchronized fun appendReasoning(s: String) { reasoning.append(s) }
     @Synchronized fun progress() { kick() }
+    @Synchronized fun textOf(): String = text.toString()
     @Synchronized fun fail(msg: String) { if (!done) { error = msg; done = true }; watchdog?.cancel() }
     @Synchronized fun markDone() { if (!cancelled) done = true; watchdog?.cancel() }
 
@@ -228,6 +229,7 @@ object GatewayClient {
             .put("stream", true)
             .put("messages", history)
         h.markStarted()
+        var gotAny = false
         Http.streamSse("http://127.0.0.1:$port/v1/chat/completions", headers, body.toString(), 600000) { line ->
             if (h.isCancelled()) throw InterruptedException("cancelled")
             if (!line.startsWith("data:")) return@streamSse
@@ -237,10 +239,15 @@ object GatewayClient {
                 val d = JSONObject(payload).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")
                     ?: return@streamSse
                 val c = d.optString("content", "")
-                if (c.isNotEmpty()) h.appendText(c)
+                if (c.isNotEmpty()) { h.appendText(c); gotAny = true }
                 h.progress()
             } catch (_: Throwable) {}
         }
         h.markDone()
+        // 2026-12-01：流结束了但一个字都没收到 —— 绝不能留个空气泡。
+        // 之前就这种情况用户完全看不出发生了什么。
+        if (!gotAny && h.textOf().isBlank() && !h.isCancelled()) {
+            h.fail("网关返回了空回复（没收到任何正文）。可能是模型返回了空内容，或会话上下文异常。")
+        }
     }
 }

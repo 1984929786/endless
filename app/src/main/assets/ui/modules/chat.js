@@ -23,6 +23,10 @@
       if (streaming) {
         body += '<span class="cursor"></span>';
       }
+      // 2026-12-01：既无正文又无错 —— 绝不能留个空白气泡（用户完全看不出发生了什么）
+      if (!isUser && !streaming && !body.trim()) {
+        body = '<div class="err">（没有收到任何内容）</div>';
+      }
     }
     var meta = (m.meta ? '<div class="meta-line">' + C.esc(m.meta) + '</div>' : '');
     return '<div class="msg ' + (isUser ? 'user' : 'agent') + '">' +
@@ -65,6 +69,7 @@
       if (last.rsn) body += '<div class="rsn">' + C.esc(last.rsn) + '</div>';
       body += C.esc(last.text || '');
       if (last.streaming) body += '<span class="cursor"></span>';
+      if (!isUser && !last.streaming && !body.trim()) body = '<div class="err">（没有收到任何内容）</div>';
     }
     var bub = el.querySelector('.bub');
     if (bub) bub.innerHTML = body;
@@ -265,6 +270,7 @@
   Y.chat = {
     init: function () { bindInput(); },
     renderAll: renderAll,
+    msgHtml: msgHtml,
     loadSession: loadSession,
     newSession: newSession,
     send: send,

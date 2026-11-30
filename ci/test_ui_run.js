@@ -76,6 +76,7 @@ function load(f) {
 
 load('modules/core.js');
 load('modules/pages.js');
+load('modules/chat.js');
 
 const Y = sandbox.window.YWZJ;
 if (!Y || !Y.pages) { console.log('FAIL: YWZJ.pages 未导出'); process.exit(1); }
@@ -115,6 +116,17 @@ ok = tryCall("keyHint 字数回显", () => {
 }) && ok;
 
 console.log('backend calls: ' + calls.join(', '));
+
+// 6. 回归断言：网关返回空流时，气泡绝不能是白图（必须带 err）
+// 起因：2026-12-01 用户发四条消息全是空气泡，看不出任何原因。
+ok = tryCall('空流必须出错误提示', () => {
+  const msgHtml = sandbox.window.YWZJ.chat && sandbox.window.YWZJ.chat.msgHtml;
+  if (!msgHtml) throw new Error('msgHtml 未导出，无法断言');
+  const h1 = msgHtml({ role: 'agent', text: '', err: '网关返回了空回复' }, false);
+  if (!h1.includes('网关返回了空回复')) throw new Error('空回复没显示错误: ' + h1);
+  const h2 = msgHtml({ role: 'agent', text: '', err: '', streaming: false }, false);
+  if (!h2.includes('err') && h2.includes('<div class="bub"></div>')) throw new Error('无 err 且无文本时仍会渲染成空气泡');
+}) && ok;
 if (!calls.some(c => c === 'brain.presets')) { console.log('FAIL: 没调到 brain.presets'); ok = false; }
 console.log(ok ? 'PASS 界面函数全部可执行' : 'FAIL 有函数抛异常');
 process.exit(ok ? 0 : 1);

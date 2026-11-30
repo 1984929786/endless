@@ -385,6 +385,14 @@
     var ui = C.call('ui', 'info', {});
     if (r.ok) {
       C.$('#gwPort').textContent = r.port || '—';
+      // 2026-12-01：直接告诉用户端口到底是谁的，别再“看着就绪但消息发不出去”
+      if (C.$('#gwOwner')) {
+        var own = r.portOwner || 'none';
+        C.$('#gwOwner').textContent = own === 'self' ? '本 App 网关'
+          : own === 'other' ? '⚠ 被其他 App 占用'
+          : '空闲';
+        C.$('#gwOwner').style.color = own === 'other' ? '#e0533d' : '';
+      }
       C.$('#gwPid').textContent = (r.pid > 0 ? r.pid : '—') + (info.ok && info.procAlive ? ' · 存活' : ' · 未运行');
       C.$('#gwNode').textContent = (r.nodeOk ? '✓ ' : '✗ ') + (r.abi || '') + ' · ' + Math.round((r.nodeSize || 0) / 1048576) + 'MB';
       // 链接自检单独一行显示 —— “文件在”与“能跑”是两回事（2026-11-30 血汄）
