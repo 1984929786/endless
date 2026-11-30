@@ -216,7 +216,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         js.writeText(
             """
             const st=(k,v)=>console.log('STAGE '+k+' '+v);
-            const tgt=${JSON.stringify(url)};
+            const tgt=${JSONObject.quote(url)};
             (async()=>{
               st('node', process.version);
               st('certs', require('tls').rootCertificates.length);
