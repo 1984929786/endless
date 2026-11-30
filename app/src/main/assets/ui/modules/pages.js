@@ -465,6 +465,15 @@
         C.toast('在系统设置 → 壁纸里选「永无止境·太极」');
       });
 
+      /* 2026-12-01：状态栏原来只在切页时刷，聊天页停留时网关死了/起来了都不变，
+         于是出现“一会就绪一会未运行”。改成每 5 秒自动刷一次（只在聊天页可见时）。 */
+      try {
+        setInterval(function () {
+          var v = document.getElementById('viewChat');
+          if (v && !v.hidden) refreshStatus();
+        }, 5000);
+      } catch (e) { }
+
       /* 绑定结果上屏（右下角小标签，点一下可关） */
       try {
         var tag = document.createElement('div');

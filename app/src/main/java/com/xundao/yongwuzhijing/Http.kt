@@ -181,37 +181,66 @@ fun withSys(history: JSONArray): JSONArray {
 /** 走网关 OpenAI 兼容接口（原生会话/工具/记忆；文本流式，无推理中间态）。必须带 x-openclaw-api-key。 */
 object GatewayClient {
     fun stream(port: Int, token: String, model: String, history: JSONArray, h: StreamHandle) {
+        try {
+            streamOnce(port, token, model, history, h)
+        } catch (e: Http.StreamHttpError) {
+            // 2026-12-01：网关 buildAllowedModelSet 把 agents.defaults.models 当白名单，
+            // 不在名单的模型一律 400 “Model 'x/y' is not allowed for agent 'main'”。
+            // App 以前把这句吞成空气泡。现在：识别这个错误 → 去掉 x-openclaw-model 重试一次
+            // （不带头就走该 agent 的默认模型，一定通），并把实情告诉用户。
+            val body = e.body
+            if (e.code == 400 || e.code == 403) {
+                val notAllowed = body.contains("is not allowed for agent", true)
+                if (notAllowed && model.isNotBlank()) {
+                    try {
+                        streamOnce(port, token, "", history, h)
+                        h.appendText("\n\n（所选模型 " + model + " 未在网管白名单里，已自动回退到默认模型。" +
+                            "到「脑」重新点一次「启用」可把它写进白名单。）")
+                        return
+                    } catch (t: Throwable) { /* 降级也失败，报原文 */ }
+                }
+                h.fail("网关返回 " + e.code + "：" + friendly(body))
+                return
+            }
+            throw e
+        } catch (e: InterruptedException) {
+            h.fail("已停止")
+        } catch (t: Throwable) {
+            h.fail(t.message ?: t.javaClass.simpleName)
+        }
+    }
+
+    /** 把网关 JSON 错误转成人话 */
+    private fun friendly(body: String): String = try {
+        val j = JSONObject(body)
+        val msg = j.optJSONObject("error")?.optString("message").orEmpty()
+        if (msg.isNotBlank()) msg else body.take(200)
+    } catch (t: Throwable) { body.take(200) }
+
+    private fun streamOnce(port: Int, token: String, model: String, history: JSONArray, h: StreamHandle) {
         val headers = mutableMapOf(
             "Authorization" to "Bearer " + token,
-            "x-openclaw-api-key" to token,
-            "x-openclaw-model" to model
+            "x-openclaw-api-key" to token
         )
+        if (model.isNotBlank()) headers["x-openclaw-model"] = model
         val body = JSONObject()
             .put("model", "openclaw/default")
             .put("stream", true)
             .put("messages", history)
-        try {
-            h.markStarted()
-            Http.streamSse("http://127.0.0.1:$port/v1/chat/completions", headers, body.toString(), 600000) { line ->
-                if (h.isCancelled()) throw InterruptedException("cancelled")
-                if (!line.startsWith("data:")) return@streamSse
-                val payload = line.removePrefix("data:").trim()
-                if (payload == "[DONE]") { h.markDone(); return@streamSse }
-                try {
-                    val d = JSONObject(payload).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")
-                        ?: return@streamSse
-                    val c = d.optString("content", "")
-                    if (c.isNotEmpty()) h.appendText(c)
-                    h.progress()
-                } catch (_: Throwable) {}
-            }
-            h.markDone()
-        } catch (e: InterruptedException) {
-            h.fail("已停止")
-        } catch (e: Http.StreamHttpError) {
-            h.fail("网关返回 " + e.code + "：" + e.body)
-        } catch (t: Throwable) {
-            h.fail(t.message ?: t.javaClass.simpleName)
+        h.markStarted()
+        Http.streamSse("http://127.0.0.1:$port/v1/chat/completions", headers, body.toString(), 600000) { line ->
+            if (h.isCancelled()) throw InterruptedException("cancelled")
+            if (!line.startsWith("data:")) return@streamSse
+            val payload = line.removePrefix("data:").trim()
+            if (payload == "[DONE]") { h.markDone(); return@streamSse }
+            try {
+                val d = JSONObject(payload).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")
+                    ?: return@streamSse
+                val c = d.optString("content", "")
+                if (c.isNotEmpty()) h.appendText(c)
+                h.progress()
+            } catch (_: Throwable) {}
         }
+        h.markDone()
     }
 }

@@ -348,6 +348,31 @@ class BrainStore(private val ctx: Context) {
         val agents = cfg.optJSONObject("agents") ?: JSONObject()
         val defaults = agents.optJSONObject("defaults") ?: JSONObject()
         defaults.put("model", JSONObject().put("primary", id + "/" + useModel))
+
+        // 2026-12-01 修：网关 buildAllowedModelSet 里，agents.defaults.models 只要非空
+        // 就变成**白名单**，不在名单里的模型一律 400 “not allowed for agent”。
+        // 而这里以前从不写 models 字段（或只留旧值）→ 切到 stepfun 就报错，
+        // App 又把报错吞成空气泡。现在把当前提供商全部模型 + 其他已配置提供商的模型都写进去。
+        val allow = defaults.optJSONObject("models") ?: JSONObject()
+        for (i in 0 until models.length()) {
+            val mid = models.getJSONObject(i).optString("id")
+            if (mid.isNotBlank()) allow.put(id + "/" + mid, JSONObject().put("alias", models.getJSONObject(i).optString("name", mid)))
+        }
+        allow.put(id + "/" + useModel, JSONObject().put("alias", prov.optString("name", id)))
+        for (i in 0 until arr.length()) {
+            val other = arr.getJSONObject(i)
+            val oid = other.optString("id")
+            if (oid.isBlank()) continue
+            val oms = other.optJSONArray("models") ?: continue
+            for (j in 0 until oms.length()) {
+                val m = oms.getJSONObject(j).optString("id")
+                if (m.isNotBlank() && !allow.has(oid + "/" + m)) {
+                    allow.put(oid + "/" + m, JSONObject().put("alias", m))
+                }
+            }
+        }
+        defaults.put("models", allow)
+
         agents.put("defaults", defaults)
         cfg.put("agents", agents)
         cfgFile().parentFile?.mkdirs()

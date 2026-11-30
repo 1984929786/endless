@@ -89,6 +89,16 @@
       C.toast('网关还没起来，等一下就绪或去设置里重启');
       return;
     }
+    // 2026-12-01 追查：S.gw 是缓存值，聊天页停留时不刷新 →
+    // 网关中途死了/重启了，这里还拿着旧的 running=true，于是弹出空气泡。
+    // 发之前必须再问一次真实状态。
+    var live = C.call('gateway', 'status', {});
+    if (live && live.ok) S.gw = live;
+    if (!S.gw.running && S.brain.cap !== 'openai') {
+      Y.pages.refreshStatus();
+      C.toast('网关未运行，无法发送。先去设置里启动');
+      return;
+    }
     inp.value = '';
     inp.style.height = 'auto';
     S.messages.push({ role: 'user', text: text });
@@ -124,6 +134,15 @@
     }
     var m = agentLast();
     if (!m) return;
+    // 2026-12-01：流没了但一句话没吐，且刚发出去不久 → 网关很可能根本没接活。
+    // 以前这种情况什么提示都没有，只留一个空气泡。现在把真相写在气泡里。
+    if (!r.text && !r.started && n >= 3 && !r.done) {
+      var live2 = C.call('gateway', 'status', {});
+      if (live2 && live2.ok && !live2.running) {
+        finish(m, '网关未运行，消息没发出去。去设置里启动网关后重发');
+        return;
+      }
+    }
     m.text = r.text || '';
     m.rsn = r.reasoning || '';
     if (r.done) {
