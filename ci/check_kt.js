@@ -52,8 +52,14 @@ function scan(src, name) {
   // 常见坑
   if (/Object\.put\(/.test(src)) issues.push('用了 Object.put（应为 JSONObject.put）');
   if (/\bnew JSONObject\(\)\s*\.put\("auth"[^)]*\)\s*$/.test(src)) issues.push('可疑的链式 put');
+
+  // 2026-12-01：不再用文本正则猜“表达式体里有没有 return”——
+  // 试了三个版本、反向用例都测不住（假绿），判据本身不可靠。
+  // 改用 CI 里的真 Kotlin 编译器做前置检查（build.yml 的 kotlin-precheck 步骤），
+  // 编译器报的就是真错。本地这个脚本只负责括号/注释/字面量平衡。
   return issues;
 }
+
 
 for (const f of files) {
   const src = fs.readFileSync(path.join(dir, f), 'utf8');

@@ -211,6 +211,15 @@ jobs:
           fi
           keytool -list -keystore .sign/keystore.p12 -storetype PKCS12 -storepass "${{ vars.SIGN_PASS }}"
 
+      - name: 编译前置检查（真 Kotlin 编译器，秒级失败）
+        # 2026-12-01 教训：ci/check_kt.js 只会查括号平衡，不懂语法。
+        # 我把 `fun f() = try { ... return ... }` 写错（表达式体不许 return），
+        # 本地全绿，CI 打包跑了 29 秒才挂。文本正则试了三版都漏报——判据不可靠就换判据。
+        # 这里只编译不打包，真编译器报的就是真错，几十秒出结果。
+        run: |
+          set -euo pipefail
+          gradle :app:compileReleaseKotlin --no-daemon --stacktrace
+
       - name: 构建
         env:
           VERSION_NAME: ${{ inputs.version_name }}

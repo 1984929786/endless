@@ -191,17 +191,18 @@ class GatewayLauncher private constructor(private val ctx: Context) {
 
     // ================= 启停 =================
 
-    fun isRunning(): Boolean = try {
-        val p = port()
-        // 2026-12-01 修假就绪：如果配置里的端口与本 App 默认端口不一致，
-        // 很可能是探测到了旁边另一个 App（com.xundao.openclaw 跑在 18789）的网关。
-        // 只要能通就返回 true，于是界面显示“就绪”，消息全发给了别人。
-        // 现在：必须同时要么本进程活着、要么 pid 文件对应进程存在，才算“自己的网关”。
-        val ok = probePort(p)
-        if (!ok) return false
-        if (proc?.isAlive == true) return true
-        return readPidAlive()
-    } catch (t: Throwable) { false }
+    fun isRunning(): Boolean {
+        return try {
+            val p = port()
+            // 2026-12-01 修假就绪：如果配置里的端口与本 App 默认端口不一致，
+            // 很可能是探测到了旁边另一个 App（com.xundao.openclaw 跑在 18789）的网关。
+            // 只要能通就返回 true，于是界面显示“就绪”，消息全发给了别人。
+            // 现在：必须同时要么本进程活着、要么 pid 文件对应进程存在，才算“自己的网关”。
+            if (!probePort(p)) false
+            else if (proc?.isAlive == true) true
+            else readPidAlive()
+        } catch (t: Throwable) { false }
+    }
 
     /** 纯端口探测（不改状态），供诊断用 */
     fun probePort(p: Int): Boolean = try {
