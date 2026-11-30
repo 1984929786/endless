@@ -317,7 +317,7 @@
     else { C.call('brain', 'updateProvider', p); }
     var pr = C.call('brain', 'probe', { id: p.id, model: p.models.length ? p.models[0].id : '' });
     C.$('#probeOut').textContent = pr.ok
-      ? '✓ 连通（' + pr.ms + 'ms）：' + (pr.text || '（空回复）')
+      ? '✓ 连通（' + (pr.ms != null ? pr.ms + 'ms' : '') + '）：' + (pr.text || '（空回复）')
       : '✗ ' + (pr.err || '失败');
   }
 

@@ -288,7 +288,15 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             }
             lastErr = if (lastErr.isBlank()) "等待应用内 HTTP 接口超时" else lastErr
             Boot.trace(ctx, "网关启动失败: $lastErr")
-            if (Tail.read(log, 40).contains("EADDRINUSE")) lastErr = "端口被占用，请稍后或更换端口"
+            // 2026-12-01 修反复启停：以前失败时不收尾，既有进程也没清 pid。
+            // 下一次 start() 以为没起来 → 再起一个 → 两个抢端口 → EADDRINUSE 死循环。
+            if (Tail.read(log, 60).contains("EADDRINUSE")) lastErr = "端口被占用，请稍后或更换端口"
+            // 进程还活着但没就绪 → 收尾掉，否则下一次一定撞端口
+            if (proc?.isAlive == true) {
+                try { proc?.destroy() } catch (_: Throwable) {}
+            }
+            proc = null
+            try { pidFile.delete() } catch (_: Throwable) {}
             return false
         } catch (t: Throwable) {
             lastErr = "启动异常: " + (t.message ?: t.javaClass.simpleName)

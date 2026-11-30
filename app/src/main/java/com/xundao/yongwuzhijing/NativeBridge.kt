@@ -344,7 +344,12 @@ class NativeBridge(private val context: Context) {
     // ================= 小工具 =================
 
     private fun ok(o: JSONObject): String {
-        o.put("ok", true); return o.toString()
+        // 2026-12-01 修假绿：以前无条件 put("ok", true)，把内层已经写好的
+        // ok:false（probe/models 失败）覆盖成成功 → 前端永远看到“✓ 连通”，
+        // 只是 ms/text 缺失显示成 undefinedms /（空回复）。
+        // 现在：内层已经明确给过 ok 就尊重它。
+        if (!o.has("ok")) o.put("ok", true)
+        return o.toString()
     }
 
     private fun err(msg: String): String = JSONObject().put("ok", false).put("err", msg).toString()
