@@ -1,0 +1,1 @@
+// 插件版本声明已移到 settings.gradle 的 pluginManagement.plugins（CI 才能解析）
