@@ -386,22 +386,29 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     } catch (_: Throwable) { false }
 
     /** 在 /data/app 下按包名找旧 App 的 lib/<abi>/libnode.so */
-    private fun siblingLibDir(): File? = try {
-        val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
-        val dirAbi = if (abi.startsWith("arm64")) "arm64" else abi
-        val roots = File("/data/app").listFiles() ?: return null
-        var hit: File? = null
-        for (r in roots) {
-            val subs = r.listFiles() ?: continue
-            for (sub in subs) {
-                if (!sub.name.startsWith("com.xundao.openclaw")) continue
-                val lib = File(sub, "lib/$dirAbi/libnode.so")
-                if (lib.exists() && isElf(lib)) { hit = lib.parentFile; break }
+    private fun siblingLibDir(): File? {
+        // 2026-11-30 修：原来写成 expression body + `?: return null`，Kotlin 不允许
+        // （"Returns are not allowed for functions with expression body"）→ CI Kotlin 编译失败。
+        // 改成 block body；任何异常都吞掉返回 null，不让它把启动流程带崩。
+        return try {
+            val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
+            val dirAbi = if (abi.startsWith("arm64")) "arm64" else abi
+            val roots = File("/data/app").listFiles()
+            var hit: File? = null
+            if (roots != null) {
+                for (r in roots) {
+                    val subs = r.listFiles() ?: continue
+                    for (sub in subs) {
+                        if (!sub.name.startsWith("com.xundao.openclaw")) continue
+                        val lib = File(sub, "lib/$dirAbi/libnode.so")
+                        if (lib.exists() && isElf(lib)) { hit = lib.parentFile; break }
+                    }
+                    if (hit != null) break
+                }
             }
-            if (hit != null) break
-        }
-        hit
-    } catch (_: Throwable) { null }
+            hit
+        } catch (_: Throwable) { null }
+    }
 
     fun sessionMeta(): JSONArray {
         val out = JSONArray()
