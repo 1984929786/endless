@@ -29,9 +29,12 @@
       }
     }
     var meta = (m.meta ? '<div class="meta-line">' + C.esc(m.meta) + '</div>' : '');
-    return '<div class="msg ' + (isUser ? 'user' : 'agent') + '">' +
+    // 2026-12-01：外层再加一道 .row —— #msgs 的 flex 会把子项拉伸到全宽，
+    // 用户气泡右边的空白算进了 .msg 宽度，气泡自己只能挤在剩下的缝里（「你好」竖排就是这个原因）。
+    // .row 负责占满一行并把 .msg 摆到左/右，.msg 自己按内容收缩。
+    return '<div class="row"><div class="msg ' + (isUser ? 'user' : 'agent') + '">' +
       '<div class="av">' + (isUser ? '我' : '☯') + '</div>' +
-      '<div><div class="bub">' + body + '</div>' + meta + '</div></div>';
+      '<div class="bd"><div class="bub">' + body + '</div>' + meta + '</div></div></div>';
   }
 
   function renderAll() {
@@ -49,8 +52,8 @@
       html += msgHtml(m, streaming);
     });
     if (S.busy && (!S.messages.length || !S.messages[S.messages.length - 1].streaming)) {
-      html += '<div class="msg agent" id="pendingMsg"><div class="av">☯</div><div class="bub">' +
-        '<span class="thinking"><i></i><i></i><i></i></span></div></div>';
+      html += '<div class="row"><div class="msg agent" id="pendingMsg"><div class="av">☯</div>' +
+        '<div class="bd"><div class="bub"><span class="thinking"><i></i><i></i><i></i></span></div></div></div></div>';
     }
     box.innerHTML = html;
     if (autoScroll) box.scrollTop = box.scrollHeight;
@@ -60,7 +63,7 @@
   function patchLast() {
     var last = S.messages[S.messages.length - 1];
     if (!last) return;
-    var nodes = C.$all('#msgs .msg');
+    var nodes = C.$all('#msgs .msg'); // .row 里包着，取到的仍是 .msg 本身
     var el = nodes[nodes.length - 1];
     if (!el) { renderAll(); return; }
     var isUser = last.role === 'user';
