@@ -46,14 +46,14 @@ input,textarea{font:inherit;color:var(--text)}
 .msg.user{flex-direction:row-reverse;justify-content:flex-start}
 /* 2026-12-01：整行靠右 —— .mline 是 flex 行，不推右边，头像就永远停在左边 */
 .mline.userline{justify-content:flex-end}
-.bd{min-width:0;max-width:calc(100% - 38px);display:flex;flex-direction:column;flex:0 1 auto}
+.bd{min-width:0;max-width:calc(100% - 38px);display:flex;flex-direction:column;flex:0 0 auto}
 .msg.user .bd{align-items:flex-end}
 .av{width:30px;height:30px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;justify-content:center;
   font-size:14px;border:1px solid rgba(108,140,255,.25);background:linear-gradient(135deg,#2b3a6b,#1b2340)}
 .msg.agent .av{border-color:rgba(205,127,50,.3);background:linear-gradient(135deg,var(--bronze-dim),var(--dark))}
 .msg.user .av{background:linear-gradient(135deg,rgba(205,127,50,.9),var(--bronze-dim));border-color:rgba(205,127,50,.5);color:#fff;font-weight:600}
-.bub{max-width:78%;width:auto;min-width:0;flex:0 0 auto;padding:9px 13px;border-radius:14px;background:var(--card);border:1px solid rgba(255,255,255,.05);
-  white-space:pre-wrap;word-break:break-word;overflow-wrap:break-word;text-wrap:wrap;font-size:14.5px;line-height:1.6;text-align:left}
+.bub{max-width:78%;width:fit-content;flex:0 0 auto;padding:9px 13px;border-radius:14px;background:var(--card);border:1px solid rgba(255,255,255,.05);
+  white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere;font-size:14.5px;line-height:1.6;text-align:left}
 .msg.agent>.bub,.msg.agent>div>.bub{border-top-left-radius:4px}
 .msg.user .bub{align-self:flex-end}
 .msg.user .bub{background:linear-gradient(135deg,rgba(108,140,255,.24),rgba(108,140,255,.12));border-color:rgba(108,140,255,.25);
