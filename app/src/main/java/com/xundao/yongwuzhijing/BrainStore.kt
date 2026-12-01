@@ -174,6 +174,9 @@ class BrainStore(private val ctx: Context) {
 
     fun activeId(): String = load().optString("active", "")
 
+    /** brain.json 里是否已有生效的提供商（有则可据此自动补 openclaw.json） */
+    fun hasActive(): Boolean = activeId().isNotBlank() && currentProvider().optString("baseUrl").isNotBlank()
+
     fun active(): JSONObject {
         val o = load()
         val id = o.optString("active", "")
