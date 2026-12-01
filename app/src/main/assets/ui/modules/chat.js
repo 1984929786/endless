@@ -21,6 +21,7 @@
       }
       body += C.esc(m.text || '');
       // 2026-12-01：带图消息在气泡里显示缩略图
+      // 2026-12-01：图片用 data URI（WebView 对 file:// 图片有跨源限制）
       if (m.img) body += '<img src="' + C.esc(m.img) + '" alt="图片">';
       if (streaming) {
         body += '<span class="cursor"></span>';
@@ -343,7 +344,7 @@
         var data = String(fr.result || '');
         var r = C.call('chat', 'attach', { data: data, mime: f.type || 'image/jpeg' });
         if (!r || !r.ok) { C.toast('读取图片失败：' + ((r && r.err) || '')); return; }
-        S.pick = { path: r.path, data: data, mime: f.type || 'image/jpeg' };
+        S.pick = { path: r.path, data: (r.data || data), mime: f.type || 'image/jpeg' };
         showPick();
       };
       fr.onerror = function () { C.toast('读取图片失败'); };

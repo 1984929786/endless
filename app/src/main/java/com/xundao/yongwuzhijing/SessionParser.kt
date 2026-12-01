@@ -48,7 +48,7 @@ object SessionParser {
     }
 
     /** 当前分支（末端回溯 parentId） */
-    private fun chainOf(f: File): List<JSONObject>? {
+    fun chainOf(f: File): List<JSONObject>? {
         if (!f.exists()) return null
         val objs = ArrayList<JSONObject>()
         try {

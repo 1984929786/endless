@@ -168,7 +168,9 @@ class NativeBridge(private val context: Context) {
                     val dir = File(gw.root, "attachments").apply { mkdirs() }
                     val f = File(dir, "img-" + System.currentTimeMillis() + "-" + (1000..9999).random() + "." + ext)
                     f.writeBytes(android.util.Base64.decode(b64, android.util.Base64.NO_WRAP))
-                    ok(JSONObject().put("path", f.absolutePath).put("size", f.length()))
+                    ok(JSONObject().put("path", f.absolutePath).put("size", f.length())
+                        .put("data", "data:" + mime + ";base64," + android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP))
+                        .put("mime", mime))
                 }
             } catch (t: Throwable) { err("写入附件失败: " + t.message) }
         }
@@ -247,7 +249,7 @@ class NativeBridge(private val context: Context) {
 
     private fun session(action: String, a: JSONObject): String = when (action) {
         "list" -> ok(JSONObject().put("items", gw.sessionMeta()))
-        "load" -> ok(JSONObject().put("id", a.optString("id")).put("messages", gw.sessionMessages(a.optString("id"))))
+        "load" -> ok(JSONObject().put("id", a.optString("id")).put("messages", gw.sessionMessagesWithImages(a.optString("id"))))
         "new" -> ok(JSONObject().put("id", gw.createSession()))
         "id" -> ok(JSONObject().put("id", a.optString("id").ifBlank { "main" }))
         "rename", "delete", "clear" ->

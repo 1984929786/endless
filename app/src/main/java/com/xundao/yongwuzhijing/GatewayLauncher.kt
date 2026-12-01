@@ -638,6 +638,57 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         return SessionParser.toJson(f, 0)
     }
 
+    /**
+     * 2026-12-01：聊天页读历史要能显示用户发过的图。
+     * SessionParser 只给 role/content 文本（"[图片]" 占位），气泡没有图可画。
+     * 这里从 jsonl 原始节点里把本轮 attachment 与当前气泡配对上：
+     * 只用「带图的用户消息」的序号去对，不依赖文本内容（避免文本重复时错配）。
+     */
+    fun sessionMessagesWithImages(id: String): JSONArray {
+        val base = sessionMessages(id)
+        val withImg = ArrayList<JSONObject>()
+        try {
+            val chain = SessionParser.chainOf(historyFile(id)) ?: return base
+            for (o in chain) {
+                if (o.optString("type") != "message") continue
+                val m = o.optJSONObject("message") ?: continue
+                if (m.optString("role") != "user") continue
+                val parts = m.optJSONArray("content") ?: continue
+                var path = ""
+                for (i in 0 until parts.length()) {
+                    val p = parts.optJSONObject(i) ?: continue
+                    if (p.optString("type") == "attachment") {
+                        val pa = p.optString("path")
+                        if (pa.isNotBlank() && File(pa).exists()) path = pa
+                    }
+                }
+                if (path.isNotBlank()) withImg.add(JSONObject().put("path", path))
+            }
+        } catch (t: Throwable) { Boot.trace(ctx, "读会话图片失败: " + t.message) }
+        if (withImg.isEmpty()) return base
+        var k = 0
+        for (ci in 0 until base.length()) {
+            val item = base.optJSONObject(ci) ?: continue
+            if (item.optString("role") != "user") continue
+            if (k >= withImg.size) break
+            val src = withImg[k]; k++
+            val path = src.optString("path")
+            val uri = try {
+                "data:" + mimeOf(path) + ";base64," + android.util.Base64.encodeToString(
+                    File(path).readBytes(), android.util.Base64.NO_WRAP)
+            } catch (t: Throwable) { "" }
+            if (uri.isNotBlank()) item.put("img", uri)
+        }
+        return base
+    }
+
+    private fun mimeOf(path: String): String = when {
+        path.endsWith(".png", true) -> "image/png"
+        path.endsWith(".webp", true) -> "image/webp"
+        path.endsWith(".gif", true) -> "image/gif"
+        else -> "image/jpeg"
+    }
+
     /** 直连/CLI 模式用：取当前分支的 role/content 数组（不含本轮，由调用方 append） */
     /** 2026-12-01：直连模式也要把本轮图片带上（直连同样走 OpenAI 多模态格式） */
     fun directHistory(id: String, userText: String = "", imgPath: String = "", imgMime: String = "image/jpeg"): JSONArray {

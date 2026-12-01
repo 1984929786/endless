@@ -50,10 +50,10 @@ input,textarea{font:inherit;color:var(--text)}
   font-size:14px;border:1px solid rgba(108,140,255,.25);background:linear-gradient(135deg,#2b3a6b,#1b2340)}
 .msg.agent .av{border-color:rgba(205,127,50,.3);background:linear-gradient(135deg,var(--bronze-dim),var(--dark))}
 .msg.user .av{background:linear-gradient(135deg,rgba(205,127,50,.9),var(--bronze-dim));border-color:rgba(205,127,50,.5);color:#fff;font-weight:600}
-.bub{max-width:78%;width:fit-content;flex:0 0 auto;align-self:stretch;padding:9px 13px;border-radius:14px;background:var(--card);border:1px solid rgba(255,255,255,.05);
-  white-space:pre-wrap;word-break:break-word;font-size:14.5px;line-height:1.6;text-align:left}
+.bub{max-width:78%;width:fit-content;flex:0 0 auto;padding:9px 13px;border-radius:14px;background:var(--card);border:1px solid rgba(255,255,255,.05);
+  white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere;font-size:14.5px;line-height:1.6;text-align:left}
 .msg.agent>.bub,.msg.agent>div>.bub{border-top-left-radius:4px}
-.msg.user .bub{align-self:flex-end}
+.msg.user .bub{align-self:flex-end;margin-left:auto}
 .msg.user .bub{background:linear-gradient(135deg,rgba(108,140,255,.24),rgba(108,140,255,.12));border-color:rgba(108,140,255,.25);
   border-top-left-radius:14px;border-top-right-radius:4px}
 .bub .rsn{border-left:2px solid rgba(205,127,50,.35);padding-left:8px;margin-bottom:6px;color:var(--dim);font-size:12.5px}
@@ -87,7 +87,7 @@ input,textarea{font:inherit;color:var(--text)}
 #pickImg img{max-height:96px;max-width:60%;border-radius:10px;display:block;border:1px solid rgba(255,255,255,.12)}
 #pickImg .x{position:absolute;top:-6px;right:-6px;width:22px;height:22px;border-radius:50%;background:var(--bad);
   color:#fff;font-size:13px;display:flex;align-items:center;justify-content:center}
-.bub img{max-width:100%;border-radius:10px;display:block;margin-top:4px}
+.bub img{max-width:100%;max-height:320px;border-radius:10px;display:block;margin-top:6px;object-fit:contain}
 
 /* ---------- 侧栏会话 ---------- */
 #side{position:absolute;inset:0;z-index:30;display:none}
