@@ -1,0 +1,451 @@
+package com.xundao.yongwuzhijing
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * 「脑」= 提供商配置
+ *
+ * 能力分三档（决定聊天怎么走）：
+ *  - native    ：OpenClaw 内建提供商（stepfun/openai/anthropic/deepseek/…），走网关，会话/工具/记忆原生
+ *  - sdk       ：OpenClaw 插件支持但非 native 的知名服务（anthropic 直连、zai、moonshot 等），走 openclaw agent
+ *  - openai    ：任意 OpenAI 兼容端点（本地 Ollama/LM Studio/vLLM/LlamaBox/局域网机器），直连流式
+ *
+ * 原生能力优先：只要是 OpenClaw 认识的，就把网关当「手」，脑换了它们照样能读写文件、跑命令、用记忆。
+ */
+class BrainStore(private val ctx: Context) {
+
+    companion object {
+        private const val FILE = "brain.json"
+
+        @Volatile private var INSTANCE: BrainStore? = null
+        fun get(ctx: Context): BrainStore = INSTANCE ?: synchronized(this) {
+            INSTANCE ?: BrainStore(ctx.applicationContext).also { INSTANCE = it }
+        }
+
+        /** native 能力：OpenClaw 内置 provider 插件 id（自定义 provider 也注册在这里） */
+        val NATIVE = setOf(
+            "stepfun", "openai", "anthropic", "deepseek", "google", "gemini", "openrouter",
+            "xai", "groq", "mistral", "qwen", "dashscope", "zai", "moonshot", "minimax",
+            "volcengine", "doubao", "byteplus", "ollama", "lmstudio", "vllm", "sglang", "custom"
+        )
+
+        /** SDK 能力（网关插件支持，非内置直连） */
+        val SDK = setOf("moonshot-cn", "zai-cn", "zai-coding", "minimax-cn", "kimi-code", "qianfan", "modelscope")
+
+        /** 给 UI 的预设模板（baseUrl 可改） */
+        fun presets(): JSONArray {
+            val arr = JSONArray()
+            fun p(id: String, name: String, base: String, caps: List<String>, auth: String, models: List<List<String>>) {
+                val o = JSONObject().put("id", id).put("name", name).put("baseUrl", base)
+                    .put("caps", JSONArray(caps)).put("auth", auth)
+                val ms = JSONArray()
+                for (m in models) ms.put(JSONObject().put("id", m[0]).put("name", m[1]).put("ctx", m[2].toIntOrNull() ?: 128000))
+                o.put("models", ms)
+                arr.put(o)
+            }
+            p("stepfun", "阶跃星辰 StepFun", "https://api.stepfun.com/v1", listOf("native"),
+                "sk-", listOf(
+                    listOf("step-3.7-flash", "Step 3.7 Flash", "262144"),
+                    listOf("step-3.7", "Step 3.7", "262144"),
+                    listOf("step-3.5-flash", "Step 3.5 Flash", "262144")))
+            p("openai", "OpenAI", "https://api.openai.com/v1", listOf("native"),
+                "sk-", listOf(
+                    listOf("gpt-5.4", "GPT-5.4", "400000"),
+                    listOf("gpt-5.4-mini", "GPT-5.4 Mini", "400000"),
+                    listOf("gpt-4.1", "GPT-4.1", "1047576")))
+            p("anthropic", "Anthropic Claude", "https://api.anthropic.com/v1", listOf("native"),
+                "sk-ant-", listOf(
+                    listOf("claude-opus-4-6", "Claude Opus 4.6", "1000000"),
+                    listOf("claude-sonnet-4-6", "Claude Sonnet 4.6", "1000000"),
+                    listOf("claude-haiku-4-5", "Claude Haiku 4.5", "200000")))
+            p("deepseek", "DeepSeek", "https://api.deepseek.com/v1", listOf("native"),
+                "sk-", listOf(
+                    listOf("deepseek-chat", "DeepSeek V3", "131072"),
+                    listOf("deepseek-reasoner", "DeepSeek R1", "131072")))
+            p("qwen", "阿里通义千问", "https://dashscope.aliyuncs.com/compatible-mode/v1", listOf("native"),
+                "sk-", listOf(
+                    listOf("qwen-max", "Qwen Max", "32768"),
+                    listOf("qwen-plus", "Qwen Plus", "131072"),
+                    listOf("qwen3-max", "Qwen3 Max", "262144")))
+            p("zai", "智谱 GLM", "https://open.bigmodel.cn/api/paas/v4", listOf("native"),
+                "", listOf(
+                    listOf("glm-5", "GLM-5", "200000"),
+                    listOf("glm-4.7", "GLM-4.7", "200000")))
+            p("moonshot", "月之暗面 Kimi", "https://api.moonshot.cn/v1", listOf("native"),
+                "sk-", listOf(
+                    listOf("kimi-k2.5", "Kimi K2.5", "262144"),
+                    listOf("kimi-k2-turbo-preview", "Kimi K2 Turbo", "262144")))
+            p("minimax", "MiniMax", "https://api.minimax.chat/v1", listOf("sdk"),
+                "", listOf(
+                    listOf("MiniMax-M2", "MiniMax M2", "200000")))
+            p("volcengine", "火山方舟 豆包", "https://ark.cn-beijing.volces.com/api/v3", listOf("native"),
+                "", listOf(
+                    listOf("doubao-seed-1-6", "豆包 Seed 1.6", "262144")))
+            p("ollama", "本地 Ollama", "http://127.0.0.1:11434/v1", listOf("openai", "native"),
+                "ollama", listOf(
+                    listOf("qwen3:8b", "Qwen3 8B", "32768"),
+                    listOf("llama3.3:70b", "Llama 3.3 70B", "131072")))
+            p("lmstudio", "本地 LM Studio", "http://127.0.0.1:1234/v1", listOf("openai", "native"),
+                "lmstudio", listOf(
+                    listOf("local-model", "LM Studio 模型", "196608")))
+            p("vllm", "本地 vLLM / llama.cpp", "http://192.168.1.10:8000/v1", listOf("openai", "native"),
+                "sk-local", listOf(
+                    listOf("local-model", "本地模型", "32768")))
+            return arr
+        }
+    }
+
+    private fun file() = File(ctx.filesDir, "openclaw/" + FILE)
+
+    private fun cfgFile() = File(ctx.filesDir, "openclaw/home/openclaw.json")
+
+    /** 读取（首次自动迁移旧版：只有 StepFun + EncryptedSharedPreferences 的 key） */
+    private fun load(): JSONObject {
+        val f = file()
+        if (f.exists()) {
+            return try { JSONObject(f.readText()) } catch (t: Throwable) { fresh() }
+        }
+        // 迁移旧配置
+        val old = migrateLegacy()
+        save(old)
+        return old
+    }
+
+    private fun fresh(): JSONObject = JSONObject()
+        .put("providers", JSONArray())
+        .put("active", "")
+
+    private fun save(o: JSONObject) {
+        val f = file()
+        f.parentFile?.mkdirs()
+        f.writeText(o.toString(2))
+    }
+
+    /** 迁移旧版：EncryptedSharedPreferences 里的 StepFun key */
+    private fun migrateLegacy(): JSONObject {
+        val o = fresh()
+        val arr = o.getJSONArray("providers")
+        // 旧版存在 EncryptedSharedPreferences("ywzj_secure_prefs") 里，加密文件是 Tink 格式，
+        // 需要 security-crypto 才能读。v5 不带这个依赖（它在部分 ROM 上启动就崩），
+        // 所以这里退一步：读同一份 XML 里明文的兜底键；加密的读不到就让用户重新填一次，
+        // 并在 UI 上提示「请重新填一次 Key」，不让 App 因为一个读不了的旧配置崩掉。
+        // 旧仓库里键名被脱敏成 "***"，所以候选名在这里逐个试。
+        var key = ""
+        try {
+            @Suppress("DEPRECATION")
+            val sp = ctx.getSharedPreferences("ywzj_secure_prefs", Context.MODE_PRIVATE)
+            for (k in listOf("stepfun_api_key", "step_fun_api_key", "apiKey", "api_key", "api_key_plain")) {
+                val v = sp.getString(k, "") ?: ""
+                if (v.isNotBlank()) { key = v.trim(); break }
+            }
+        } catch (_: Throwable) {}
+        if (key.isBlank()) return o
+        val ms = JSONArray()
+        ms.put(JSONObject().put("id", "step-3.7-flash").put("name", "Step 3.7 Flash").put("ctx", 262144).put("maxTokens", 8192))
+        ms.put(JSONObject().put("id", "step-3.5-flash").put("name", "Step 3.5 Flash").put("ctx", 262144).put("maxTokens", 8192))
+        arr.put(JSONObject()
+            .put("id", "stepfun")
+            .put("name", "阶跃星辰 StepFun")
+            .put("baseUrl", "https://api.stepfun.com/v1")
+            .put("key", key)
+            .put("api", "openai-completions")
+            .put("cap", "native")
+            .put("models", ms))
+        o.put("active", "stepfun")
+        o.put("activeModel", "step-3.7-flash")
+        return o
+    }
+
+    // ---------------- 查询 ----------------
+
+    /** 按 id 取预设模板（与实例方法分开，避免 companion 作用域混淆） */
+    fun presetById(id: String): JSONObject? {
+        val arr = presets()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optString("id") == id) return o
+        }
+        return null
+    }
+
+    fun listProviders(): JSONArray = load().optJSONArray("providers") ?: JSONArray()
+
+    fun activeId(): String = load().optString("active", "")
+
+    fun active(): JSONObject {
+        val o = load()
+        val id = o.optString("active", "")
+        val arr = o.optJSONArray("providers") ?: JSONArray()
+        var found: JSONObject? = null
+        for (i in 0 until arr.length()) {
+            val p = arr.optJSONObject(i) ?: continue
+            if (p.optString("id") == id) { found = p; break }
+        }
+        return JSONObject()
+            .put("id", id)
+            .put("model", o.optString("activeModel", ""))
+            .put("provider", found ?: JSONObject())
+    }
+
+    fun currentProvider(): JSONObject = active().optJSONObject("provider") ?: JSONObject()
+
+    fun activeModel(): String = load().optString("activeModel", "")
+
+    // ---------------- 增删改 ----------------
+
+    fun addProvider(a: JSONObject): Boolean {
+        val o = load()
+        val id = clean(a.optString("id"))
+        if (id.isBlank()) return false
+        val arr = o.getJSONArray("providers")
+        for (i in 0 until arr.length()) {
+            if (arr.getJSONObject(i).optString("id") == id) return updateProvider(a)
+        }
+        arr.put(normalize(a).put("id", id))
+        // 第一个自动设为当前
+        if (o.optString("active").isBlank()) {
+            o.put("active", id)
+            val ms = a.optJSONArray("models")
+            if (ms != null && ms.length() > 0) o.put("activeModel", ms.getJSONObject(0).optString("id"))
+        }
+        save(o)
+        return true
+    }
+
+    fun updateProvider(a: JSONObject): Boolean {
+        val o = load()
+        val id = clean(a.optString("id"))
+        val arr = o.getJSONArray("providers")
+        for (i in 0 until arr.length()) {
+            val p = arr.getJSONObject(i)
+            if (p.optString("id") != id) continue
+            val merged = normalize(a).put("id", id)
+            arr.put(i, merged)
+            save(o)
+            return true
+        }
+        return false
+    }
+
+    fun removeProvider(id: String): Boolean {
+        val o = load()
+        val arr = o.getJSONArray("providers")
+        if (arr.length() <= 1) return false
+        val kept = JSONArray()
+        for (i in 0 until arr.length()) {
+            val p = arr.getJSONObject(i)
+            if (p.optString("id") != id) kept.put(p)
+        }
+        if (kept.length() == arr.length()) return false
+        o.put("providers", kept)
+        if (o.optString("active") == id) {
+            o.put("active", "")
+            o.put("activeModel", "")
+        }
+        save(o)
+        return true
+    }
+
+    private fun normalize(a: JSONObject): JSONObject {
+        val id = clean(a.optString("id"))
+        val p = JSONObject()
+            .put("id", id)
+            .put("name", a.optString("name").ifBlank { id })
+            .put("baseUrl", a.optString("baseUrl").trim().trimEnd('/'))
+            .put("key", a.optString("key"))
+            .put("api", a.optString("api", "openai-completions"))
+            .put("cap", a.optString("cap", capOf(id, a.optString("api"))))
+        val ms = a.optJSONArray("models")
+        val out = JSONArray()
+        if (ms != null) for (i in 0 until ms.length()) {
+            val m = ms.optJSONObject(i) ?: continue
+            val mid = m.optString("id").trim()
+            if (mid.isBlank()) continue
+            out.put(JSONObject()
+                .put("id", mid)
+                .put("name", m.optString("name").ifBlank { mid })
+                .put("ctx", m.optInt("ctx", 131072))
+                .put("maxTokens", m.optInt("maxTokens", 8192)))
+        }
+        p.put("models", out)
+        return p
+    }
+
+    private fun capOf(id: String, api: String): String = when {
+        id in NATIVE -> "native"
+        id in SDK -> "sdk"
+        else -> "openai"
+    }
+
+    private fun clean(s: String): String = s.trim().lowercase().replace(Regex("[^a-z0-9_.-]"), "-")
+
+    // ---------------- 应用（写网关配置 + 重启） ----------------
+
+    fun apply(id: String, model: String): Boolean {
+        val o = load()
+        val arr = o.getJSONArray("providers")
+        var p: JSONObject? = null
+        for (i in 0 until arr.length()) {
+            val t = arr.getJSONObject(i)
+            if (t.optString("id") == id) { p = t; break }
+        }
+        val prov = p ?: return false
+        if (prov.optString("baseUrl").isBlank()) return false
+        val models = prov.optJSONArray("models") ?: JSONArray()
+        if (models.length() == 0) return false
+        var useModel = model
+        if (useModel.isBlank() || useModel !in modelIds(models)) useModel = models.getJSONObject(0).optString("id")
+
+        // 写入 brain.json
+        o.put("active", id)
+        o.put("activeModel", useModel)
+        save(o)
+
+        // 写 openclaw.json（真格式）
+        val cfg = try { JSONObject(cfgFile().readText()) } catch (t: Throwable) { JSONObject() }
+        val gateway = cfg.optJSONObject("gateway") ?: JSONObject()
+        val authObj = gateway.optJSONObject("auth") ?: JSONObject().also { gateway.put("auth", it) }
+        if (authObj.optString("token").isBlank()) {
+            authObj.put("mode", "token")
+            authObj.put("token", java.util.UUID.randomUUID().toString().replace("-", ""))
+        }
+        gateway.put("mode", "local")
+        gateway.put("port", GatewayLauncher.port(ctx))
+        gateway.put("bind", "loopback")
+        val http = gateway.optJSONObject("http") ?: JSONObject()
+        val eps = http.optJSONObject("endpoints") ?: JSONObject()
+        eps.put("chatCompletions", JSONObject().put("enabled", true))
+        http.put("endpoints", eps)
+        gateway.put("http", http)
+        cfg.put("gateway", gateway)
+
+        val modelsCfg = cfg.optJSONObject("models") ?: JSONObject()
+        modelsCfg.put("mode", "merge")
+        val providers = modelsCfg.optJSONObject("providers") ?: JSONObject()
+        val pm = JSONObject()
+            .put("baseUrl", prov.optString("baseUrl"))
+            .put("apiKey", prov.optString("key"))
+            .put("api", prov.optString("api", "openai-completions"))
+        val ms = JSONArray()
+        for (i in 0 until models.length()) {
+            val m = models.getJSONObject(i)
+            ms.put(JSONObject()
+                .put("id", m.optString("id"))
+                .put("name", m.optString("name"))
+                .put("reasoning", true)
+                .put("input", JSONArray(listOf("text")))
+                .put("contextWindow", m.optInt("ctx", 131072))
+                .put("maxTokens", m.optInt("maxTokens", 8192))
+                .put("cost", JSONObject().put("input", 0).put("output", 0).put("cacheRead", 0).put("cacheWrite", 0)))
+        }
+        pm.put("models", ms)
+        providers.put(id, pm)
+        modelsCfg.put("providers", providers)
+        cfg.put("models", modelsCfg)
+
+        val agents = cfg.optJSONObject("agents") ?: JSONObject()
+        val defaults = agents.optJSONObject("defaults") ?: JSONObject()
+        defaults.put("model", JSONObject().put("primary", id + "/" + useModel))
+        agents.put("defaults", defaults)
+        cfg.put("agents", agents)
+        cfgFile().parentFile?.mkdirs()
+        cfgFile().writeText(cfg.toString(2))
+        Boot.trace(ctx, "脑已切换: " + id + "/" + useModel)
+        return true
+    }
+
+    private fun modelIds(ms: JSONArray): List<String> {
+        val l = ArrayList<String>()
+        for (i in 0 until ms.length()) l.add(ms.getJSONObject(i).optString("id"))
+        return l
+    }
+
+    // ---------------- 探测 / 拉模型列表 ----------------
+
+    fun probe(id: String, model: String): JSONObject {
+        val p = find(id) ?: return JSONObject().put("ok", false).put("err", "提供商不存在")
+        val mid = model.ifBlank { (p.optJSONArray("models")?.optJSONObject(0)?.optString("id")) ?: "" }
+        if (mid.isBlank()) return JSONObject().put("ok", false).put("err", "没有可用模型")
+        return try {
+            val body = JSONObject()
+                .put("model", mid)
+                .put("stream", false)
+                .put("max_tokens", 32)
+                .put("messages", JSONArray(listOf(JSONObject().put("role", "user").put("content", "只回答两个字：在线"))))
+            val r = Http.json(p.optString("baseUrl") + "/chat/completions", "POST",
+                mapOf("Authorization" to "Bearer " + p.optString("key")), body.toString(), 45000)
+            if (r.code in 200..299) {
+                val j = JSONObject(r.text)
+                val text = j.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content", "") ?: ""
+                JSONObject().put("ok", true).put("ms", r.ms).put("text", text.take(40))
+            } else {
+                JSONObject().put("ok", false).put("err", "HTTP " + r.code + ": " + r.text.take(160))
+            }
+        } catch (t: Throwable) {
+            JSONObject().put("ok", false).put("err", (t.message ?: t.javaClass.simpleName).take(160))
+        }
+    }
+
+    fun fetchModels(id: String): JSONObject {
+        val p = find(id) ?: return JSONObject().put("ok", false).put("err", "提供商不存在")
+        return try {
+            val r = Http.json(p.optString("baseUrl") + "/models", "GET",
+                mapOf("Authorization" to "Bearer " + p.optString("key")), null, 20000)
+            if (r.code !in 200..299) return JSONObject().put("ok", false).put("err", "HTTP " + r.code)
+            val j = JSONObject(r.text)
+            val arr = j.optJSONArray("data") ?: j.optJSONArray("models") ?: JSONArray()
+            val out = JSONArray()
+            for (i in 0 until arr.length()) {
+                val m = arr.optJSONObject(i) ?: continue
+                val mid = m.optString("id").ifBlank { m.optString("name") }
+                if (mid.isNotBlank()) out.put(JSONObject().put("id", mid).put("name", mid))
+            }
+            JSONObject().put("ok", true).put("models", out)
+        } catch (t: Throwable) {
+            JSONObject().put("ok", false).put("err", (t.message ?: "").take(160))
+        }
+    }
+
+    private fun find(id: String): JSONObject? {
+        val arr = listProviders()
+        for (i in 0 until arr.length()) {
+            val p = arr.getJSONObject(i)
+            if (p.optString("id") == id) return p
+        }
+        return null
+    }
+
+    // ---------------- 从环境导入（新设备预填用得上） ----------------
+
+    fun importEnv(): JSONArray {
+        val keys = mapOf(
+            "STEPFUN_API_KEY" to "stepfun", "OPENAI_API_KEY" to "openai",
+            "ANTHROPIC_API_KEY" to "anthropic", "DEEPSEEK_API_KEY" to "deepseek",
+            "DASHSCOPE_API_KEY" to "qwen", "MOONSHOT_API_KEY" to "moonshot",
+            "ZAI_API_KEY" to "zai", "MINIMAX_API_KEY" to "minimax",
+            "VOLCENGINE_API_KEY" to "volcengine", "ARK_API_KEY" to "volcengine"
+        )
+        val out = JSONArray()
+        for ((env, id) in keys) {
+            val v = System.getenv(env) ?: continue
+            if (v.isBlank()) continue
+            val preset = findPreset(id) ?: continue
+            val p = normalize(preset)
+            p.put("key", v)
+            if (addProvider(p)) out.put(id)
+        }
+        return out
+    }
+
+    private fun findPreset(id: String): JSONObject? {
+        val arr = presets()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (o.optString("id") == id) return o
+        }
+        return null
+    }
+}
