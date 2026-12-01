@@ -1,6 +1,7 @@
 package com.xundao.yongwuzhijing
 
 import android.content.Context
+import android.util.Base64
 import android.os.Build
 import org.json.JSONArray
 import org.json.JSONObject
@@ -735,7 +736,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         val t = userText.ifBlank { if (hasImg) "看看这张图片" else "" }
         if (t.isNotBlank()) parts.put(JSONObject().put("type", "text").put("text", t))
         if (hasImg) {
-            val b64 = try { android.util.Base64.encodeToString(f!!.readBytes(), android.util.Base64.NO_WRAP) } catch (e: Throwable) { "" }
+            val b64 = try { Base64.encodeToString(f!!.readBytes(), Base64.NO_WRAP) } catch (e: Throwable) { "" }
             if (b64.isNotBlank()) parts.put(JSONObject().put("type", "image_url")
                 .put("image_url", JSONObject().put("url", "data:" + imgMime + ";base64," + b64)))
         }
