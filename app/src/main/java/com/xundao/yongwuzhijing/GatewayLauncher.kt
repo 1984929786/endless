@@ -38,7 +38,9 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         fun apiKeyLegacy(): String = ""
     }
 
-    private val root = File(ctx.filesDir, "openclaw")
+    // 2026-12-01：改成 val（非 private）—— 桥层要往 files/attachments 落聊天图片，
+    // private 字段外部访问不到，CI 真编译器会报 "Cannot access private"
+    val root = File(ctx.filesDir, "openclaw")
     private val binDir = File(root, "bin")
     private val homeDir = File(root, "home")
     private val ocDir = File(root, "oc")
@@ -637,7 +639,14 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     }
 
     /** 直连/CLI 模式用：取当前分支的 role/content 数组（不含本轮，由调用方 append） */
-    fun directHistory(id: String): JSONArray = SessionParser.toJson(historyFile(id), 0)
+    /** 2026-12-01：直连模式也要把本轮图片带上（直连同样走 OpenAI 多模态格式） */
+    fun directHistory(id: String, userText: String = "", imgPath: String = "", imgMime: String = "image/jpeg"): JSONArray {
+        val arr = SessionParser.toJson(historyFile(id), 0)
+        if (userText.isNotBlank() || imgPath.isNotBlank()) {
+            arr.put(JSONObject().put("role", "user").put("content", userContent(userText, imgPath, imgMime)))
+        }
+        return arr
+    }
 
     /** 网关模式用：历史 + 本轮用户消息（网关是有状态的，本轮必须包含） */
     /**
@@ -668,7 +677,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
      * 2026-12-01：OpenAI 多模态 content。有图时 content 是数组（text + image_url data URI），
      * 没有图时保持纯字符串 —— 网关对纯文本走老路径，不额外兼容风险。
      */
-    private fun userContent(text: String, imgPath: String, imgMime: String): Any {
+    fun userContent(text: String, imgPath: String, imgMime: String): Any {
         if (imgPath.isBlank()) return text
         val f = File(imgPath)
         if (!f.exists() || f.length() == 0L) return text

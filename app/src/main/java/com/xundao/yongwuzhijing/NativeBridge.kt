@@ -156,7 +156,9 @@ class NativeBridge(private val context: Context) {
             try {
                 val b64 = a.optString("data").substringAfter(",")
                 val mime = a.optString("mime", "image/jpeg")
-                if (b64.isBlank()) err("图片数据为空") else {
+                if (b64.isBlank()) {
+                    err("图片数据为空")
+                } else {
                     val ext = when {
                         mime.contains("png") -> "png"
                         mime.contains("webp") -> "webp"
@@ -165,8 +167,8 @@ class NativeBridge(private val context: Context) {
                     }
                     val dir = File(gw.root, "attachments").apply { mkdirs() }
                     val f = File(dir, "img-" + System.currentTimeMillis() + "-" + (1000..9999).random() + "." + ext)
-                    f.writeBytes(android.util.Base64.decode(b64, android.util.Base64.DEFAULT))
-                    ok(JSONObject().put("ok", true).put("path", f.absolutePath).put("size", f.length()))
+                    f.writeBytes(android.util.Base64.decode(b64, android.util.Base64.NO_WRAP))
+                    ok(JSONObject().put("path", f.absolutePath).put("size", f.length()))
                 }
             } catch (t: Throwable) { err("写入附件失败: " + t.message) }
         }
@@ -211,7 +213,7 @@ class NativeBridge(private val context: Context) {
             "direct" -> {
                 strategy = "direct"
                 gw.appendUserMessage(sessionId, text, imgPath, imgMime)
-                val hist = gw.directHistory(sessionId)
+                val hist = gw.directHistory(sessionId, text, imgPath, imgMime)
                 val model = a.optString("model")
                 val ref = Knowledge.contextFor(context, text, 2600)
                 DirectClient.sysSuffix = buildString {
