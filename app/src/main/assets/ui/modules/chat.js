@@ -35,7 +35,7 @@
     // 2026-12-01：外层再加一道 .row —— #msgs 的 flex 会把子项拉伸到全宽，
     // 用户气泡右边的空白算进了 .msg 宽度，气泡自己只能挤在剩下的缝里（「你好」竖排就是这个原因）。
     // .row 负责占满一行并把 .msg 摆到左/右，.msg 自己按内容收缩。
-    return '<div class="mline"><div class="msg ' + (isUser ? 'user' : 'agent') + '">' +
+    return '<div class="mline' + (isUser ? ' userline' : '') + '"><div class="msg ' + (isUser ? 'user' : 'agent') + '">' +
       '<div class="av">' + (isUser ? '我' : '☯') + '</div>' +
       '<div class="bd"><div class="bub">' + body + '</div>' + meta + '</div></div></div>';
   }

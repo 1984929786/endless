@@ -718,9 +718,19 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         return direct
     }
 
+    /**
+     * 网关 /v1 用：content 必须是纯字符串。
+     * 2026-12-01：以前这里塞多模态数组，网关只提取文本 → 模型收到一条「图片」空消息，回你「我看不到图」。
+     * 网关回放会话时会自己读 attachment.path 把图交给模型，所以我们只需保证两条：
+     *   1) 先把 attachment 写进会话 jsonl（appendUserMessage，要在调用本函数之前）
+     *   2) 本轮 messages 里只放文字
+     */
     fun openaiHistory(id: String, userText: String, imgPath: String = "", imgMime: String = "image/jpeg"): JSONArray {
         val arr = SessionParser.toJson(historyFile(id), 40)
-        arr.put(JSONObject().put("role", "user").put("content", userContent(userText, imgPath, imgMime)))
+        val t = if (userText.isNotBlank()) userText
+                else if (imgPath.isNotBlank()) "（发了一张图片，见附件）"
+                else ""
+        arr.put(JSONObject().put("role", "user").put("content", t))
         return arr
     }
 
@@ -761,7 +771,8 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             if (text.isNotBlank()) content.put(JSONObject().put("type", "text").put("text", text))
             if (imgPath.isNotBlank()) {
                 content.put(JSONObject().put("type", "attachment")
-                    .put("kind", "image").put("path", imgPath).put("mimeType", imgMime))
+                    .put("kind", "image").put("path", imgPath).put("mimeType", imgMime)
+                    .put("name", File(imgPath).name))
             }
             if (content.length() == 0) content.put(JSONObject().put("type", "text").put("text", ""))
             val msg = JSONObject().put("role", "user")
