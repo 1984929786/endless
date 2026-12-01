@@ -724,26 +724,44 @@ class GatewayLauncher private constructor(private val ctx: Context) {
      * 2026-12-01（读 dist/gateway-cli 源码核实）：
      *   resolveActiveTurnContext 只从「最后一条 user/tool 消息」里 extractImageUrls，
      *   所以本轮消息必须是最后一条 user，且图片必须以 content[].image_url 的 data URI 放在同一条里。
-     *   之前我把本轮纯文本又 put 了一条 user → 盖住了带图那条，网关只看到文字 → 模型说「看不到图」。
      * 限制（同上源码）：单图 ≤10MB、MIME 限 jpeg/png/gif/webp/heic/heif。
      */
-    fun openaiHistory(id: String, userText: String, imgPath: String = "", imgMime: String = "image/jpeg"): JSONArray {
+    fun openaiHistory(id: String, userText: String, imgPath: String, imgMime: String): JSONArray {
         val arr = SessionParser.toJson(historyFile(id), 40)
-        val f = if (imgPath.isBlank()) null else File(imgPath)
-        val hasImg = f != null && f.exists() && f.length() in 1..(9L * 1024 * 1024) &&
-            MIME_OK.contains(imgMime.lowercase())
-        val parts = JSONArray()
-        val t = userText.ifBlank { if (hasImg) "看看这张图片" else "" }
-        if (t.isNotBlank()) parts.put(JSONObject().put("type", "text").put("text", t))
-        if (hasImg) {
-            val b64 = try { Base64.encodeToString(f!!.readBytes(), Base64.NO_WRAP) } catch (e: Throwable) { "" }
-            if (b64.isNotBlank()) parts.put(JSONObject().put("type", "image_url")
-                .put("image_url", JSONObject().put("url", "data:" + imgMime + ";base64," + b64)))
+        var file: File? = null
+        if (imgPath.isNotBlank()) {
+            val cand = File(imgPath)
+            if (cand.exists() && cand.length() > 0L && cand.length() <= MAX_IMG) file = cand
         }
-        arr.put(JSONObject().put("role", "user")
-            .put("content", if (parts.length() == 1 && !hasImg) t else parts))
+        val okMime = MIME_OK.contains(imgMime.lowercase())
+        val img = if (okMime) file else null
+        var text = userText
+        if (text.isBlank() && img != null) text = "看看这张图片"
+        val parts = JSONArray()
+        if (text.isNotBlank()) {
+            parts.put(JSONObject().put("type", "text").put("text", text))
+        }
+        if (img != null) {
+            var b64 = ""
+            try { b64 = Base64.encodeToString(img.readBytes(), Base64.NO_WRAP) } catch (t: Throwable) { b64 = "" }
+            if (b64.isNotEmpty()) {
+                val url = "data:" + imgMime + ";base64," + b64
+                val obj = JSONObject().put("type", "image_url")
+                obj.put("image_url", JSONObject().put("url", url))
+                parts.put(obj)
+            }
+        }
+        val msg = JSONObject().put("role", "user")
+        if (parts.length() == 0) {
+            msg.put("content", text)
+        } else {
+            msg.put("content", parts)
+        }
+        arr.put(msg)
         return arr
     }
+
+    private val MAX_IMG = 9L * 1024L * 1024L
 
     private val MIME_OK = setOf("image/jpeg", "image/png", "image/gif", "image/webp", "image/heic", "image/heif")
 
@@ -754,22 +772,36 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         else -> "image/jpeg"
     }
 
-    /** 图片过大或被网关拒收时，把它压到 9MB 以内（超限网关直接 400，模型根本收不到） */
+    /**
+     * 图片过大或被网关拒收时，把它压到 9MB 以内（超限网关直接 400，模型根本收不到）
+     * 2026-12-01 教训：原写法在 `return try { ... ?: return null ... }` 里套了 return ——
+     * Kotlin 不允许在表达式体（try 的值）内部 return，编译期直接报错。
+     * 改成先求值、再判断，函数体内不再有嵌套 return。
+     */
     fun shrinkForGateway(src: File): File? {
-        if (src.length() <= 9L * 1024 * 1024) return src
-        return try {
-            val bmp = android.graphics.BitmapFactory.decodeFile(src.absolutePath) ?: return null
-            val out = File(src.parentFile, "s-" + src.name)
+        if (src.length() <= MAX_IMG) return src
+        val bmp = try {
+            android.graphics.BitmapFactory.decodeFile(src.absolutePath)
+        } catch (t: Throwable) {
+            null
+        }
+        if (bmp == null) return null
+        val out = File(src.parentFile, "s-" + src.name)
+        try {
             java.io.FileOutputStream(out).use { fo ->
                 var q = 85
                 while (q >= 40) {
                     bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, q, fo)
-                    if (out.length() <= 9L * 1024 * 1024) break
-                    fo.channel.truncate(0); fo.channel.position(0); q -= 15
+                    if (out.length() <= MAX_IMG) break
+                    fo.channel.truncate(0)
+                    fo.channel.position(0)
+                    q -= 15
                 }
             }
-            if (out.length() in 1..(9L * 1024 * 1024)) out else null
-        } catch (e: Throwable) { null }
+        } catch (t: Throwable) {
+            return null
+        }
+        return if (out.length() > 0L && out.length() <= MAX_IMG) out else null
     }
 
     /**

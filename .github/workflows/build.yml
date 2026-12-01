@@ -218,7 +218,22 @@ jobs:
         # 这里只编译不打包，真编译器报的就是真错，几十秒出结果。
         run: |
           set -euo pipefail
-          gradle :app:compileReleaseKotlin --no-daemon --stacktrace
+          # 2026-12-01 教训：Kotlin 编译错误打在 stderr，GitHub 日志重定向到 Azure，
+          # 第三方 token 拉不到日志正文。这里把编译器输出落成文件，再用
+          # ::error:: workflow command 打成正儿八经的 annotation —— 不用登进网页就能取到。
+          set +e
+          gradle :app:compileReleaseKotlin --no-daemon --stacktrace > /tmp/kt.log 2>&1
+          rc=$?
+          set -e
+          if [ $rc -ne 0 ]; then
+            echo "=== Kotlin 编译失败 (rc=$rc) ==="
+            cat /tmp/kt.log
+            # 逐行打 annotation（单行上限，去掉文件路径前缀减少噪音）
+            grep -E '^e: |error:|Unresolved reference|Type mismatch|only safe|smart cast|None of the following' /tmp/kt.log \
+              | head -40 | sed 's/^/::error title=Kotlin::/'
+            exit $rc
+          fi
+          echo "Kotlin 编译通过"
 
       - name: 构建
         env:
