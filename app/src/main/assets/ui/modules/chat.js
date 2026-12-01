@@ -59,7 +59,46 @@
         '<div class="bd"><div class="bub"><span class="thinking"><i></i><i></i><i></i></span></div></div></div></div>';
     }
     box.innerHTML = html;
+    fitBubbles(box);
     if (autoScroll) box.scrollTop = box.scrollHeight;
+  }
+
+  /**
+   * 2026-12-01：气泡宽度不再靠 CSS 猜。
+   * WebView 的 fit-content 与 flex 收缩叠加时会把宽度算成「最小内容宽」（中文每字一行），
+   * 「你好呀」竖排就是这么来的。这里用 JS 量一次真实文本宽度：
+   * 把同一段文本放进一个不可见的、white-space:nowrap 的探针里量出固有宽，
+   * 再 min(容器可用宽, 固有宽+内边距) 写回，短句就是一行，长句按最大宽换行。
+   */
+  function fitBubbles(scope) {
+    if (!scope) return;
+    var box = C.$('#msgs');
+    var avail = box ? box.clientWidth - 24 : 320;   // 左右 padding 各 12
+    if (avail <= 0) return;
+    var maxW = Math.floor(avail * 0.78) - 38;       // .bub max-width:78%，再扣头像+间距
+    if (maxW < 80) maxW = avail - 60;
+    var probe = document.createElement('div');
+    probe.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden;white-space:pre;' +
+      'font-size:14.5px;line-height:1.6;padding:0;border:0;';
+    document.body.appendChild(probe);
+    var list = scope.querySelectorAll ? scope.querySelectorAll('.bub') : [];
+    if (!list.length) list = [scope];
+    for (var i = 0; i < list.length; i++) {
+      var b = list[i];
+      if (!b || !b.querySelector) continue;
+      if (b.querySelector('img')) { b.style.width = ''; continue; }   // 带图的走图片自身尺寸
+      var txt = b.textContent || '';
+      if (!txt.trim()) continue;
+      var lines = txt.split('\n'), widest = 0;
+      for (var k = 0; k < lines.length; k++) {
+        probe.textContent = lines[k] || ' ';
+        widest = Math.max(widest, probe.offsetWidth);
+      }
+      // 26 = 左右 padding 13*2，2 = 边框
+      var want = Math.min(maxW, widest + 26 + 2);
+      b.style.width = want + 'px';
+    }
+    probe.remove();
   }
 
   /** 流式过程中只更新最后一条，避免整页重绘 */
@@ -80,7 +119,7 @@
       if (!isUser && !last.streaming && !body.trim()) body = '<div class="err">（没有收到任何内容）</div>';
     }
     var bub = el.querySelector('.bub');
-    if (bub) bub.innerHTML = body;
+    if (bub) { bub.innerHTML = body; fitBubbles(el.parentNode); }
     if (autoScroll) {
       var box = C.$('#msgs');
       box.scrollTop = box.scrollHeight;

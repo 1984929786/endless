@@ -719,37 +719,56 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     }
 
     /**
-     * 网关 /v1 用：content 必须是纯字符串。
-     * 2026-12-01：以前这里塞多模态数组，网关只提取文本 → 模型收到一条「图片」空消息，回你「我看不到图」。
-     * 网关回放会话时会自己读 attachment.path 把图交给模型，所以我们只需保证两条：
-     *   1) 先把 attachment 写进会话 jsonl（appendUserMessage，要在调用本函数之前）
-     *   2) 本轮 messages 里只放文字
+     * 网关 /v1 用。
+     * 2026-12-01（读 dist/gateway-cli 源码核实）：
+     *   resolveActiveTurnContext 只从「最后一条 user/tool 消息」里 extractImageUrls，
+     *   所以本轮消息必须是最后一条 user，且图片必须以 content[].image_url 的 data URI 放在同一条里。
+     *   之前我把本轮纯文本又 put 了一条 user → 盖住了带图那条，网关只看到文字 → 模型说「看不到图」。
+     * 限制（同上源码）：单图 ≤10MB、MIME 限 jpeg/png/gif/webp/heic/heif。
      */
     fun openaiHistory(id: String, userText: String, imgPath: String = "", imgMime: String = "image/jpeg"): JSONArray {
         val arr = SessionParser.toJson(historyFile(id), 40)
-        val t = if (userText.isNotBlank()) userText
-                else if (imgPath.isNotBlank()) "（发了一张图片，见附件）"
-                else ""
-        arr.put(JSONObject().put("role", "user").put("content", t))
+        val f = if (imgPath.isBlank()) null else File(imgPath)
+        val hasImg = f != null && f.exists() && f.length() in 1..(9L * 1024 * 1024) &&
+            MIME_OK.contains(imgMime.lowercase())
+        val parts = JSONArray()
+        val t = userText.ifBlank { if (hasImg) "看看这张图片" else "" }
+        if (t.isNotBlank()) parts.put(JSONObject().put("type", "text").put("text", t))
+        if (hasImg) {
+            val b64 = try { android.util.Base64.encodeToString(f!!.readBytes(), android.util.Base64.NO_WRAP) } catch (e: Throwable) { "" }
+            if (b64.isNotBlank()) parts.put(JSONObject().put("type", "image_url")
+                .put("image_url", JSONObject().put("url", "data:" + imgMime + ";base64," + b64)))
+        }
+        arr.put(JSONObject().put("role", "user")
+            .put("content", if (parts.length() == 1 && !hasImg) t else parts))
         return arr
     }
 
-    /**
-     * 2026-12-01：OpenAI 多模态 content。有图时 content 是数组（text + image_url data URI），
-     * 没有图时保持纯字符串 —— 网关对纯文本走老路径，不额外兼容风险。
-     */
-    fun userContent(text: String, imgPath: String, imgMime: String): Any {
-        if (imgPath.isBlank()) return text
-        val f = File(imgPath)
-        if (!f.exists() || f.length() == 0L) return text
-        val b64 = try { android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP) } catch (t: Throwable) { "" }
-        if (b64.isBlank()) return text
-        val parts = JSONArray()
-        if (text.isNotBlank()) parts.put(JSONObject().put("type", "text").put("text", text))
-        else parts.put(JSONObject().put("type", "text").put("text", "（见图片）"))
-        parts.put(JSONObject().put("type", "image_url")
-            .put("image_url", JSONObject().put("url", "data:" + imgMime + ";base64," + b64)))
-        return parts
+    private val MIME_OK = setOf("image/jpeg", "image/png", "image/gif", "image/webp", "image/heic", "image/heif")
+
+    private fun mimeFor(path: String): String = when {
+        path.endsWith(".png", true) -> "image/png"
+        path.endsWith(".webp", true) -> "image/webp"
+        path.endsWith(".gif", true) -> "image/gif"
+        else -> "image/jpeg"
+    }
+
+    /** 图片过大或被网关拒收时，把它压到 9MB 以内（超限网关直接 400，模型根本收不到） */
+    fun shrinkForGateway(src: File): File? {
+        if (src.length() <= 9L * 1024 * 1024) return src
+        return try {
+            val bmp = android.graphics.BitmapFactory.decodeFile(src.absolutePath) ?: return null
+            val out = File(src.parentFile, "s-" + src.name)
+            java.io.FileOutputStream(out).use { fo ->
+                var q = 85
+                while (q >= 40) {
+                    bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, q, fo)
+                    if (out.length() <= 9L * 1024 * 1024) break
+                    fo.channel.truncate(0); fo.channel.position(0); q -= 15
+                }
+            }
+            if (out.length() in 1..(9L * 1024 * 1024)) out else null
+        } catch (e: Throwable) { null }
     }
 
     /**

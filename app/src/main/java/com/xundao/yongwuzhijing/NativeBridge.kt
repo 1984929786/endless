@@ -236,8 +236,18 @@ class NativeBridge(private val context: Context) {
                 strategy = "gateway_stream"
                 // 2026-12-01：/v1 是无状态接口，网关不会替这次请求写会话。
                 // 不写 → 历史里没有本轮用户消息，模型看不到上下文，重开会话也看不到用户说过什么。
-                gw.appendUserMessage(sessionId, text, imgPath, imgMime)
-                val hist = gw.openaiHistory(sessionId, text, imgPath, imgMime)
+                // 2026-12-01：网关 /v1 单图上限 10MB，超了直接 400 且不会提示用户
+                var usePath = imgPath
+                if (imgPath.isNotBlank()) {
+                    val f0 = File(imgPath)
+                    if (f0.exists() && f0.length() > 9L * 1024 * 1024) {
+                        val small = gw.shrinkForGateway(f0)
+                        if (small != null) usePath = small.absolutePath
+                    }
+                }
+                val useMime = if (usePath == imgPath) imgMime else "image/jpeg"
+                gw.appendUserMessage(sessionId, text, usePath, useMime)
+                val hist = gw.openaiHistory(sessionId, text, usePath, useMime)
                 val port = gw.port(); val tok = gw.token(); val model = a.optString("model")
                 pool.execute { GatewayClient.stream(port, tok, model, hist, h) }
             }
