@@ -741,14 +741,29 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     fun userContent(text: String, imgPath: String, imgMime: String): Any {
         if (imgPath.isBlank()) return text
         val f = File(imgPath)
-        if (!f.exists() || f.length() == 0L) return text
-        val b64 = try { android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP) } catch (t: Throwable) { "" }
+        if (!f.exists() || f.length() == 0L) { Boot.trace(ctx, "发图诊断: 文件不存在或空 path=" + imgPath); return text }
+        val raw = try { f.readBytes() } catch (t: Throwable) { Boot.trace(ctx, "发图诊断: 读文件失败 " + t.message); return text }
+        val b64 = try { android.util.Base64.encodeToString(raw, android.util.Base64.NO_WRAP) } catch (t: Throwable) { "" }
+        // 2026-12-01 追查发图失败：把真实字节头/长度/mime 记一笔，下次一发图就能定位
+        // PNG = 89504e47, JPEG = ffd8ff, GIF = 474946, WEBP = 52494646..57454250
+        val magic = raw.take(12).joinToString("") { String.format("%02x", it.toInt() and 0xFF) }
+        val realMime = when {
+            magic.startsWith("89504e47") -> "image/png"
+            magic.startsWith("ffd8ff") -> "image/jpeg"
+            magic.startsWith("474946") -> "image/gif"
+            magic.startsWith("52494646") && magic.contains("57454250") -> "image/webp"
+            else -> "unknown(" + magic + ")"
+        }
+        Boot.trace(ctx, "发图诊断: bytes=" + raw.size + " 声明mime=" + imgMime + " 实际=" + realMime + " b64len=" + b64.length)
         if (b64.isBlank()) return text
+        // 以真实字节为准：WebView 给的 f.type 可能是空串或错的。
+        // 网关只认 jpeg/png/gif/webp/heic/heif 这几种，标错会让上游把它们当损坏数据拒收。
+        val useMime = if (realMime.startsWith("image/")) realMime else imgMime
         val parts = JSONArray()
         if (text.isNotBlank()) parts.put(JSONObject().put("type", "text").put("text", text))
         else parts.put(JSONObject().put("type", "text").put("text", "（见图片）"))
         parts.put(JSONObject().put("type", "image_url")
-            .put("image_url", JSONObject().put("url", "data:" + imgMime + ";base64," + b64)))
+            .put("image_url", JSONObject().put("url", "data:" + useMime + ";base64," + b64)))
         return parts
     }
 
