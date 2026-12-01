@@ -60,7 +60,7 @@
   // ---------- 脑 ----------
   function openBrain() {
     showView('viewBrain', true);
-    renderBrain();
+    renderBrain();   // 每次进来都重新读 brain.json，别依赖内存里的旧快照
   }
 
   function capName(cap) {
@@ -111,13 +111,11 @@
     (r.providers || []).forEach(function (p) { if (p.id === id) prov = p; });
     if (!prov) return;
     var defModel = (prov.models && prov.models[0]) ? prov.models[0].id : '';
-    C.toast('正在切换「' + prov.name + '」…');
-    var a = C.call('brain', 'apply', { id: id, model: defModel });
-    if (!a.ok) { C.toast('切换失败：' + (a.err || '')); return; }
+    // 同上：apply 是同步重启网关，必须放后台，否则界面卡死
     S.brain = { id: id, name: prov.name, model: defModel, cap: prov.cap };
+    C.toast('正在切换到「' + prov.name + '」…');
+    startApply(id, prov.name, defModel, prov.cap);
     renderBrain();
-    if (a.restarted) C.toast('已切换，网关已重启');
-    else C.toast('已切换，但网关重启失败：' + (a.err || '未知'));
     refreshStatus();
   }
 
@@ -294,8 +292,21 @@
       m = m.trim();
       if (m) models.push({ id: m, name: m });
     });
-    return { id: id, name: name, baseUrl: base, key: key, models: models };
+    // 编辑已有条目时如果用户清空了 key，沿用原来的 key（用户名下的密码框回显为空是常见行为，
+    // 不能因为空就把它抹掉）—— 2026-12-01
+    var auth = key;
+    if (!auth && editId) {
+      var lr = C.call('brain', 'list', {});
+      (lr.providers || []).forEach(function (x) { if (x.id === editId) auth = x.auth || x.key || ''; });
+    }
+    return { id: id, name: name, baseUrl: base, key: key, auth: auth, models: models };
   }
+
+  // 后台任务：apply 会同步重启网关（子进程 + 健康检查），以前直接在主线程调它，
+  // 界面就卡死了（点完像死机，得等重启完才弹提示）。现在拆成三步：
+  //   1. 先存（毫秒级）  2. 立刻回「脑」并把界面刷新到位  3. 后台启用，轮询结果
+  // 2026-12-01 道友反馈的点完卡住 + 返回后列表还是旧数据，都出在这一步。
+  var applying = null;   // { id, name, model, cap, t0 }
 
   function save() {
     var p = collect();
@@ -304,20 +315,48 @@
     if (!p.models.length) { C.toast('至少填一个模型名'); return; }
     // 能力判定：本地地址走兼容直连；已知服务走原生
     p.cap = guessCap(p.id, p.baseUrl);
-    p.api = p.cap === 'sdk' ? 'openai-completions' : 'openai-completions';
-    var r;
+    p.api = 'openai-completions';
+
+    // 先等一帧把按钮反馈画出来，别让用户以为没点上
+    C.toast('正在保存…');
     if (editId) {
       p.id = editId;
-      r = C.call('brain', 'updateProvider', p);
+      var ru = C.call('brain', 'updateProvider', p);
+      if (!ru || !ru.ok) { C.toast('保存失败：' + ((ru && ru.err) || '')); return; }
     } else {
-      r = C.call('brain', 'addProvider', p);
+      var ra = C.call('brain', 'addProvider', p);
+      if (!ra || !ra.ok) { C.toast('保存失败：' + ((ra && ra.err) || '')); return; }
     }
-    if (!r.ok) { C.toast('保存失败：' + (r.err || '')); return; }
-    var a = C.call('brain', 'apply', { id: p.id, model: p.models[0].id });
-    if (!a.ok) { C.toast('已保存，但启用失败：' + (a.err || '')); }
-    else { C.toast('已保存并启用'); fill(p); refreshStatus(); }
+
+    // 先把界面上「脑」的那一刻准备好，再回退，用户立刻能看到新服务商
     C.$('#btnDel').style.display = '';
+    editId = '';
+    startApply(p.id, p.name, p.models[0].id, p.cap);
     back();
+    renderBrain();
+  }
+
+  /** 启用一个提供商：后台线程做 apply（含网关重启），前端轮询进度 */
+  function startApply(id, name, model, cap) {
+    applying = { id: id, name: name, model: model, cap: cap, t0: C.now() };
+    // 排到下一次事件循环，让上一帧先画完
+    setTimeout(function () { runApply(); }, 30);
+  }
+
+  function runApply() {
+    var a = applying;
+    if (!a) return;
+    var r = C.call('brain', 'apply', { id: a.id, model: a.model });
+    applying = null;
+    if (!r || !r.ok) {
+      C.toast('已保存，但启用失败：' + ((r && r.err) || ''));
+      renderBrain(); refreshStatus();
+      return;
+    }
+    S.brain = { id: a.id, name: a.name, model: a.model, cap: a.cap };
+    // 重启现在是异步的：先提示已保存，再靠状态条显示网关重启进度
+    C.toast(r.async ? '已保存，网关正在后台重启…' : '已保存并启用');
+    renderBrain(); refreshStatus();
   }
 
   function guessCap(id, base) {

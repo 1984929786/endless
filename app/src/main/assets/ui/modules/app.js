@@ -28,15 +28,18 @@
     if (r.ok) {
       S.gw = r;
       var txt = C.$('#statusText'), dot = C.$('#dot');
+      // 2026-12-01：以前这里是另一套文案（「就绪」，不算模型），
+      // 和 pages.refreshStatus 的「网关就绪 · 模型」互相打架，状态条一会儿一个说法。
+      // 现在统一：网关状态 + 大脑状态，两段分开写。
       if (r.running) {
         dot.className = 'dot on';
-        txt.textContent = '就绪' + (S.brain.model ? ' · ' + S.brain.model : '');
+        txt.textContent = '网关就绪 · ' + (S.brain.id ? ('模型 ' + S.brain.model) : '未选模型');
       } else if (r.starting) {
         dot.className = 'dot wait';
-        txt.textContent = '启动中…';
+        txt.textContent = '网关启动中';
       } else {
         dot.className = 'dot off';
-        txt.textContent = r.err ? '未运行' : '未运行 · 点设置启动';
+        txt.textContent = '网关未运行';
       }
     } else {
       C.$('#dot').className = 'dot off';

@@ -37,8 +37,10 @@
   function renderAll() {
     var box = C.$('#msgs');
     if (!S.messages.length && !S.busy) {
+      // 2026-12-01：已经选好模型还显示「去脑里选一个模型」是假提示，会把人劝回去。
+      var hasBrain = !!(S.brain && S.brain.id);
       box.innerHTML = '<div class="empty" id="empty"><div class="big">☯</div><div>道在途上</div>' +
-        '<div class="hint">在「脑」里选一个模型，然后开始</div></div>';
+        '<div class="hint">' + (hasBrain ? '说点什么吧' : '在「脑」里选一个模型，然后开始') + '</div></div>';
       return;
     }
     var html = '';

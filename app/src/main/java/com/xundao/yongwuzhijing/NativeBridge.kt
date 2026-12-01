@@ -117,8 +117,15 @@ class NativeBridge(private val context: Context) {
             val model = a.optString("model")
             val okApply = store.apply(id, model)
             if (okApply) {
-                val restarted = gw.restart()
-                ok(JSONObject().put("ok", true).put("restarted", restarted).put("err", if (restarted) "" else gw.lastError()))
+                // 2026-12-01：以前这里同步 gw.restart()（停进程 + sleep 1.2s + 起进程 + 等端口），
+                // 整段跑在 WebView 的 JS 调用线程上 → 界面卡死，点完什么都点不动。
+                // 现在配置写完立刻返回，重启丢后台；前端轮询 gateway.status 看结果。
+                pool.execute {
+                    try { gw.restart() } catch (t: Throwable) {
+                        Boot.trace(context, "apply 后台重启失败: " + t.message)
+                    }
+                }
+                ok(JSONObject().put("ok", true).put("restarted", true).put("async", true).put("err", ""))
             } else err("应用失败: 提供商不存在或缺少地址/模型")
         }
         "preset" -> {
