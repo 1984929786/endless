@@ -10,24 +10,28 @@ on:
   push:
     branches: [main]
     paths:
-      - 'app/app/src/main/**'
-      - 'app/app/build.gradle'
+      - 'app/src/main/java/**'
+      - 'app/src/main/assets/ui/**'
+      - 'app/src/main/res/**'
+      - 'app/src/main/AndroidManifest.xml'
+      - 'app/build.gradle'
       - 'app/build.gradle'
       - 'app/settings.gradle'
       - 'app/gradle.properties'
-      - 'app/gradle/wrapper/**'
       - '.github/workflows/build.yml'
 
 concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
+  # 以前是 cancel-in-progress: true，push 后立刻又被自己取消 → 每次提交产生
+  # 一条 cancelled + 一条 failure（假失败）。改成按 workflow+ref 排队，不互相取消。
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: write
 
 env:
+  # 用真机实测能跑的那份运行时（2026.4.2），已删 docs / 非 arm64 原生包（347MB→205MB）
   OC_ZIP: 'https://github.com/1984929786/endless/releases/download/runtime-2026.11.12/openclaw-2026.4.2-arm64.zip'
-  NODE_URL: 'https://nodejs.org/dist/v22.22.1/node-v22.22.1-linux-arm64.tar.xz'
 
 jobs:
   build:
@@ -44,28 +48,177 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Set up Android SDK
+        run: |
+          set -euo pipefail
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
+          yes | "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: 安装 unzip
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq unzip
+
+      # acorn 只用来做语法校验（ci/*.js 需要）。原来是 npm install（联网、会 SIGTERM 失败），
+      # 改成直接取静态 tarball 解到 node_modules，失败再重试两次。
+      - name: 安装校验依赖（acorn）
+        run: |
+          set -eu
+          VER=8.14.0
+          mkdir -p node_modules
+          for i in 1 2 3; do
+            if curl -fsSL --retry 2 --max-time 120 "https://registry.npmjs.org/acorn/-/acorn-${VER}.tgz" -o /tmp/acorn.tgz; then
+              break
+            fi
+            echo "acorn 下载失败，重试 $i"; sleep 5
+          done
+          mkdir -p node_modules/acorn
+          tar -xzf /tmp/acorn.tgz -C node_modules/acorn --strip-components=1
+          node -e "require('acorn');console.log('acorn OK')"
+
       - name: 校验源码（不通过就不打包）
         run: |
           set -euo pipefail
-          node --version
-          node app/ci/check_kt.js app/app/src/main/java/com/xundao/yongwuzhijing
-          node app/ci/check_res.js app/app/src/main
-          node app/ci/check_js.js app/app/src/main/assets/ui
+          ls -la app/src/main/java/com/xundao/yongwuzhijing/ | head -20
+          echo "--- manifest exists?"
+          test -f app/src/main/AndroidManifest.xml || { echo "FATAL: manifest missing"; exit 1; }
+          echo "--- node_modules acorn:"
+          ls node_modules/acorn/package.json && node -e "require('acorn');console.log('acorn OK')"
+          # Kotlin：括号平衡 / 字符串闭合 / 块注释嵌套
+          node ci/check_kt.js app/src/main/java/com/xundao/yongwuzhijing
+          # 资源：图标别名 / 壁纸 / UI 每个按钮在原生侧有实现
+          node ci/check_res.js app/src/main
+          # UI：JS 语法 + 跨模块导出引用
+          node ci/check_js.js app/src/main/assets/ui
+          # 2026-11-30 加：真在假 DOM 里跑 UI 函数。
+          # 起因：删了一行 var list / 忘了导出 setKind，check_js 全过，装机才炸 Script error。
+          node ci/test_ui_run.js app/src/main/assets/ui
 
       - name: 下载原生运行时
         run: |
           set -euo pipefail
-          mkdir -p app/app/src/main/assets/oc app/app/src/main/assets/node_dir
-          curl -fsSL "$NODE_URL" -o /tmp/node.tar.xz
-          tar -xJf /tmp/node.tar.xz -C /tmp
-          cp /tmp/node-v22.22.1-linux-arm64/bin/node app/app/src/main/assets/node_dir/libnode.so
-          chmod +x app/app/src/main/assets/node_dir/libnode.so
-          ls -l app/app/src/main/assets/node_dir/
-          curl -fsSL "$OC_ZIP" -o /tmp/oc.zip
-          unzip -q /tmp/oc.zip -d app/app/src/main/assets/oc
-          du -sh app/app/src/main/assets/oc
-          test -f app/app/src/main/assets/oc/openclaw.mjs
-          test -f app/app/src/main/assets/oc/package.json
+          # ----------------------------------------------------------------
+          # 关键事实（2026-11-30 逐一核对过，别再按旧假设改）：
+          #  * Termux 的 nodejs deb 里**没有 libnode.so**，只有一个 51MB 的
+          #    ELF PIE 可执行文件 usr/bin/node；它的 DT_RUNPATH 写死
+          #    /data/data/com.termux/files/usr/lib，且没有 $ORIGIN。
+          #    旧脚本按 libnode.so 名字收集 → 永远收不到 → “缺少 libnode.so” exit 1。
+          #  * Android 只允许执行 lib/<abi>/ 下的文件。所以必须把 bin/node
+          #    改名为 libnode.so 放进 jniLibs，依赖 .so 一起放进 jniLibs，
+          #    运行时用 LD_LIBRARY_PATH 指向 nativeLibraryDir（GatewayLauncher 已做）。
+          #  * AGP 会丢弃不带 .so 后缀的文件，所以收集时一律改名成 lib*.so。
+          #  * **AGP 只认 `lib<名字>.so` 一种文件名**：`libcrypto.so.3`/`libssl.so.3`/
+          #    `libz.so.1`/`libicu*.so.79` 全被静默丢弃（2026-11-30 实测：11 个只进 5 个）。
+          #    所以 jniLibs 里用合法名（libcrypto3.so 等），真实 soname 由 GatewayLauncher
+          #    启动前在 files/nodelibs/ 里软链出来，再把它放进 LD_LIBRARY_PATH。
+          #    两边名字的对应关系写死在运行时 NODE_LIB_MAP（见 GatewayLauncher.kt），改这边要同步改那边。
+          # ----------------------------------------------------------------
+          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets/node_dir
+          TMX=https://packages.termux.dev/apt/termux-main
+          rm -rf /tmp/deb && mkdir -p /tmp/deb/root
+          deb_get() {  # $1=path under pool
+            local url="$TMX/$1"
+            local fn; fn=$(basename "$1")
+            echo "GET $fn"
+            curl -fsSL --retry 3 --retry-delay 3 --max-time 300 "$url" -o "/tmp/deb/$fn"
+            dpkg-deb -x "/tmp/deb/$fn" /tmp/deb/root
+          }
+          TLR=/tmp/deb/root/data/data/com.termux/files/usr
+          deb_get "pool/main/n/nodejs-lts/nodejs-lts_24.22.3_aarch64.deb"
+          deb_get "pool/main/libc/libc%2B%2B/libc%2B%2B_30_aarch64.deb"
+          deb_get "pool/main/o/openssl/openssl_1%3A3.6.5_aarch64.deb"
+          deb_get "pool/main/c/c-ares/c-ares_1.34.9_aarch64.deb"
+          deb_get "pool/main/libi/libicu/libicu_79.1_aarch64.deb"
+          deb_get "pool/main/libs/libsqlite/libsqlite_3.54.1-2_aarch64.deb"
+          deb_get "pool/main/z/zlib/zlib_1.4_aarch64.deb"
+          deb_get "pool/main/libf/libffi/libffi_3.8.2_aarch64.deb"
+
+          OUT=app/src/main/jniLibs/arm64-v8a
+          # 1) node 本体：51MB ELF 可执行 → 改名 libnode.so
+          test -f "$TLR/bin/node" || { echo "FATAL: deb 里没有 bin/node"; ls -l "$TLR/bin" || true; exit 1; }
+          cp -f "$TLR/bin/node" "$OUT/libnode.so"
+          chmod 755 "$OUT/libnode.so"
+
+          # 2) 依赖 .so：按 soname 取实体（deb 里的 libfoo.so 常是 0 字节符号链接）
+          pick() {  # $1=soname  $2=候选真实文件名
+            local sn="$1"; shift
+            for c in "$@"; do
+              if [ -s "$TLR/lib/$c" ]; then cp -f "$TLR/lib/$c" "$OUT/$sn"; echo "  $sn <- $c"; return 0; fi
+            done
+            # 退路：glob 找真正的实体文件
+            for f in $(ls "$TLR/lib" | grep -E "^$(echo "$sn" | sed 's/\./\\./g')" || true); do
+              if [ -s "$TLR/lib/$f" ]; then cp -f "$TLR/lib/$f" "$OUT/$sn"; echo "  $sn <- $f (glob)"; return 0; fi
+            done
+            return 1
+          }
+          miss=""
+          pick libc++_shared.so libc++_shared.so || miss="$miss libc++_shared.so"
+          pick libcrypto3.so     libcrypto.so.3 || miss="$miss libcrypto.so.3"
+          pick libssl3.so        libssl.so.3 || miss="$miss libssl.so.3"
+          pick libcares.so        libcares.so || miss="$miss libcares.so"
+          pick libsqlite3.so      libsqlite3.so.3.54.1 || miss="$miss libsqlite3.so"
+          pick libz1.so           libz.so.1.4 || miss="$miss libz.so.1"
+          pick libffi.so          libffi.so.8.3 libffi.so || miss="$miss libffi.so"
+          pick libicui18n79.so    libicui18n.so.79.1 || miss="$miss libicui18n.so.79"
+          pick libicuuc79.so      libicuuc.so.79.1 || miss="$miss libicuuc.so.79"
+          pick libicudata79.so    libicudata.so.79.1 || miss="$miss libicudata.so.79"
+          if [ -n "$miss" ]; then echo "FATAL: 依赖缺失:$miss"; ls -l "$TLR/lib"; exit 1; fi
+
+          echo "--- jniLibs ---"; ls -la "$OUT"
+          # 3) 校验：每个文件都必须是合法 ELF（防止把符号链接/空文件打进去）
+          for f in "$OUT"/*.so; do
+            head -c4 "$f" | od -An -tx1 | tr -d ' \n' | grep -q '^7f454c46$' || { echo "FATAL: 不是 ELF: $f"; exit 1; }
+          done
+          echo "--- ELF 校验通过 ---"
+          # 3b) 个数硬校验：少一个名字就是 AGP 认不出来会丢的，构建期就报错（不再等到装机）
+          n=$(ls "$OUT"/*.so | wc -l)
+          [ "$n" -eq 11 ] || { echo "FATAL: jniLibs 应有 11 个 .so，实际 $n 个"; ls -l "$OUT"; exit 1; }
+          echo "--- 11 个 .so 齐全 ---"
+
+          # GatewayLauncher 仍然照着 assets/node_dir/libnode.so 找节点（老代码兼容保留）
+          cp -f "$OUT/libnode.so" app/src/main/assets/node_dir/libnode.so
+
+          # 4) openclaw 包：单个 assets/oc.zip（展开进 assets 会把条目数抬过 65535）
+          curl -fsSL --retry 3 --retry-delay 3 --max-time 900 "$OC_ZIP" -o app/src/main/assets/oc.zip
+          ls -l app/src/main/assets/oc.zip
+          unzip -l app/src/main/assets/oc.zip | grep -E 'openclaw\.mjs|package\.json' || { echo "FATAL: oc.zip 里没有 openclaw.mjs"; exit 1; }
+          test "$(stat -c%s app/src/main/assets/oc.zip)" -gt 50000000 || { echo "FATAL: oc.zip 太小，下载不完整"; exit 1; }
+
+          # 5) 最终产物校验：APK 里 lib/arm64-v8a/ 必须真有 11 个 .so。
+          #    这一步就是“能用”与“看着构建成功”的分界线 —— 打包完直接查 APK 索引。
+          #    （打包后查，见下面的构建步骤）
+
+      - name: 准备签名密钥（固定 keystore，不存在才生成）
+        env:
+          SIGN_STORE_B64: ${{ vars.SIGN_STORE_B64 }}
+        run: |
+          set -euo pipefail
+          mkdir -p .sign
+          if [ -n "${SIGN_STORE_B64:-}" ]; then
+            printf '%s' "$SIGN_STORE_B64" | base64 -d > .sign/keystore.p12
+            echo "使用仓库里固定的 keystore"
+          else
+            echo "::warning::没有固定 keystore，本次临时生成 —— 下次构建签名会变，无法覆盖安装"
+            keytool -genkeypair -v \
+              -keystore .sign/keystore.p12 -storetype PKCS12 \
+              -storepass "${{ vars.SIGN_PASS }}" -keypass "${{ vars.SIGN_PASS }}" \
+              -alias "${{ vars.SIGN_ALIAS }}" -keyalg RSA -keysize 2048 -validity 3650 \
+              -dname "CN=Xundao Yongwuzhijing, O=Xundao, C=CN"
+          fi
+          keytool -list -keystore .sign/keystore.p12 -storetype PKCS12 -storepass "${{ vars.SIGN_PASS }}"
+
+      - name: 编译前置检查（真 Kotlin 编译器，秒级失败）
+        # 2026-12-01 教训：ci/check_kt.js 只会查括号平衡，不懂语法。
+        # 我把 `fun f() = try { ... return ... }` 写错（表达式体不许 return），
+        # 本地全绿，CI 打包跑了 29 秒才挂。文本正则试了三版都漏报——判据不可靠就换判据。
+        # 这里只编译不打包，真编译器报的就是真错，几十秒出结果。
+        run: |
+          set -euo pipefail
+          gradle :app:compileReleaseKotlin --no-daemon --stacktrace
 
       - name: 构建
         env:
@@ -73,16 +226,49 @@ jobs:
           VERSION_CODE: ${{ github.run_number }}
         run: |
           set -euo pipefail
-          cd app
+          # 仓库根就是 Gradle 根工程（settings.gradle / build.gradle 在根，模块在 app/）
+          ls -l settings.gradle build.gradle app/build.gradle
+          SIGN_STORE_B64="$(base64 -w0 .sign/keystore.p12)" \
+          SIGN_PASS="${{ vars.SIGN_PASS }}" \
+          SIGN_ALIAS="${{ vars.SIGN_ALIAS }}" \
           gradle assembleRelease --no-daemon --stacktrace
+          ls -l app/build/outputs/apk/release/
+
+          # 2026-11-30 教训：构建成功 ≠ 能用。上次 11 个 .so 只进 5 个，
+          # 照样“全绿”发版，装机后网关进程立即退出。这里直接拆 APK 查清单。
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          echo "APK=$APK"
+          unzip -l "$APK" | grep -E 'lib/arm64-v8a/' | tee /tmp/apklibs.txt
+          n=$(grep -c 'lib/arm64-v8a/.*\.so$' /tmp/apklibs.txt || true)
+          echo "lib/arm64-v8a .so 个数 = $n"
+          [ "$n" -eq 11 ] || { echo "FATAL: APK 里只有 $n 个 .so，应为 11（AGP 把带版本号的库名丢了）"; exit 1; }
+          for f in libnode.so libc++_shared.so libcares.so libffi.so libsqlite3.so \
+                   libcrypto3.so libssl3.so libz1.so libicui18n79.so libicuuc79.so libicudata79.so; do
+            grep -q "lib/arm64-v8a/$f$" /tmp/apklibs.txt || { echo "FATAL: APK 缺 $f"; exit 1; }
+          done
+          echo "--- APK 原生库校验通过：11/11 ---"
+
+      - name: 保存签名密钥指纹（校对用）
+        if: always()
+        run: |
+          keytool -list -keystore .sign/keystore.p12 -storetype PKCS12 -storepass "${{ vars.SIGN_PASS }}" \
+            | grep -Ei 'SHA1|SHA-1|指纹' || true
 
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
           name: endless-apk-${{ github.run_number }}
-          path: app/app/build/outputs/apk/release/*.apk
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: 上传签名密钥（仅当尚未固定时，务必定时删掉）
+        if: success() && vars.SIGN_STORE_B64 == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: keystore-once-${{ github.run_number }}
+          path: .sign/keystore.p12
+          retention-days: 1
 
       - name: 发布到 Release
         if: success()
@@ -91,7 +277,7 @@ jobs:
         run: |
           set -euo pipefail
           TAG="apk-$(date +%Y%m%d-%H%M)"
-          gh release create "$TAG" app/app/build/outputs/apk/release/*.apk \
+          gh release create "$TAG" app/build/outputs/apk/release/*.apk \
             --title "永无止境 $TAG" \
             --notes "自动构建 #${{ github.run_number }} · commit ${{ github.sha }}" \
             --repo "${{ github.repository }}"
