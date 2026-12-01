@@ -41,28 +41,29 @@ input,textarea{font:inherit;color:var(--text)}
    后定义的 .row{flex-direction:column} 把消息行的方向压成了纵向 → 头像、气泡上下叠，气泡只剩头像宽。
    现在改名 .mline，名字唯一。 */
 .mline{display:flex;margin-bottom:14px;width:100%}
-.mline>.msg{flex:0 1 auto;min-width:0;justify-content:flex-start;max-width:100%}
+.mline>.msg{flex:0 0 auto;min-width:0;justify-content:flex-start;max-width:100%}
 .msg{display:flex;gap:8px;align-items:flex-start;animation:fadeUp .2s ease;margin-bottom:0}
 .msg.user{flex-direction:row-reverse;justify-content:flex-start}
 /* 2026-12-01：整行靠右 —— .mline 是 flex 行，不推右边，头像就永远停在左边 */
 .mline.userline{justify-content:flex-end}
-/* 2026-12-01 竖排根因（MDN 核实）：flex item 的 automatic minimum size = min-content，
-   而中文没有空格断行点，min-content 宽度就 = 单个汉字宽。
-   以前 .bd 写 flex:0 0 auto 还好，但外层 .mline>.msg{flex:0 1 auto;min-width:0} 允许收缩，
-   一路把 .bub 压到「一个字宽」→ 逐字竖排。
-   治法：这条链上每一层都禁止收缩到内容以下，并显式给宽度上限。 */
-.bd{display:flex;flex-direction:column;flex:0 0 auto;min-width:auto;width:auto}
+/* 2026-12-01 竖排根因（两张截图+MDN 证实）：
+   ① 中文没有空格断行点，flex 项的 min-content = 单个汉字宽；
+   ② .bub 原来写 max-width:78%，而 78% 相对 .bd —— .bd 的宽度又由内容决定，
+      浏览器解这个循环时取了个极小值，于是气泡被压成一个字宽，逐字竖排。
+   治法：.bd 用 flex:1 1 auto + min-width:0 拿到「剩下的全部宽度」这个确定值，
+   .bub 再用 fit-content + max-width:100% 相对这个确定宽度算，循环被切断。
+   同时 .mline>.msg 改 flex:0 0 auto —— 谁也不许把气泡压到内容以下。 */
+.bd{display:flex;flex-direction:column;flex:1 1 auto;min-width:0;width:auto}
 .msg.user .bd{align-items:flex-end}
 .av{width:30px;height:30px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;justify-content:center;
   font-size:14px;border:1px solid rgba(108,140,255,.25);background:linear-gradient(135deg,#2b3a6b,#1b2340)}
 .msg.agent .av{border-color:rgba(205,127,50,.3);background:linear-gradient(135deg,var(--bronze-dim),var(--dark))}
 .msg.user .av{background:linear-gradient(135deg,rgba(205,127,50,.9),var(--bronze-dim));border-color:rgba(205,127,50,.5);color:#fff;font-weight:600}
-.bub{width:fit-content;max-width:78%;flex:0 0 auto;padding:9px 13px;border-radius:14px;background:var(--card);border:1px solid rgba(255,255,255,.05);
+.bub{width:fit-content;max-width:100%;flex:0 0 auto;padding:9px 13px;border-radius:14px;background:var(--card);border:1px solid rgba(255,255,255,.05);
   white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere;font-size:14.5px;line-height:1.6;text-align:left;
-  /* 竖排防线：fit-content 按内容取宽；min-width:min-content 挡住"被压成一个字宽"；
-     flex:none 让它不参与任何收缩计算。 */
+  /* 按内容取宽，且永不参与收缩 */
   flex:0 0 auto;
-  min-width:min-content;
+  min-width:0;
   align-self:flex-start;}
 .msg.agent>.bub,.msg.agent>div>.bub{border-top-left-radius:4px}
 .msg.user .bub{align-self:flex-end;text-align:left}

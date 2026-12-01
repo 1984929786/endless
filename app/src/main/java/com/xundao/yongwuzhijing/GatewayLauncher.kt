@@ -727,10 +727,18 @@ class GatewayLauncher private constructor(private val ctx: Context) {
      */
     fun openaiHistory(id: String, userText: String, imgPath: String = "", imgMime: String = "image/jpeg"): JSONArray {
         val arr = SessionParser.toJson(historyFile(id), 40)
+        // 2026-12-01：appendUserMessage 已把本轮写进会话，这里负责「把它换成带图的版本」。
         val t = if (userText.isNotBlank()) userText
                 else if (imgPath.isNotBlank()) "（见图片）"
                 else ""
-        arr.put(JSONObject().put("role", "user").put("content", userContent(t, imgPath, imgMime)))
+        val turn = JSONObject().put("role", "user").put("content", userContent(t, imgPath, imgMime))
+        // 会话里最后一条如果是本轮（appendUserMessage 刚写的），直接替换成带图的这条 ——
+        // 不替换的话模型收到的是 SessionParser 回放的纯文本（图变成「[图片]」占位），
+        // 这也是「发图后说看不到图片」的直接原因之一。
+        val last = if (arr.length() > 0) arr.optJSONObject(arr.length() - 1) else null
+        val lastIsThisTurn = last != null && last.optString("role") == "user" &&
+            userText.isNotBlank() && last.optString("content") == userText
+        if (lastIsThisTurn) arr.put(arr.length() - 1, turn) else arr.put(turn)
         return arr
     }
 
@@ -774,11 +782,17 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     fun appendUserMessage(id: String, text: String, imgPath: String = "", imgMime: String = "image/jpeg") {
         try {
             val dir = sessionsDir(); dir.mkdirs()
-            val fid = if (id.startsWith("agent:main:openai:")) id else "agent:main:openai:" + id
-            val f = File(dir, fid + ".jsonl")
+            // 2026-12-01 根因修复：以前这里用「agent:main:openai:<id>.jsonl」拼路径，
+            // 而网关真正的会话文件是 <id>.jsonl（注册表 sessions.json 的 key 才带前缀，
+            // value.sessionId 是裸 uuid）。两边名字差一个前缀 → 我们写的消息全落到
+            // 网关不读的孤儿文件里，重启后图片和文字都读不回来。
+            // 现在统一走 historyFile()：它按 direct → 去前缀 → 加前缀 的顺序找真实文件，
+            // 读历史和写消息用同一套解析，不可能再分叉。
+            val f = historyFile(id)
             if (!f.exists()) {
                 f.writeText(JSONObject().put("type", "session").put("version", 3)
-                    .put("id", fid).put("timestamp", nowIso()).put("cwd", File(root, "workspace").absolutePath).toString() + "\n")
+                    .put("id", id.removePrefix("agent:main:openai:")).put("timestamp", nowIso())
+                    .put("cwd", File(root, "workspace").absolutePath).toString() + "\n")
             }
             val lastId = SessionParser.lastId(f)
             // 2026-12-01：有图时写一条 attachment，网关回放时能带上图
