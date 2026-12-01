@@ -39,6 +39,8 @@ class MainActivity : Activity() {
         root.setBackgroundColor(0xFF0d0f13.toInt())
         setContentView(root, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         showSplash()
+        // 启动前先把「脑」里已有的选择同步进网关配置，避免网关起来后没有模型
+        Boot.ensureBrainApplied(this)
         // 启动网关（前台服务）
         GatewayService.start(this)
         requestNotifPermission()
