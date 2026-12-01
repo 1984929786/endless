@@ -151,6 +151,23 @@
     m.text = r.text || '';
     m.rsn = r.reasoning || '';
     if (r.done) {
+      // 2026-12-01：网关会话模式下原生侧常常拿不到正文（会话文件里读不到），
+      // 于是气泡空白。兜底：流结束后把原生侧的当前会话读回来，取最后一条助手消息。
+      if (!m.text && !r.error) {
+        var sid = S.sessionId || 'main';
+        var s = C.call('session', 'load', { id: sid });
+        if (s && s.ok && s.messages && s.messages.length) {
+          for (var j = s.messages.length - 1; j >= 0; j--) {
+            if (s.messages[j].role === 'assistant' && (s.messages[j].content || '').trim()) {
+              m.text = s.messages[j].content;
+              m.meta = '网关会话（从会话记录补读）';
+              break;
+            }
+          }
+        }
+        if (!m.text) m.err = '网关没有返回正文。日志里可能已有回复（那是一次独立执行），' +
+          '但本次会话没收到内容。可以点「新对话」重试。';
+      }
       finish(m, r.error);
       return;
     }

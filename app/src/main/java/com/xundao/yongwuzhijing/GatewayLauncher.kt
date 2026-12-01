@@ -632,16 +632,34 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     }
 
     fun sessionMessages(id: String): JSONArray {
-        val f = File(sessionsDir(), id + ".jsonl")
+        val f = historyFile(id)
         return SessionParser.toJson(f, 0)
     }
 
     /** 直连/CLI 模式用：取当前分支的 role/content 数组（不含本轮，由调用方 append） */
-    fun directHistory(id: String): JSONArray = SessionParser.toJson(File(sessionsDir(), id + ".jsonl"), 0)
+    fun directHistory(id: String): JSONArray = SessionParser.toJson(historyFile(id), 0)
 
     /** 网关模式用：历史 + 本轮用户消息（网关是有状态的，本轮必须包含） */
+    /**
+     * 2026-12-01：会话文件真实文件名和会话 id 不是一回事。
+     * 网关写的是 agents/main/sessions/<id>.jsonl（id 带 agent:main:openai: 前缀），
+     * 而界面传给原生的是短 id。以前直接拿短 id 拼路径 → 文件不存在 → 历史为空、读回也是空，
+     * 于是「日志有回复、界面空白」。这里做一次双向兜底。
+     */
+    fun historyFile(id: String): File {
+        val dir = sessionsDir()
+        val direct = File(dir, id + ".jsonl")
+        if (direct.exists()) return direct
+        val short = id.removePrefix("agent:main:openai:")
+        val alt = File(dir, short + ".jsonl")
+        if (alt.exists()) return alt
+        val pre = File(dir, "agent:main:openai:" + short + ".jsonl")
+        if (pre.exists()) return pre
+        return direct
+    }
+
     fun openaiHistory(id: String, userText: String): JSONArray {
-        val arr = SessionParser.toJson(File(sessionsDir(), id + ".jsonl"), 40)
+        val arr = SessionParser.toJson(historyFile(id), 40)
         arr.put(JSONObject().put("role", "user").put("content", userText))
         return arr
     }
@@ -653,10 +671,11 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     fun appendUserMessage(id: String, text: String) {
         try {
             val dir = sessionsDir(); dir.mkdirs()
-            val f = File(dir, id + ".jsonl")
+            val fid = if (id.startsWith("agent:main:openai:")) id else "agent:main:openai:" + id
+            val f = File(dir, fid + ".jsonl")
             if (!f.exists()) {
                 f.writeText(JSONObject().put("type", "session").put("version", 3)
-                    .put("id", id).put("timestamp", nowIso()).put("cwd", File(root, "workspace").absolutePath).toString() + "\n")
+                    .put("id", fid).put("timestamp", nowIso()).put("cwd", File(root, "workspace").absolutePath).toString() + "\n")
             }
             val lastId = SessionParser.lastId(f)
             val msg = JSONObject().put("role", "user")

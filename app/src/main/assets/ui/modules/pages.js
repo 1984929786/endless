@@ -449,16 +449,23 @@
     if (r.running) {
       if (!S.gw.runningSeen) { S.gw.runningSeen = true; }
       dot.className = 'dot on';
-      txt.textContent = '就绪';
+
+      // 状态条分两段：左 = 网关进程，右 = 模型/大脑。
+      // 2026-12-01：以前两者挤在一行只显示「就绪 · 模型」，
+      // 用户没法分辨到底是网关没起还是模型没选。
+      txt.textContent = '网关就绪';
+      if (S.brain && S.brain.id) {
+        txt.textContent += ' · 模型 ' + S.brain.model;
+      } else {
+        txt.textContent += ' · 未选模型';
+      }
     } else if (r.starting) {
       dot.className = 'dot wait';
-      txt.textContent = '启动中';
+      txt.textContent = '网关启动中';
     } else {
       dot.className = 'dot off';
-      txt.textContent = '未运行';
+      txt.textContent = '网关未运行';
     }
-    var b = S.brain;
-    if (b.id) txt.textContent += ' · ' + b.model;
   }
 
   Y.pages = {
