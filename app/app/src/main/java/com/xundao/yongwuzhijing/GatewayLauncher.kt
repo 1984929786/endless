@@ -193,7 +193,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             // $0 放解释器本身（Toybox sh 的 exec 会把执行器改写成「$0 + $@」两段）。
             val cmd = listOf(
                 "/system/bin/sh", "-c",
-                "node=\"${1}\"; oc=\"${2}\"; shift 2; exec \"$0\" \"$node\" \"$oc\" \"$@\" 2>&1",
+                "node=\${1}; oc=\${2}; shift 2; exec \"\$0\" \"\$node\" \"\$oc\" \"\$@\" 2>&1",
                 "/system/bin/sh", nodeFile.absolutePath, ocMain.absolutePath,
                 "gateway", "run", "--port", p.toString(), "--bind", "loopback"
             )
@@ -249,7 +249,10 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     }
 
     private fun pidOf(p: Process): Int = try {
-        if (Build.VERSION.SDK_INT >= 33) p.pid() else {
+        if (Build.VERSION.SDK_INT >= 33) {
+            // Java 8 目标下 Process.pid() 不可用，统一走反射（避免 Unresolved reference: pid）
+            (Process::class.java.getMethod("pid").invoke(p) as Long).toInt()
+        } else {
             val f = Process::class.java.getDeclaredField("pid")
             f.isAccessible = true
             (f.get(p) as Int)
