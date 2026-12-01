@@ -194,11 +194,15 @@ class NativeBridge(private val context: Context) {
             }
             "gateway_cli" -> {
                 strategy = "gateway_cli"
-                gw.appendUserMessage(sessionId, text)
+                // 2026-12-01：CLI 模式由 openclaw agent 自己写会话文件，
+                // 以前这里先 appendUserMessage 会写出一条孤立的用户消息，读回时对不上。
                 pool.execute { gw.runAgentTurn(sessionId, text, h) }
             }
             else -> {
                 strategy = "gateway_stream"
+                // 2026-12-01：/v1 是无状态接口，网关不会替这次请求写会话。
+                // 不写 → 历史里没有本轮用户消息，模型看不到上下文，重开会话也看不到用户说过什么。
+                gw.appendUserMessage(sessionId, text)
                 val hist = gw.openaiHistory(sessionId, text)
                 val port = gw.port(); val tok = gw.token(); val model = a.optString("model")
                 pool.execute { GatewayClient.stream(port, tok, model, hist, h) }

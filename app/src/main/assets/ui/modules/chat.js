@@ -107,6 +107,7 @@
     inp.value = '';
     inp.style.height = 'auto';
     S.messages.push({ role: 'user', text: text });
+    // 2026-12-01：不管原生侧回不来回来，这条用户消息必须留住（/new 分支以前会整条丢）
     S.busy = true;
     renderAll();
     setSendBtn(true);
@@ -121,6 +122,9 @@
       S.busy = false; renderAll(); setSendBtn(false);
       return;
     }
+    // 2026-12-01：原生侧可能分配了新会话 id（短 id），必须同步回来，
+    // 否则后面补读会话记录会用旧 id → 永远读不到
+    if (r.sessionId) S.sessionId = r.sessionId;
     S.streamId = r.id;
     S.strategy = r.strategy || 'auto';
     var agentMsg = { role: 'agent', text: '', rsn: '', streaming: true };
@@ -139,6 +143,7 @@
     }
     var m = agentLast();
     if (!m) return;
+
     // 2026-12-01：流没了但一句话没吐，且刚发出去不久 → 网关很可能根本没接活。
     // 以前这种情况什么提示都没有，只留一个空气泡。现在把真相写在气泡里。
     if (!r.text && !r.started && n >= 3 && !r.done) {
@@ -148,14 +153,43 @@
         return;
       }
     }
-    m.text = r.text || '';
-    m.rsn = r.reasoning || '';
+
+    // ---- 分段揭晓（2026-12-01）----
+    // 网关会话 / CLI 策略是「跑完一次性拿全文」，用户看到的是长时间转圈然后整段蹦出来。
+    // 真流式（direct）不动；其余策略把全文分帧吐出来，像在打字。
+    if (S.strategy === 'direct') {
+      m.text = r.text || '';
+      m.rsn = r.reasoning || '';
+    } else {
+      var full = r.text || '';
+      if (!m.rsn && r.reasoning) m.rsn = r.reasoning;
+      if (!m._type) { m._type = { shown: (m.text || '').length, target: 0, at: 0 }; }
+      if (full.length > m._type.target) m._type.target = full.length;
+      if (m._type.shown < full.length) {
+        // 每帧吐 2-6 字，按剩余量加速；帧间隔 16~40ms
+        var remain = full.length - m._type.shown;
+        var step = remain > 400 ? 6 : remain > 120 ? 4 : 2;
+        m._type.shown = Math.min(full.length, m._type.shown + step);
+      }
+      m.text = full.slice(0, m._type.shown);
+      if (m._type.shown < m._type.target || !r.done) {
+        if (Date.now() - m._type.at > 24) { m._type.at = Date.now(); patchLast(); }
+      } else {
+        patchLast();
+      }
+    }
+
     if (r.done) {
-      // 2026-12-01：网关会话模式下原生侧常常拿不到正文（会话文件里读不到），
-      // 于是气泡空白。兜底：流结束后把原生侧的当前会话读回来，取最后一条助手消息。
+      // 打字机还没吐完 → 先别收尾，等它吐完（最多再等 2 秒）
+      if (S.strategy !== 'direct' && m._type && m._type.shown < (r.text || '').length && Date.now() - (m._t0 || 0) < 2000) {
+        if (!m._t0) m._t0 = Date.now();
+        setTimeout(function () { poll(id, t0, n + 1); }, 24);
+        return;
+      }
+      m.text = r.text || m.text || '';
+      // 兜底：真的一个字都没有（网关读不到会话）→ 从会话记录补读，再不行就明说
       if (!m.text && !r.error) {
-        var sid = S.sessionId || 'main';
-        var s = C.call('session', 'load', { id: sid });
+        var s = C.call('session', 'load', { id: S.sessionId || 'main' });
         if (s && s.ok && s.messages && s.messages.length) {
           for (var j = s.messages.length - 1; j >= 0; j--) {
             if (s.messages[j].role === 'assistant' && (s.messages[j].content || '').trim()) {
@@ -165,17 +199,14 @@
             }
           }
         }
-        if (!m.text) m.err = '网关没有返回正文。日志里可能已有回复（那是一次独立执行），' +
-          '但本次会话没收到内容。可以点「新对话」重试。';
+        if (!m.text) m.err = '网关没有返回正文。日志里可能已有回复（那是一次的独立执行），' +
+          '但本次会话没收到内容。点「新对话」重试。';
       }
       finish(m, r.error);
       return;
     }
-    patchLast();
-    // 自适应轮询：数据在涨就快点，闲置放慢，省电
-    var grew = (r.text && r.text.length > (m._len || 0));
+    var wait = (r.text && r.text.length > (m._len || 0)) ? POLL_MS : Math.min(900, 260 + n * 40);
     m._len = (r.text || '').length;
-    var wait = grew ? POLL_MS : Math.min(900, 260 + n * 40);
     setTimeout(function () { poll(id, t0, n + 1); }, wait);
   }
 

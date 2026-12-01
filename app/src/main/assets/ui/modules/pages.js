@@ -483,7 +483,12 @@
       B('#btnMenu', openSessions);
       B('#btnSideClose', closeSessions);
       B('#sideMask', closeSessions);
-      B('#btnNew', function () { Y.chat.newSession(); closeSessions(); });
+      B('#btnNew', function () {
+        Y.chat.newSession();
+        closeSessions();
+        // 2026-12-01：新建会话后会话 id 变了，状态条要立刻反映当前身份
+        refreshStatus();
+      });
       B('#btnBrain', openBrain);
       B('#btnSet', openSet);
       B('#btnBrainBack', back);
