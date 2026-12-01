@@ -37,11 +37,11 @@ input,textarea{font:inherit;color:var(--text)}
 .empty{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--dim);gap:10px;text-align:center;padding:24px}
 .empty .big{font-size:44px;opacity:.5}
 /* 2026-12-01：真正治好「你好」竖排的地方。
-   以前 #msgs 是 display:flex(column)，.msg 作为子项被 stretch 到全宽，
-   用户气泡右侧那半截空白算进了 .msg 宽度 → .bub 的 max-width:78% 只能吃到窄条。
-   现在：.row 占满一行，.msg 在行内按内容收缩并靠左/靠右。 */
-.row{display:flex;margin-bottom:14px;width:100%}
-.row>.msg{flex:1 1 auto;min-width:0;justify-content:flex-start}
+   根因（两次都栽在这）：我新加的 .row 与「设置页」里的 .row 选择器撞名，
+   后定义的 .row{flex-direction:column} 把消息行的方向压成了纵向 → 头像、气泡上下叠，气泡只剩头像宽。
+   现在改名 .mline，名字唯一。 */
+.mline{display:flex;margin-bottom:14px;width:100%}
+.mline>.msg{flex:0 1 auto;min-width:0;justify-content:flex-start;max-width:100%}
 .msg{display:flex;gap:8px;align-items:flex-start;animation:fadeUp .2s ease;margin-bottom:0}
 .msg.user{flex-direction:row-reverse;justify-content:flex-start}
 .bd{min-width:0;max-width:calc(100% - 38px);display:flex;flex-direction:column;flex:0 0 auto}
@@ -78,6 +78,16 @@ input,textarea{font:inherit;color:var(--text)}
 .send:active{transform:scale(.94)}
 .send.stop{background:linear-gradient(135deg,var(--bad),#b91c1c);color:#fff;font-size:14px}
 .send[disabled]{opacity:.35}
+/* 2026-12-01：发图按钮与待发预览 */
+.pick{width:42px;height:42px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;justify-content:center;
+  background:var(--card2);border:1px solid rgba(255,255,255,.08);color:var(--bronze);font-size:20px;font-weight:600}
+.pick:active{transform:scale(.94)}
+#pickWrap{padding:0 10px 6px;flex-shrink:0}
+#pickImg{position:relative;display:inline-block}
+#pickImg img{max-height:96px;max-width:60%;border-radius:10px;display:block;border:1px solid rgba(255,255,255,.12)}
+#pickImg .x{position:absolute;top:-6px;right:-6px;width:22px;height:22px;border-radius:50%;background:var(--bad);
+  color:#fff;font-size:13px;display:flex;align-items:center;justify-content:center}
+.bub img{max-width:100%;border-radius:10px;display:block;margin-top:4px}
 
 /* ---------- 侧栏会话 ---------- */
 #side{position:absolute;inset:0;z-index:30;display:none}

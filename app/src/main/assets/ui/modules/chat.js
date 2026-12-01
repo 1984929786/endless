@@ -20,6 +20,8 @@
         body += '<div class="rsn" data-rsn>' + C.esc(m.rsn) + '</div>';
       }
       body += C.esc(m.text || '');
+      // 2026-12-01：带图消息在气泡里显示缩略图
+      if (m.img) body += '<img src="' + C.esc(m.img) + '" alt="图片">';
       if (streaming) {
         body += '<span class="cursor"></span>';
       }
@@ -32,7 +34,7 @@
     // 2026-12-01：外层再加一道 .row —— #msgs 的 flex 会把子项拉伸到全宽，
     // 用户气泡右边的空白算进了 .msg 宽度，气泡自己只能挤在剩下的缝里（「你好」竖排就是这个原因）。
     // .row 负责占满一行并把 .msg 摆到左/右，.msg 自己按内容收缩。
-    return '<div class="row"><div class="msg ' + (isUser ? 'user' : 'agent') + '">' +
+    return '<div class="mline"><div class="msg ' + (isUser ? 'user' : 'agent') + '">' +
       '<div class="av">' + (isUser ? '我' : '☯') + '</div>' +
       '<div class="bd"><div class="bub">' + body + '</div>' + meta + '</div></div></div>';
   }
@@ -52,7 +54,7 @@
       html += msgHtml(m, streaming);
     });
     if (S.busy && (!S.messages.length || !S.messages[S.messages.length - 1].streaming)) {
-      html += '<div class="row"><div class="msg agent" id="pendingMsg"><div class="av">☯</div>' +
+      html += '<div class="mline"><div class="msg agent" id="pendingMsg"><div class="av">☯</div>' +
         '<div class="bd"><div class="bub"><span class="thinking"><i></i><i></i><i></i></span></div></div></div></div>';
     }
     box.innerHTML = html;
@@ -88,7 +90,8 @@
   function send() {
     var inp = C.$('#inp');
     var text = (inp.value || '').trim();
-    if (!text) return;
+    // 2026-12-01：只有图片、没有文字也允许发送
+    if (!text && !S.pick) return;
     if (S.busy) { stop(); return; }
     if (!S.brain.id) {
       C.toast('先去「脑」里选一个模型');
@@ -111,7 +114,10 @@
     }
     inp.value = '';
     inp.style.height = 'auto';
-    S.messages.push({ role: 'user', text: text });
+    var pick = S.pick;
+    S.pick = null;
+    if (Y.chat.clearPick) Y.chat.clearPick();
+    S.messages.push({ role: 'user', text: text, img: pick ? pick.data : '' });
     // 2026-12-01：不管原生侧回不来回来，这条用户消息必须留住（/new 分支以前会整条丢）
     S.busy = true;
     renderAll();
@@ -120,7 +126,8 @@
     var mode = S.brain.cap === 'openai' && !S.gw.running ? 'direct' : 'auto';
     var r = C.call('chat', 'send', {
       sessionId: S.sessionId, text: text, mode: mode,
-      model: S.brain.id + '/' + S.brain.model
+      model: S.brain.id + '/' + S.brain.model,
+      image: pick ? pick.path : '', mime: pick ? pick.mime : ''
     });
     if (!r.ok) {
       S.messages.push({ role: 'agent', text: '', err: r.err || '发送失败' });
@@ -320,8 +327,45 @@
     });
   }
 
+  // ---------- 发图（2026-12-01） ----------
+  // 路径：系统选择器 → FileReader 读 base64 → 原生落盘 → send 带本地路径
+  // 这样 WebView 不需要文件读权限，也不用 FileProvider。
+  function bindPick() {
+    var btn = C.$('#btnImg'), inp = C.$('#pickFile');
+    if (!btn || !inp) return;
+    btn.addEventListener('click', function () { inp.value = ''; inp.click(); });
+    inp.addEventListener('change', function () {
+      var f = inp.files && inp.files[0];
+      if (!f) return;
+      if (f.size > 12 * 1024 * 1024) { C.toast('图片太大（限 12MB）'); return; }
+      var fr = new FileReader();
+      fr.onload = function () {
+        var data = String(fr.result || '');
+        var r = C.call('chat', 'attach', { data: data, mime: f.type || 'image/jpeg' });
+        if (!r || !r.ok) { C.toast('读取图片失败：' + ((r && r.err) || '')); return; }
+        S.pick = { path: r.path, data: data, mime: f.type || 'image/jpeg' };
+        showPick();
+      };
+      fr.onerror = function () { C.toast('读取图片失败'); };
+      fr.readAsDataURL(f);
+    });
+  }
+
+  function showPick() {
+    var wrap = C.$('#pickWrap'), box = C.$('#pickImg');
+    if (!wrap || !box) return;
+    if (!S.pick) { wrap.hidden = true; box.innerHTML = ''; return; }
+    wrap.hidden = false;
+    box.innerHTML = '<img src="' + S.pick.data + '"><div class="x">×</div>';
+    var x = box.querySelector('.x');
+    if (x) x.addEventListener('click', function () {
+      S.pick = null; showPick();
+    });
+  }
+
   Y.chat = {
-    init: function () { bindInput(); },
+    init: function () { bindInput(); bindPick(); },
+    clearPick: showPick,
     renderAll: renderAll,
     msgHtml: msgHtml,
     loadSession: loadSession,

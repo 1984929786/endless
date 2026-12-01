@@ -150,6 +150,26 @@ class NativeBridge(private val context: Context) {
     // ================= chat =================
 
     private fun chat(action: String, a: JSONObject, c: Context): String = when (action) {
+        // 2026-12-01：聊天发图。图片以 base64 传进来（WebView 读文件受限于 FileProvider，
+        // 用系统选择器 + JS 读 base64 最稳），存到 files/attachments/ 下，返回绝对路径给 send 引用。
+        "attach" -> {
+            try {
+                val b64 = a.optString("data").substringAfter(",")
+                val mime = a.optString("mime", "image/jpeg")
+                if (b64.isBlank()) err("图片数据为空") else {
+                    val ext = when {
+                        mime.contains("png") -> "png"
+                        mime.contains("webp") -> "webp"
+                        mime.contains("gif") -> "gif"
+                        else -> "jpg"
+                    }
+                    val dir = File(gw.root, "attachments").apply { mkdirs() }
+                    val f = File(dir, "img-" + System.currentTimeMillis() + "-" + (1000..9999).random() + "." + ext)
+                    f.writeBytes(android.util.Base64.decode(b64, android.util.Base64.DEFAULT))
+                    ok(JSONObject().put("ok", true).put("path", f.absolutePath).put("size", f.length()))
+                }
+            } catch (t: Throwable) { err("写入附件失败: " + t.message) }
+        }
         "send" -> { val r = ok(beginChat(a)); r }
         "streamRead" -> {
             val id = a.optString("id")
@@ -179,6 +199,9 @@ class NativeBridge(private val context: Context) {
     private fun beginChat(a: JSONObject): JSONObject {
         val sessionId = a.optString("sessionId").ifBlank { gw.newSessionId() }
         val text = a.optString("text").trim()
+        // 2026-12-01：本轮图片（本地绝对路径）。有图时文本可为空。
+        val imgPath = a.optString("image").trim()
+        val imgMime = a.optString("mime", "image/jpeg")
         val mode = a.optString("mode", "auto")
         val hid = "s" + System.nanoTime().toString(36)
         val h = StreamHandle(hid, sessionId)
@@ -187,7 +210,7 @@ class NativeBridge(private val context: Context) {
         when (mode) {
             "direct" -> {
                 strategy = "direct"
-                gw.appendUserMessage(sessionId, text)
+                gw.appendUserMessage(sessionId, text, imgPath, imgMime)
                 val hist = gw.directHistory(sessionId)
                 val model = a.optString("model")
                 val ref = Knowledge.contextFor(context, text, 2600)
@@ -209,8 +232,8 @@ class NativeBridge(private val context: Context) {
                 strategy = "gateway_stream"
                 // 2026-12-01：/v1 是无状态接口，网关不会替这次请求写会话。
                 // 不写 → 历史里没有本轮用户消息，模型看不到上下文，重开会话也看不到用户说过什么。
-                gw.appendUserMessage(sessionId, text)
-                val hist = gw.openaiHistory(sessionId, text)
+                gw.appendUserMessage(sessionId, text, imgPath, imgMime)
+                val hist = gw.openaiHistory(sessionId, text, imgPath, imgMime)
                 val port = gw.port(); val tok = gw.token(); val model = a.optString("model")
                 pool.execute { GatewayClient.stream(port, tok, model, hist, h) }
             }

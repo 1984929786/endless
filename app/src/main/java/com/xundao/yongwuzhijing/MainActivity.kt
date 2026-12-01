@@ -9,6 +9,8 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -25,6 +27,9 @@ class MainActivity : Activity() {
     private var splash: WebView? = null
     private var main: WebView? = null
     @Volatile private var swiched = false
+    // 2026-12-01：聊天发图需要系统选择器。<input type=file> 在 WebView 里必须由
+    // onShowFileChooser 接管，否则点了没反应（这就是「不能发截图」的原因）。
+    private var fileCb: ValueCallback<Array<Uri>>? = null
 
     private fun bridge(): NativeBridge = NativeBridge(applicationContext)
 
@@ -39,8 +44,6 @@ class MainActivity : Activity() {
         root.setBackgroundColor(0xFF0d0f13.toInt())
         setContentView(root, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         showSplash()
-        // 启动前先把「脑」里已有的选择同步进网关配置，避免网关起来后没有模型
-        Boot.ensureBrainApplied(this)
         // 启动网关（前台服务）
         GatewayService.start(this)
         requestNotifPermission()
@@ -63,6 +66,30 @@ class MainActivity : Activity() {
         w.settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
         w.clearCache(true)
         w.addJavascriptInterface(bridge(), "Native")
+        w.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(
+                view: WebView?,
+                cb: ValueCallback<Array<Uri>>?,
+                params: FileChooserParams?
+            ): Boolean {
+                fileCb?.onReceiveValue(null)
+                fileCb = cb
+                return try {
+                    val types = params?.acceptTypes?.filter { it.isNotBlank() }?.toTypedArray()
+                    val i = Intent(Intent.ACTION_GET_CONTENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                        if (!types.isNullOrEmpty()) putExtra(Intent.EXTRA_MIME_TYPES, types)
+                    }
+                    startActivityForResult(Intent.createChooser(i, "选择图片"), 7301)
+                    true
+                } catch (t: Throwable) {
+                    Boot.trace(this@MainActivity, "选图失败: " + t.message)
+                    fileCb = null
+                    false
+                }
+            }
+        }
         w.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 Boot.trace(this@MainActivity, "page loaded: " + url)
@@ -133,6 +160,21 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
                 .setData(Uri.parse("package:$packageName")))
         } catch (_: Throwable) {}
+    }
+
+    @Deprecated("Activity 老回调：WebView 选图必须走它")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == 7301) {
+            val cb = fileCb
+            fileCb = null
+            if (cb != null) {
+                val u = if (resultCode == RESULT_OK) data?.data else null
+                cb.onReceiveValue(if (u != null) arrayOf(u) else null)
+            }
+            return
+        }
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     @Suppress("DEPRECATION")

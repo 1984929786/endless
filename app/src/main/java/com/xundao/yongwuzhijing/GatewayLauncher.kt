@@ -658,17 +658,35 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         return direct
     }
 
-    fun openaiHistory(id: String, userText: String): JSONArray {
+    fun openaiHistory(id: String, userText: String, imgPath: String = "", imgMime: String = "image/jpeg"): JSONArray {
         val arr = SessionParser.toJson(historyFile(id), 40)
-        arr.put(JSONObject().put("role", "user").put("content", userText))
+        arr.put(JSONObject().put("role", "user").put("content", userContent(userText, imgPath, imgMime)))
         return arr
+    }
+
+    /**
+     * 2026-12-01：OpenAI 多模态 content。有图时 content 是数组（text + image_url data URI），
+     * 没有图时保持纯字符串 —— 网关对纯文本走老路径，不额外兼容风险。
+     */
+    private fun userContent(text: String, imgPath: String, imgMime: String): Any {
+        if (imgPath.isBlank()) return text
+        val f = File(imgPath)
+        if (!f.exists() || f.length() == 0L) return text
+        val b64 = try { android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP) } catch (t: Throwable) { "" }
+        if (b64.isBlank()) return text
+        val parts = JSONArray()
+        if (text.isNotBlank()) parts.put(JSONObject().put("type", "text").put("text", text))
+        else parts.put(JSONObject().put("type", "text").put("text", "（见图片）"))
+        parts.put(JSONObject().put("type", "image_url")
+            .put("image_url", JSONObject().put("url", "data:" + imgMime + ";base64," + b64)))
+        return parts
     }
 
     /**
      * 把用户消息写进会话 jsonl（只用于直连/CLI 模式；网关模式由网关自己写）。
      * 必须和网关的会话格式一致，否则网关读不懂。
      */
-    fun appendUserMessage(id: String, text: String) {
+    fun appendUserMessage(id: String, text: String, imgPath: String = "", imgMime: String = "image/jpeg") {
         try {
             val dir = sessionsDir(); dir.mkdirs()
             val fid = if (id.startsWith("agent:main:openai:")) id else "agent:main:openai:" + id
@@ -678,8 +696,16 @@ class GatewayLauncher private constructor(private val ctx: Context) {
                     .put("id", fid).put("timestamp", nowIso()).put("cwd", File(root, "workspace").absolutePath).toString() + "\n")
             }
             val lastId = SessionParser.lastId(f)
+            // 2026-12-01：有图时写一条 attachment，网关回放时能带上图
+            val content = JSONArray()
+            if (text.isNotBlank()) content.put(JSONObject().put("type", "text").put("text", text))
+            if (imgPath.isNotBlank()) {
+                content.put(JSONObject().put("type", "attachment")
+                    .put("kind", "image").put("path", imgPath).put("mimeType", imgMime))
+            }
+            if (content.length() == 0) content.put(JSONObject().put("type", "text").put("text", ""))
             val msg = JSONObject().put("role", "user")
-                .put("content", JSONArray(listOf(JSONObject().put("type", "text").put("text", text))))
+                .put("content", content)
                 .put("timestamp", System.currentTimeMillis())
             val line = JSONObject().put("type", "message")
                 .put("id", UUID.randomUUID().toString().take(8))

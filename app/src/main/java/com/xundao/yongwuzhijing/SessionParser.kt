@@ -30,6 +30,7 @@ object SessionParser {
                 when (p.optString("type")) {
                     "text" -> sb.append(p.optString("text"))
                     "toolResult", "tool_result" -> skip = true
+                    "attachment" -> sb.append("[图片]")
                 }
             }
             if (skip && sb.isEmpty()) continue
