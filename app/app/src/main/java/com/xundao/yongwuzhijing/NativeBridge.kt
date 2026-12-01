@@ -109,7 +109,7 @@ class NativeBridge(private val context: Context) {
         }
         "preset" -> {
             val pid = a.optString("id")
-            val p = BrainStore.presetById(pid)
+            val p = store.presetById(pid)
             if (p == null) err("没有这个预设: " + pid)
             else ok(JSONObject().put("provider", p as JSONObject))
         }
@@ -185,7 +185,7 @@ class NativeBridge(private val context: Context) {
                 pool.execute { GatewayClient.stream(port, tok, model, hist, h) }
             }
         }
-        return ok(JSONObject().put("id", hid).put("sessionId", sessionId).put("model", model).put("strategy", strategy))
+        return JSONObject().put("id", hid).put("sessionId", sessionId).put("model", model).put("strategy", strategy)
     }
 
     // ================= session =================
@@ -354,21 +354,21 @@ class NativeBridge(private val context: Context) {
 object Tail {
     fun read(f: File, n: Int): String {
         if (!f.exists()) return "(无)"
-        try {
-        val len = f.length()
-        if (len <= 512 * 1024L) {
-            val lines = f.readLines()
-            lines.takeLast(n).joinToString("\n")
-        } else {
-            java.io.RandomAccessFile(f, "r").use { raf ->
-                val start = maxOf(0L, len - 256 * 1024L)
-                raf.seek(start)
-                val buf = ByteArray((len - start).toInt())
-                raf.readFully(buf)
-                String(buf, Charsets.UTF_8).split('\n').takeLast(n).joinToString("\n")
+        return try {
+            val len = f.length()
+            if (len <= 512 * 1024L) {
+                val lines = f.readLines()
+                lines.takeLast(n).joinToString("\n")
+            } else {
+                java.io.RandomAccessFile(f, "r").use { raf ->
+                    val start = maxOf(0L, len - 256 * 1024L)
+                    raf.seek(start)
+                    val buf = ByteArray((len - start).toInt())
+                    raf.readFully(buf)
+                    String(buf, Charsets.UTF_8).split('\n').takeLast(n).joinToString("\n")
+                }
             }
-        }
-    } catch (t: Throwable) { "(读取失败: " + t.message + ")" }
+        } catch (t: Throwable) { "(读取失败: " + t.message + ")" }
     }
 }
 

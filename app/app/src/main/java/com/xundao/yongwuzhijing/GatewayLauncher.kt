@@ -34,14 +34,8 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         private var installed: Boolean? = null
 
         fun port(ctx: Context): Int = get(ctx).port()
-
-        /** 当前生效提供商在 openclaw.json 里的 key（写进该 key 的插件配置或 provider.apiKey） */
-        fun apiKey(): String {
-            val id = BrainStore.get(ctx).activeId()
-            val prov = readCfg()?.optJSONObject("models")?.optJSONObject("providers")?.optJSONObject(id)
-            return prov?.optString("apiKey", "") ?: ""
-        }
     }
+
 
     private val root = File(ctx.filesDir, "openclaw")
     private val binDir = File(root, "bin")
