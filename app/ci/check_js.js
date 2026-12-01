@@ -1,19 +1,25 @@
 // 校验：所有 JS 模块语法 + 跨模块引用的函数/字段是否真实存在
 const fs = require('fs');
 const path = require('path');
-const acorn = require('/data/data/com.xundao.openclaw/files/runtime/openclaw/node_modules/acorn');
+let acorn = null;
+try { acorn = require('acorn'); } catch (e) { try { acorn = require('/data/data/com.xundao.openclaw/files/runtime/openclaw/node_modules/acorn'); } catch (e2) { acorn = null; } }
 
 const ui = process.argv[2];
 const files = ['core.js', 'chat.js', 'pages.js', 'orb.js', 'app.js'];
 const parsed = {};
 let fail = 0;
 
-// 1) 语法
+// 1) 语法：有 acorn 用 acorn；CI 里没装 acorn 也不能因此让全部检查白跑
 for (const f of files) {
   const src = fs.readFileSync(path.join(ui, 'modules', f), 'utf8');
   try {
-    parsed[f] = acorn.parse(src, { ecmaVersion: 2022, sourceType: 'script' });
-    console.log('OK   parse', f, src.length + 'B');
+    if (acorn) {
+      parsed[f] = acorn.parse(src, { ecmaVersion: 2022, sourceType: 'script' });
+      console.log('OK   parse', f, src.length + 'B');
+    } else {
+      new Function(src); // 至少验证语法可解析
+      console.log('OK   parse(no-acorn)', f, src.length + 'B');
+    }
   } catch (e) {
     console.log('FAIL parse', f, e.message);
     fail++;
@@ -60,6 +66,7 @@ function walk(n, cb) {
 
 const exportsOf = {};
 for (const f of files) if (parsed[f]) exportsOf[f] = exportedKeys(parsed[f]);
+if (Object.keys(exportsOf).length === 0) console.log('NOTE no-acorn: 跨模块引用检查跳过（CI 未装 acorn）');
 // 合并所有导出
 const all = new Set();
 for (const f in exportsOf) exportsOf[f].forEach(k => all.add(k));
