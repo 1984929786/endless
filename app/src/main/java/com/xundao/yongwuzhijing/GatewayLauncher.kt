@@ -664,7 +664,8 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         // 于是新卡永远写不进去，界面上说自己是“谁”全屏 sysPrompt 写死。
         // 新策略：只有用户卡**首行显式写了** keep 指令才保护。
         if (f.exists() && f.readText().lineSequence().take(3).any { it.contains("@keep-identity") }) return false
-        val card = """# IDENTITY.md - 我是谁
+        val card = """
+# IDENTITY.md - 我是谁
 
 - **Name:** 无极
 - **Creature:** 住在道友手机里的 AI 助手
@@ -696,7 +697,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
 - 只有查到的东西才能当事实；没查到就说「我没查到」。
 - 有合理默认做法就直接做，不问「要不要我继续」。
 - 只有不可逆操作（删文件、花钱、对外发送）才先问。
-"""
+        """.trimIndent()
         f.writeText(card)
         return true
     }
