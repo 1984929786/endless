@@ -92,6 +92,10 @@ chk('进化机制提示词含仓库地址与「安装只能用户点」', /19849
 chk('端口占用判断必须先验明是不是自己的网关（否则会把自己踢到 18800）',
   /probeOwnGateway\(curPort\)/.test(gl) && /fun probeOwnGateway/.test(gl));
 
+chk('不再往 tools 写自定义键（会让网关 Config invalid）',
+  !/tools\.put\("evolution"/.test(gl));
+chk('写配置前会挡非法 tools 键', /unrecognizedToolKeys/.test(gl) && /配置未写入/.test(gl));
+
 // ===== exec 审批两层（2026-12-02：不写就是每拿 60s 超时） =====
 chk('配置层写了 tools.exec.security = full', /execCfg\.put\("security",\s*"full"\)/.test(gl));
 chk('配置层写了 tools.exec.ask = off', /execCfg\.put\("ask",\s*"off"\)/.test(gl));

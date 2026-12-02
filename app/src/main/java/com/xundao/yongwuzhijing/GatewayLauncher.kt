@@ -488,7 +488,21 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         val before = try {
             if (cfgFile().exists()) cfgFile().readText() else ""
         } catch (_: Throwable) { "" }
-        writeConfigBody()
+        // 2026-12-02 血的教训：曾往 tools 写入自定义键 "evolution"，
+        // 网关的严格 schema 不认 → `Config invalid` → **整份配置作废、网关起不来**，
+        // 而且写入是幂等的，每次启动都会重新写回去卡死循环。
+        // 所以：写之前先验，验不过就不写。宁可配置旧，也不能写坏的。
+        val draft = buildConfigJson()
+        val bad = unrecognizedToolKeys(draft)
+        if (bad.isNotEmpty()) {
+            lastErr = "配置未写入：tools 里有网关不认的键 " + bad.joinToString(",")
+            Boot.trace(ctx, lastErr)
+        } else {
+            try { cfgFile().writeText(draft.toString(2)) } catch (t: Throwable) {
+                lastErr = "写配置失败: " + (t.message ?: t.javaClass.simpleName)
+                Boot.trace(ctx, lastErr)
+            }
+        }
         val after = try { cfgFile().readText() } catch (_: Throwable) { "" }
         // 身份卡与审批文件单独算一份指纹（网关重启也依赖它们）
         val idChanged = writeIdentityCard()
@@ -497,7 +511,27 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         return before != after || idChanged || apChanged
     }
 
-    private fun writeConfigBody() {
+    /**
+     * 网关 tools 的乐观白名单。写配置前用它挡一道。
+     * 宁可漏（只当警告），宁可不拦认识的 —— 但**认不出的宁可挡在外面也不写**。
+     * 取舍理由：少一个功能比整个网关起不来轻得多。
+     */
+    private fun unrecognizedToolKeys(root: JSONObject): List<String> {
+        val tools = root.optJSONObject("tools") ?: return emptyList()
+        val known = setOf(
+            "profile", "allow", "deny", "exec", "web", "fs", "sandbox",
+            "elevated", "approvals", "bypassPermissions", "mcp", "agentToAgent"
+        )
+        val bad = ArrayList<String>()
+        val it = tools.keys()
+        while (it.hasNext()) {
+            val k = it.next()
+            if (k !in known) bad.add(k)
+        }
+        return bad
+    }
+
+    private fun buildConfigJson(): JSONObject {
         // 2026-12-02：这个函数以前带 "IfNeeded" 但每次启动都会重写文件。
         // 现在除了 workspace/port 这类必须刷的值，还会补 tools/models，
         // 所以更要保证“只在真的需要时写” —— 否则网关刚读到的配置被改文件、
@@ -555,14 +589,11 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         }
         tools.put("allow", allow)
 
-        // 2026-12-02（修道点破「真正代码级进化」）：源码地址必须亲自告诉它，
-        // 不能让它去搜 —— 它也搜不准。
-        // 但**只到“改 + 推 + 编译”为止，安装必须用户点**。
-        val evoCfg = tools.optJSONObject("evolution") ?: JSONObject()
-        evoCfg.put("repo", "1984929786/endless")
-        evoCfg.put("branch", "main")
-        evoCfg.put("installRequiresUser", true)
-        tools.put("evolution", evoCfg)
+        // 2026-12-02：这里曾往 tools 里塞自定义键 `evolution`，结果网关配置校验直接报
+        //   `tools: Unrecognized key: "evolution"` → **整份配置判为非法，网关起不来**。
+        // 教训：tools 是严格 schema，只能写它认识的键。自定义信息一律放提示词，不要放配置。
+        // 仓库地址已经在 Knowledge.sysPrompt 的【改自己的代码】节里告诉了模型，不需要配置。
+        tools.remove("evolution")   // 清掉旧版本写进去的脏键
 
         // 2026-12-02：exec 审批两层中的**第一层**（docs/tools/exec-approvals.md）。
         // 第二层是 exec-approvals.json（见 writeExecApprovals）。
@@ -617,7 +648,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
 
         agents.put("defaults", defaults)
         cfg.put("agents", agents)
-        cfgFile().writeText(cfg.toString(2))
+        return cfg
     }
 
     /**
