@@ -31,7 +31,14 @@ chk('writeConfigIfNeeded 存在', body.length > 100, body.length);
 chk('配置写了 tools.profile = coding（工具集完整的前提）', /tools\.put\("profile",\s*"coding"\)/.test(body));
 chk('显式补了 group:web（coding 不含搜索工具）', body.indexOf('group:web') > 0);
 chk('显式补了 group:automation（coding 不含 cron）', body.indexOf('group:automation') > 0);
-chk('allow 是追加不是覆盖（有去重判断）', /if \(!found\) allow\.put\(g\)/.test(body));
+// 2026-12-03：补充组必须进 alsoAllow（profile 的追加层），不是 allow（全局收口层）。
+// 写错层会报 `tools.profile (coding) allowlist contains unknown entries (...)`，
+// 且 web_search 实际并没拿到。见 GatewayLauncher.kt 里的长注释。
+chk('补充组写进 alsoAllow（不是 allow）', /tools\.put\("alsoAllow",\s*also\)/.test(body));
+chk('alsoAllow 是追加不是覆盖（有去重判断）', /if \(!found\) also\.put\(g\)/.test(body));
+chk('旧版本写进 allow 的脏值会被清掉', body.indexOf('if (v != "group:web"') > 0);
+// web_search provider 必须指到 App 内代理，否则回到 fetch failed
+chk('搜索 provider = searxng', /searchCfg\.put\("provider",\s*"searxng"\)/.test(body));
 chk('配置写了模型白名单 models', /defaults\.put\("models"/.test(body));
 chk('配置写了 primary 模型', /put\("primary"/.test(body));
 chk('配置写了 workspace', /defaults\.put\("workspace"/.test(body));

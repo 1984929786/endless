@@ -302,6 +302,13 @@ jobs:
           #     这里把配置字段锁成断言，以后误删会红。
           node ci/test_gateway_cfg.js
 
+          # 4i) 搜索代理测（2026-12-03）
+          #     病：web_search 报 fetch failed（后端 DDG 本机不通）→ 模型拿不到结果
+          #         → 整轮无回复 → 界面显示「网关没有返回正文」。
+          #     治：App 内起 loopback SearXNG 代理，转给 SearchKit（bing/百度/sogou 实测可通）。
+          #     守：协议对齐、只绑 127.0.0.1、env 与 config 两处同时写入。
+          node ci/test_search_proxy.js
+
           # 5) 最终产物校验：APK 里 lib/arm64-v8a/ 必须真有 11 个 .so。
           #    这一步就是“能用”与“看着构建成功”的分界线 —— 打包完直接查 APK 索引。
           #    （打包后查，见下面的构建步骤）

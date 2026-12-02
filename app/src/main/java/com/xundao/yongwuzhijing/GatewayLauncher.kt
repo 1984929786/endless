@@ -380,6 +380,14 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             //   把系统信任库 + 本地附加包里能信任的都交给 node，仍失败才降级跳过校验。
             env["NODE_EXTRA_CA_CERTS"] = extraCaBundle().absolutePath
             if (prefTlsRelaxed()) env["NODE_TLS_REJECT_UNAUTHORIZED"] = "0"
+            // 2026-12-03：把 web_search 从“必然失败”变成“真能拿到结果”。
+            // 网关自带后端是 DuckDuckGo，本机 ECONNREFUSED（F1），模型一调就
+            //   `web_search failed: fetch failed` → 整轮没回复。
+            // OpenClaw 官方支持 SearXNG provider，协议极简：GET /search?q=&format=json。
+            // 我们在 App 内起了 SearchProxy（只绑 127.0.0.1，转给 SearchKit 的 bing/百度/sogou）。
+            // loopback 被官方明确允许（assertHttpUrlTargetsPrivateNetwork allowPrivateNetwork:true）。
+            SearchProxy.start(ctx)
+            env["SEARXNG_BASE_URL"] = SearchProxy.baseUrl()
             // Termux 版 libnode.so 依赖同目录的 libc++_shared/libicu/libssl 等，
             // 必须把 nativeLibraryDir 放进 LD_LIBRARY_PATH，否则 dlopen 失败
             //
@@ -579,17 +587,34 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         //   full    = 不限制
         //
         // 但 coding **不含** group:web（web_search/web_fetch）与 group:automation（cron），
-        // 所以模型会搜不了网、建不了定时任务。要对齐 18 个工具，得在 allow 里显式补上这两组。
-        // allow 与 profile 是叠加关系（profile 先定基底，allow 再补），deny 优先。
+        // 所以模型会搜不了网、建不了定时任务。要对齐 18 个工具，得补上这两组。
+        //
+        // 2026-12-03 修正（实例日志实证）：以前补在 `allow` 里 → 网关报
+        //   `tools.profile (coding) allowlist contains unknown entries
+        //    (apply_patch, code_execution, x_search, image, image_generate)`
+        // 根因（读 dist/pi-embedded-BYdcxQ5A.js:25803 + dist/deliver-BV9UlnxV.js:122）：
+        //   coding 的基底里本来就挂了这几个核心工具名，但它们在当前 runtime/provider
+        //   下不可用；只有当 `tools.alsoAllow` 非空时才不抑制这条警告。
+        //   → 正确写法是把补充组放进 `alsoAllow`（它才是 profile 的追加层），
+        //     `allow` 是全局收口层，写那里会把警告打响且作用不对。
         val tools = cfg.optJSONObject("tools") ?: JSONObject()
         if (tools.optString("profile").isBlank()) tools.put("profile", "coding")
-        val allow = tools.optJSONArray("allow") ?: JSONArray()
+        val also = tools.optJSONArray("alsoAllow") ?: JSONArray()
         for (g in arrayOf("group:web", "group:automation")) {
             var found = false
-            for (k in 0 until allow.length()) if (allow.optString(k) == g) { found = true; break }
-            if (!found) allow.put(g)
+            for (k in 0 until also.length()) if (also.optString(k) == g) { found = true; break }
+            if (!found) also.put(g)
         }
-        tools.put("allow", allow)
+        tools.put("alsoAllow", also)
+        // 清掉旧版本把这两组写进 allow 的脏值（只清这两项，别动用户自己加的）
+        tools.optJSONArray("allow")?.let { old ->
+            val kept = JSONArray()
+            for (k in 0 until old.length()) {
+                val v = old.optString(k)
+                if (v != "group:web" && v != "group:automation") kept.put(v)
+            }
+            if (kept.length() > 0) tools.put("allow", kept) else tools.remove("allow")
+        }
 
         // 2026-12-02：这里曾往 tools 里塞自定义键 `evolution`，结果网关配置校验直接报
         //   `tools: Unrecognized key: "evolution"` → **整份配置判为非法，网关起不来**。
@@ -604,6 +629,17 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         execCfg.put("security", "full")
         execCfg.put("ask", "off")
         tools.put("exec", execCfg)
+
+        // 2026-12-03：显式指定搜索 provider = searxng（指向 App 内的 SearchProxy）。
+        // 不能靠自动检测：自动检测先找 API key（一个都没），再找 key-free 的
+        // DuckDuckGo（本机不通），最后才 SearXNG。而 SearXNG 需要 SEARXNG_BASE_URL
+        // 才认——两者任意缺一，web_search 就又回到 fetch failed。
+        val webCfg = tools.optJSONObject("web") ?: JSONObject()
+        val searchCfg = webCfg.optJSONObject("search") ?: JSONObject()
+        searchCfg.put("enabled", true)
+        searchCfg.put("provider", "searxng")
+        webCfg.put("search", searchCfg)
+        tools.put("web", webCfg)
 
         cfg.put("tools", tools)
 
