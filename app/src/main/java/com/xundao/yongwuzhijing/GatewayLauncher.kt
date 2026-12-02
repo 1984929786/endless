@@ -296,6 +296,21 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     }
 
     fun start(): Boolean {
+        // 2026-12-02：配置检查必须**先于**“进程活着就返回”。
+        //
+        // 踩的坑：writeConfigIfNeeded() 原来在 procAlive() 后面，
+        // 而 99% 的启动都是「网关已活着」，所以那个函数**从来没被执行过**。
+        // 结果：身份卡没写、hook 没开、exec 审批没开，界面却一切正常。
+        // 这是设计错误 —— 配置就绪和执行体存活是两件事，不能共用一个分支。
+        if (ensureInstalled()) {
+            val changed = writeConfigIfNeeded()
+            if (changed) {
+                // 配置变了必须让网关重新读，否则新值不生效。
+                Boot.trace(ctx, "配置已更新，重启网关使其生效")
+                stop()
+                Thread.sleep(1200)
+            }
+        }
         // 2026-12-01：不能用 isRunning() 判断“已启动”，它会因为端口通了（可能是别的 App）而误判。
         // 自己的进程活着才算。
         if (procAlive()) return true
@@ -303,8 +318,6 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         isStarting = true
         lastErr = ""
         try {
-            if (!ensureInstalled()) return false
-            writeConfigIfNeeded()
             val p = port()
             val log = logFile()
             log.parentFile?.mkdirs()
@@ -435,8 +448,20 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     } catch (t: Throwable) { null }
 
     /** 只补关键字段，不覆盖用户/provider 已写好的内容 */
-    fun writeConfigIfNeeded() {
+    fun writeConfigIfNeeded(): Boolean {
         homeDir.mkdirs()
+        val before = try {
+            if (cfgFile().exists()) cfgFile().readText() else ""
+        } catch (_: Throwable) { "" }
+        writeConfigBody()
+        val after = try { cfgFile().readText() } catch (_: Throwable) { "" }
+        // 身份卡与审批文件单独算一份指纹（网关重启也依赖它们）
+        val idChanged = writeIdentityCard()
+        val apChanged = writeExecApprovals()
+        return before != after || idChanged || apChanged
+    }
+
+    private fun writeConfigBody() {
         // 2026-12-02：这个函数以前带 "IfNeeded" 但每次启动都会重写文件。
         // 现在除了 workspace/port 这类必须刷的值，还会补 tools/models，
         // 所以更要保证“只在真的需要时写” —— 否则网关刚读到的配置被改文件、
@@ -541,14 +566,6 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         agents.put("defaults", defaults)
         cfg.put("agents", agents)
         cfgFile().writeText(cfg.toString(2))
-
-        // 2026-12-02：exec 审批两层都要开。
-        // 查到的事实（docs/tools/exec-approvals.md）：
-        //   · 策略是 tools.exec.* 与 ~/.openclaw/exec-approvals.json 的 **较严者**
-        //   · App 里没有审批 UI → 需要弹窗的请求走 askFallback
-        //   · 默认 askFallback=deny → exec 永远等到 60s 看门狗才断（道友截图那个“执行了 60 秒超时”）
-        // 修法：两层都写 full/off。
-        writeExecApprovals()
     }
 
     /**
@@ -556,11 +573,14 @@ class GatewayLauncher private constructor(private val ctx: Context) {
      *
      * 格式跟随 OpenClaw 官方 IDENTITY.md 约定，这样网关注入时能识别。
      */
-    private fun writeIdentityCard() {
+    private fun writeIdentityCard(): Boolean {
         val f = File(File(root, "workspace"), "IDENTITY.md")
         f.parentFile?.mkdirs()
-        // 已存在且带用户自己的内容 → 不覆盖
-        if (f.exists() && f.readText().let { it.isNotBlank() && !it.contains(MARK_DEFAULT_IDENTITY) }) return
+        // 旧策略：只要文件里没有模板标记就当成“用户改过”，永不覆盖。
+        // 踩的坑：11-17 那份旧身份卡（“寻道”）恰好没标记，
+        // 于是新卡永远写不进去，界面上说自己是“谁”全屏 sysPrompt 写死。
+        // 新策略：只有用户卡**首行显式写了** keep 指令才保护。
+        if (f.exists() && f.readText().lineSequence().take(3).any { it.contains("@keep-identity") }) return false
         val card = """# IDENTITY.md - 我是谁
 
 - **Name:** 无极
@@ -595,6 +615,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
 - 只有不可逆操作（删文件、花钱、对外发送）才先问。
 """
         f.writeText(card)
+        return true
     }
 
     /**
@@ -605,8 +626,9 @@ class GatewayLauncher private constructor(private val ctx: Context) {
      *
      * 已有的 allowlist 保留（用户/历史批准过的命令不动）。
      */
-    private fun writeExecApprovals() {
+    private fun writeExecApprovals(): Boolean {
         val f = File(homeDir, "exec-approvals.json")
+        val prev = try { if (f.exists()) f.readText() else "" } catch (_: Throwable) { "" }
         val j = try {
             if (f.exists()) JSONObject(f.readText()) else JSONObject()
         } catch (_: Throwable) { JSONObject() }
@@ -623,7 +645,10 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         main.put("askFallback", "full")
         agents.put("main", main)
         j.put("agents", agents)
-        f.writeText(j.toString(2))
+        val out = j.toString(2)
+        if (out == prev) return false
+        f.writeText(out)
+        return true
     }
 
     // ================= 会话 =================
