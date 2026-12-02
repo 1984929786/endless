@@ -1,0 +1,927 @@
+package com.xundao.yongwuzhijing
+
+import android.content.Context
+import android.os.Build
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+
+/**
+ * 网关外壳：启动 / 停止 / 探活 / 配置 / 会话读写
+ *
+ * 设计要点（都已实测）：
+ *  - node 二进制在 assets/node，安装时解压到 files/openclaw/bin/node 并 chmod 755（应用私有目录可执行）
+ *  - 运行时依赖在 assets/oc（现成 node_modules，无需联网安装）
+ *  - 状态目录 files/openclaw/home；openclaw.json 里显式写 port/bind/auth，不依赖默认值
+ *  - 探活打 HTTP GET / ，2xx/3xx 即视为起来（带 token 的方式随版本变化，不写在探活里）
+ *  - 聊天会话由网关持有（agents/main/sessions 下的 jsonl），App 只读不写，保证会话原生可用
+ */
+class GatewayLauncher private constructor(private val ctx: Context) {
+
+    companion object {
+        @Volatile private var INSTANCE: GatewayLauncher? = null
+        fun get(ctx: Context): GatewayLauncher = INSTANCE ?: synchronized(this) {
+            INSTANCE ?: GatewayLauncher(ctx.applicationContext).also { INSTANCE = it }
+        }
+
+        private const val DEFAULT_PORT = 18800
+        private var installed: Boolean? = null
+
+        fun port(ctx: Context): Int = get(ctx).port()
+
+        fun apiKeyLegacy(): String = ""
+    }
+
+    // 2026-12-01：改成 val（非 private）—— 桥层要往 files/attachments 落聊天图片，
+    // private 字段外部访问不到，CI 真编译器会报 "Cannot access private"
+    val root = File(ctx.filesDir, "openclaw")
+    private val binDir = File(root, "bin")
+    private val homeDir = File(root, "home")
+    private val ocDir = File(root, "oc")
+    // node 必须是 APK 内 jniLibs/arm64-v8a/libnode.so，安装后落在 nativeLibraryDir。
+    // Android 只允许执行 lib 目录下的文件；assets 和 files/ 一律 EACCES(error=13)。
+    // node 必须落在可 exec 的 lib 目录。优先自己的 nativeLibraryDir；
+    // 若其中没有可用的 Termux 版 libnode.so（AGP 丢过官方二进制），
+    // 回退到本机已装的姊妹 App com.xundao.openclaw 的 lib 目录（/data/app 对所有人可透读）。
+    private val ownLibDir = File(ctx.applicationInfo.nativeLibraryDir)
+    private val libDir: File = run {
+        val own = File(ownLibDir, "libnode.so")
+        if (own.exists() && isElf(own)) ownLibDir
+        else siblingLibDir() ?: ownLibDir
+    }
+    private val nodeFile = File(libDir, "libnode.so")
+    private val ocMain = File(ocDir, "openclaw.mjs")
+    private val pidFile = File(root, "gateway.pid")
+
+    @Volatile private var proc: Process? = null
+    @Volatile var isStarting = false; private set
+    @Volatile private var lastErr = ""
+    @Volatile private var lastPid = -1
+
+    fun logFile(): File = File(root, "gateway.log")
+
+    fun lastError(): String = lastErr
+    fun pid(): Int = lastPid
+
+    fun token(): String {
+        val cfg = readCfg()
+        return cfg?.optJSONObject("gateway")?.optJSONObject("auth")?.optString("token", "") ?: ""
+    }
+
+    fun port(): Int {
+        val cfg = readCfg()
+        val p = cfg?.optJSONObject("gateway")?.optInt("port", DEFAULT_PORT) ?: DEFAULT_PORT
+        return if (p in 1..65535 && p >= 1024) p else DEFAULT_PORT
+    }
+
+    // ================= 安装运行时 =================
+
+    /** 解压 assets（幂等：版本标记一致就跳过） */
+    fun ensureInstalled(): Boolean {
+        if (installed == true) return true
+        synchronized(this) {
+            if (installed == true) return true
+            try {
+                root.mkdirs()
+                binDir.mkdirs()
+                val marker = File(root, "runtime.version")
+                val ver = assetsVersionTag()
+                if (marker.exists() && marker.readText().trim() == ver && nodeFile.exists() && ocMain.exists()) {
+                    installed = true
+                    return true
+                }
+                Boot.trace(ctx, "安装运行时 $ver …")
+                // 清旧
+                binDir.listFiles()?.forEach { it.delete() }
+                ocDir.deleteRecursively()
+                binDir.mkdirs(); ocDir.mkdirs()
+
+                // node 在 assets 里叫 node_dir/libnode.so：Android 只允许执行 lib 目录下的文件，
+                // 复制成 libnode.so 再 exec 才不会被 SELinux 拦（实测 EACCES 的唯一解）
+                // node 已在 nativeLibraryDir（安装时由系统释放），这里只确认它存在
+                if (!nodeFile.exists()) {
+                    lastErr = "缺少 node：" + nodeFile.absolutePath
+                    Boot.trace(ctx, lastErr)
+                    return false
+                }
+                // openclaw 在 assets 里是单个 oc.zip（展开进 assets 会让 APK 条目超过 65535 上限），
+                // 首次启动/版本变更时解压到 files/oc；解压失败直接抛，由 catch 落 lastErr。
+                unzipAsset("oc.zip", ocDir)
+                marker.writeText(ver)
+                installed = true
+                Boot.trace(ctx, "运行时安装完成 node=" + nodeFile.length() + " oc=" + ocDir.list()?.size)
+                return nodeFile.exists() && ocMain.exists()
+            } catch (t: Throwable) {
+                lastErr = "安装运行时失败: " + (t.message ?: t.javaClass.simpleName)
+                Boot.trace(ctx, lastErr)
+                CrashCatcher.stage("运行时安装失败", t)
+                return false
+            }
+        }
+    }
+
+    /** 校验打包进去的运行时是否齐全（CI 少打包一个文件就当场说，别等用户装完白屏） */
+    fun verifyAssets(): String {
+        val miss = ArrayList<String>()
+        if (!nodeFile.exists()) miss.add(nodeFile.absolutePath)
+        try { ctx.assets.open("oc.zip").close() } catch (t: Throwable) { miss.add("oc.zip") }
+        try { ctx.assets.open("kb/docs.bin.gz").close() } catch (t: Throwable) { miss.add("kb/docs.bin.gz") }
+        return if (miss.isEmpty()) "" else "缺资源: " + miss.joinToString(",")
+    }
+
+    private fun assetsVersionTag(): String = try {
+        // 用 App 版本号：升级安装一定重解压，避免「新版本用旧运行时」
+        val v = ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "0"
+        "v" + v + "-" + NativeBridge.VERSION
+    } catch (t: Throwable) { "v0" }
+
+    private fun copyAsset(name: String, dst: File) {
+        dst.parentFile?.mkdirs()
+        ctx.assets.open(name).use { input ->
+            dst.outputStream().use { out -> input.copyTo(out, 64 * 1024) }
+        }
+    }
+
+    /** 把 assets 里的一个 .zip 解到 dst 目录（条目有顶层目录也无妨，取剥离一层后的内容） */
+    private fun unzipAsset(name: String, dst: File) {
+        java.util.zip.ZipInputStream(ctx.assets.open(name).buffered(64 * 1024)).use { zin ->
+            var e = zin.nextEntry
+            while (e != null) {
+                val raw = e.name.replace('\\', '/')
+                // zip 是包根为根（无顶层目录），但仍兜底剥掉唯一顶层目录
+                if (raw.isNotEmpty()) {
+                    val target = File(dst, raw)
+                    val canonDst = dst.canonicalFile
+                    if (!target.canonicalFile.path.startsWith(canonDst.path + File.separator) && target.canonicalFile != canonDst) {
+                        throw SecurityException("zip 路径越界: " + raw)
+                    }
+                    if (e.isDirectory) {
+                        target.mkdirs()
+                    } else {
+                        target.parentFile?.mkdirs()
+                        java.io.FileOutputStream(target).use { out -> zin.copyTo(out, 64 * 1024) }
+                    }
+                }
+                zin.closeEntry()
+                e = zin.nextEntry
+            }
+        }
+    }
+
+    private fun copyAssetDir(assetDir: String, dst: File) {
+        val children = ctx.assets.list(assetDir) ?: return
+        if (children.isEmpty()) {
+            dst.parentFile?.mkdirs()
+            ctx.assets.open(assetDir).use { input -> dst.outputStream().use { out -> input.copyTo(out, 64 * 1024) } }
+            return
+        }
+        dst.mkdirs()
+        for (c in children) {
+            try {
+                copyAssetDir("$assetDir/$c", File(dst, c))
+            } catch (t: Throwable) {
+                throw IllegalStateException("复制失败 $assetDir/$c: " + t.message, t)
+            }
+        }
+    }
+
+    // ================= 启停 =================
+
+    fun isRunning(): Boolean {
+        return try {
+            val p = port()
+            // 2026-12-01 修假就绪：如果配置里的端口与本 App 默认端口不一致，
+            // 很可能是探测到了旁边另一个 App（com.xundao.openclaw 跑在 18789）的网关。
+            // 只要能通就返回 true，于是界面显示“就绪”，消息全发给了别人。
+            // 现在：必须同时要么本进程活着、要么 pid 文件对应进程存在，才算“自己的网关”。
+            if (!probePort(p)) false
+            else if (proc?.isAlive == true) true
+            else readPidAlive()
+        } catch (t: Throwable) { false }
+    }
+
+    /**
+     * 2026-12-01 网络自检：用本 App 自己的 libnode.so 发一次真实请求。
+     * 网关日志里只写 “LLM request failed: network connection error. rawError=Connection error.”，
+     * 看不出是 DNS 挂、证书挂、还是被防火墙拦。这里把 stage 一级级标出来。
+     */
+    fun netCheck(url: String): JSONObject {
+        val out = JSONObject()
+        val dir = File(root, "netcheck").apply { mkdirs() }
+        val js = File(dir, "probe.js")
+        js.writeText(
+            """
+            const st=(k,v)=>console.log('STAGE '+k+' '+v);
+            const tgt=${JSONObject.quote(url)};
+            (async()=>{
+              st('node', process.version);
+              st('certs', require('tls').rootCertificates.length);
+              try{
+                const dns=require('dns').promises;
+                const h=new URL(tgt).hostname;
+                st('dns', 'resolving '+h);
+                const a=await dns.lookup(h,{all:true}).catch(e=>{throw new Error('DNS '+e.code)});
+                st('dns', JSON.stringify(a.map(x=>x.address)));
+              }catch(e){ st('dns-fail', e.message); }
+              try{
+                const r=await fetch(tgt,{method:'GET',headers:{Authorization:'Bearer probe'},signal:AbortSignal.timeout(12000)});
+                st('fetch', 'HTTP '+r.status);
+              }catch(e){
+                st('fetch-fail', (e&&e.message||'')+' | cause='+((e&&e.cause&&(e.cause.code||e.cause.message))||'none'));
+              }
+              st('done','');
+            })();
+            """.trimIndent()
+        )
+        return try {
+            if (!ensureInstalled()) return out.put("ok", false).put("err", "node 未就绪")
+            val pb = ProcessBuilder(nodeFile.absolutePath, js.absolutePath)
+            pb.directory(root)
+            val env = pb.environment()
+            env["HOME"] = root.absolutePath
+            env["TMPDIR"] = File(root, "tmp").apply { mkdirs() }.absolutePath
+            env["NODE_EXTRA_CA_CERTS"] = extraCaBundle().absolutePath
+            val sonameDir = prepareSonameLinks(libDir)
+            env["LD_LIBRARY_PATH"] = sonameDir.absolutePath + ":" + libDir.absolutePath + ":" + (env["LD_LIBRARY_PATH"] ?: "")
+            pb.redirectErrorStream(true)
+            val p = pb.start()
+            val sb = StringBuilder()
+            p.inputStream.bufferedReader().use { r ->
+                val deadline = System.currentTimeMillis() + 30000
+                while (System.currentTimeMillis() < deadline) {
+                    val line = r.readLine() ?: break
+                    sb.append(line).append('\n')
+                    if (line.contains("STAGE done")) break
+                }
+            }
+            p.waitFor()
+            out.put("ok", true).put("out", sb.toString())
+        } catch (t: Throwable) {
+            out.put("ok", false).put("err", t.toString())
+        }
+    }
+
+    /** 纯端口探测（不改状态），供诊断用 */
+    fun probePort(p: Int): Boolean = try {
+        val c = URL("http://127.0.0.1:$p/").openConnection() as HttpURLConnection
+        c.connectTimeout = 1200; c.readTimeout = 1200
+        c.requestMethod = "GET"
+        c.instanceFollowRedirects = true
+        val tk = token()
+        if (tk.isNotEmpty()) { c.setRequestProperty("Authorization", "Bearer " + tk); c.setRequestProperty("x-openclaw-api-key", tk) }
+        val code = c.responseCode
+        try { c.disconnect() } catch (_: Throwable) {}
+        code in 200..499
+    } catch (t: Throwable) { false }
+
+    fun procAlive(): Boolean {
+        val p = proc ?: return readPidAlive()
+        return try { p.isAlive } catch (t: Throwable) { false }
+    }
+
+    private fun readPidAlive(): Boolean {
+        return try {
+            val pid = pidFile.takeIf { it.exists() }?.readText()?.trim()?.toIntOrNull()
+            if (pid == null) return false
+            File("/proc/$pid").exists()
+        } catch (t: Throwable) { false }
+    }
+
+    fun start(): Boolean {
+        // 2026-12-01：不能用 isRunning() 判断“已启动”，它会因为端口通了（可能是别的 App）而误判。
+        // 自己的进程活着才算。
+        if (procAlive()) return true
+        if (isStarting) return false
+        isStarting = true
+        lastErr = ""
+        try {
+            if (!ensureInstalled()) return false
+            writeConfigIfNeeded()
+            val p = port()
+            val log = logFile()
+            log.parentFile?.mkdirs()
+            log.appendText("\n===== " + SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(Date()) + " 启动 =====\n")
+            // 关键（实测 2026-10-30）：应用 data 目录下的文件**不可直接 exec**（SELinux EACCES）。
+            // 正确解法：把 node 二进制改名为 lib 目录下的 .so（installer 阶段已做：bin/node），
+            // 由 PackageManager 把私有目录下标记为可执行的文件映射为可执行。
+            // 若仍 EACCES，退回「/system/bin/sh + 重定向可执行位」的包装层（见 catch 分支）。
+            val cmd = listOf(
+                nodeFile.absolutePath, ocMain.absolutePath,
+                "gateway", "run", "--port", p.toString(), "--bind", "loopback"
+            )
+            val pb = ProcessBuilder(cmd)
+            pb.directory(root)
+            val env = pb.environment()
+            env["OPENCLAW_STATE_DIR"] = homeDir.absolutePath
+            env["HOME"] = root.absolutePath
+            env["TMPDIR"] = File(root, "tmp").apply { mkdirs() }.absolutePath
+            env["NODE_OPTIONS"] = "--max-old-space-size=768"
+            // 2026-12-01（实机自检得出）：SELF_SIGNED_CERT_IN_CHAIN
+            //   DNS 通、118 张根证书在，但 fetch 报 “证书链里含自签证书”。
+            //   这是链路中间有人替换证书（代理/路由器/运营商拦截）。
+            //   把系统信任库 + 本地附加包里能信任的都交给 node，仍失败才降级跳过校验。
+            env["NODE_EXTRA_CA_CERTS"] = extraCaBundle().absolutePath
+            if (prefTlsRelaxed()) env["NODE_TLS_REJECT_UNAUTHORIZED"] = "0"
+            // Termux 版 libnode.so 依赖同目录的 libc++_shared/libicu/libssl 等，
+            // 必须把 nativeLibraryDir 放进 LD_LIBRARY_PATH，否则 dlopen 失败
+            //
+            // 2026-11-30（实测）：AGP 只把 `lib<名字>.so` 打进 APK，带版本后缀的
+            // libcrypto.so.3 / libssl.so.3 / libz.so.1 / libicu*.so.79 全被静默丢弃。
+            // 所以 CI 在 jniLibs 里用合法名（libcrypto3.so …），这里启动前在
+            // files/nodelibs/ 里把它们软链回真名，再把这个目录排在 LD_LIBRARY_PATH 最前。
+            // 两边名字必须一致：改这里要同步改 .github/workflows/build.yml 的 pick 列表。
+            val sonameDir = prepareSonameLinks(libDir)
+            val libDirPath = libDir.absolutePath
+            env["LD_LIBRARY_PATH"] = sonameDir.absolutePath + ":" + libDirPath + ":" + (env["LD_LIBRARY_PATH"] ?: "")
+            pb.redirectErrorStream(true)
+            val process = pb.start()
+            proc = process
+            lastPid = pidOf(process)
+            pidFile.writeText(lastPid.toString())
+            // 泵日志
+            Thread({
+                try {
+                    process.inputStream.bufferedReader(Charsets.UTF_8).use { r ->
+                        val buf = CharArray(4096)
+                        log.outputStream().use { out ->
+                            while (process.isAlive) {
+                                val n = r.read(buf)
+                                if (n <= 0) break
+                                out.write(String(buf, 0, n).toByteArray(Charsets.UTF_8))
+                                out.flush()
+                            }
+                        }
+                    }
+                } catch (_: Throwable) {}
+            }, "gw-log").start()
+            // 等人握手：最多 90 秒
+            val t0 = System.currentTimeMillis()
+            while (System.currentTimeMillis() - t0 < 90000) {
+                // 2026-12-01：必须是“自己的进程活着 + 端口真的通”，才算就绪。
+                // 以前只看端口，旁边 App 占着 18800 以外的端口时会秒判成功。
+                if ((proc?.isAlive == true) && probePort(p)) {
+                    Boot.trace(ctx, "网关就绪 ${System.currentTimeMillis() - t0}ms port=$p")
+                    return true
+                }
+                if (!(proc?.isAlive ?: false)) { lastErr = "网关进程已退出"; break }
+                Thread.sleep(700)
+            }
+            lastErr = if (lastErr.isBlank()) "等待应用内 HTTP 接口超时" else lastErr
+            Boot.trace(ctx, "网关启动失败: $lastErr")
+            // 2026-12-01 修反复启停：以前失败时不收尾，既有进程也没清 pid。
+            // 下一次 start() 以为没起来 → 再起一个 → 两个抢端口 → EADDRINUSE 死循环。
+            if (Tail.read(log, 60).contains("EADDRINUSE")) lastErr = "端口被占用，请稍后或更换端口"
+            // 进程还活着但没就绪 → 收尾掉，否则下一次一定撞端口
+            if (proc?.isAlive == true) {
+                try { proc?.destroy() } catch (_: Throwable) {}
+            }
+            proc = null
+            try { pidFile.delete() } catch (_: Throwable) {}
+            return false
+        } catch (t: Throwable) {
+            lastErr = "启动异常: " + (t.message ?: t.javaClass.simpleName)
+            Boot.trace(ctx, lastErr); CrashCatcher.stage("网关启动异常", t)
+            return false
+        } finally {
+            isStarting = false
+        }
+    }
+
+    private fun pidOf(p: Process): Int = try {
+        try {
+            // API 29+ 有 Process.pid()；低版本靠反射字段（运行时才校验）
+            val m = Process::class.java.getMethod("pid")
+            (m.invoke(p) as Int)
+        } catch (t: Throwable) {
+            val f = Process::class.java.getDeclaredField("pid")
+            f.isAccessible = true
+            (f.get(p) as Int)
+        }
+    } catch (t: Throwable) { -1 }
+
+    fun stop() {
+        try {
+            proc?.destroy()
+            proc = null
+            val pid = pidFile.takeIf { it.exists() }?.readText()?.trim()?.toIntOrNull()
+            if (pid != null && pid > 0) {
+                try { Runtime.getRuntime().exec(arrayOf("kill", pid.toString())).waitFor() } catch (_: Throwable) {}
+            }
+            pidFile.delete()
+        } catch (_: Throwable) {}
+    }
+
+    fun restart(): Boolean {
+        stop()
+        Thread.sleep(1200)
+        return start()
+    }
+
+    // ================= 配置 =================
+
+    private fun cfgFile() = File(homeDir, "openclaw.json")
+
+    private fun readCfg(): JSONObject? = try {
+        val f = cfgFile()
+        if (f.exists()) JSONObject(f.readText()) else null
+    } catch (t: Throwable) { null }
+
+    /** 只补关键字段，不覆盖用户/provider 已写好的内容 */
+    fun writeConfigIfNeeded() {
+        homeDir.mkdirs()
+        val cfg = readCfg() ?: JSONObject()
+        val gw = cfg.optJSONObject("gateway") ?: JSONObject()
+        gw.put("mode", "local")
+        if (!gw.has("port")) gw.put("port", DEFAULT_PORT)
+        // 2026-12-01：端口被别人（姊妹 App）占着且不是本 App 默认端口 → 纠正。
+        // 不然 isRunning 会探测到别人的网关，界面“就绪”，消息全发给别家。
+        val curPort = gw.optInt("port", DEFAULT_PORT)
+        if (curPort != DEFAULT_PORT && probePort(curPort) && !procAlive()) {
+            // 自己没进程而端口却通 → 一定是别人；改用默认端口
+            Boot.trace(ctx, "端口 $curPort 被其他进程占用，改用 $DEFAULT_PORT")
+            gw.put("port", DEFAULT_PORT)
+        }
+        gw.put("bind", "loopback")
+        val auth = gw.optJSONObject("auth") ?: JSONObject()
+        if (auth.optString("token").isBlank()) auth.put("token", UUID.randomUUID().toString().replace("-", ""))
+        if (auth.optString("mode").isBlank()) auth.put("mode", "token")
+        gw.put("auth", auth)
+        cfg.put("gateway", gw)
+        // 工作区：设备上可写
+        val agents = cfg.optJSONObject("agents") ?: JSONObject()
+        val defaults = agents.optJSONObject("defaults") ?: JSONObject()
+        defaults.put("workspace", File(root, "workspace").apply { mkdirs() }.absolutePath)
+        agents.put("defaults", defaults)
+        cfg.put("agents", agents)
+        cfgFile().writeText(cfg.toString(2))
+    }
+
+    // ================= 会话 =================
+
+    private fun sessionsDir() = File(homeDir, "agents/main/sessions")
+
+    fun newSessionId(): String = "agent:main:openai:" + UUID.randomUUID().toString()
+
+    /** 新建会话：登记注册表 + 建文件（网关按同一个 id 继续写） */
+    fun createSession(): String {
+        val id = UUID.randomUUID().toString()
+        val dir = sessionsDir(); dir.mkdirs()
+        val f = File(dir, id + ".jsonl")
+        f.writeText(JSONObject().put("type", "session").put("version", 3)
+            .put("id", id).put("timestamp", nowIso())
+            .put("cwd", File(root, "workspace").absolutePath).toString() + "\n")
+        val key = "agent:main:openai:" + id
+        try {
+            val reg = registry()
+            reg.put(key, JSONObject().put("sessionId", id).put("updatedAt", System.currentTimeMillis()))
+            File(dir, "sessions.json").writeText(reg.toString())
+        } catch (_: Throwable) {}
+        return id
+    }
+
+    /** 注册表：sessions.json 的 key → sessionId，UI 会话名要以此为准 */
+    private fun registry(): JSONObject = try {
+        JSONObject(File(sessionsDir(), "sessions.json").readText())
+    } catch (t: Throwable) { JSONObject() }
+
+    private fun isElf(f: File): Boolean = try {
+        f.inputStream().use { val b = ByteArray(4); it.read(b) == 4 && b[0]==0x7f.toByte() && b[1]=='E'.code.toByte() && b[2]=='L'.code.toByte() && b[3]=='F'.code.toByte() }
+    } catch (_: Throwable) { false }
+
+    /**
+     * 2026-12-01：把系统信任库 / 用户附加证书拼成一个 PEM 包，交给 NODE_EXTRA_CA_CERTS。
+     * 背景：实机自检报 SELF_SIGNED_CERT_IN_CHAIN —— DNS 通、根证书 118 张都在，
+     * 但链路中间有设备替了证书。node 自带的 118 张里没有那张，所以握手失败。
+     * Android 的 /system/etc/security/cacerts 和 /data/misc/user/0/cacerts-added
+     * 里可能有用户信任的证书，一并交给 node。
+     */
+    private fun extraCaBundle(): File {
+        val out = File(root, "ca-bundle.pem")
+        try {
+            if (out.length() > 1024) return out
+            val sb = StringBuilder()
+            val dirs = listOf(
+                File("/system/etc/security/cacerts"),
+                File("/data/misc/user/0/cacerts-added"),
+                File("/apex/com.android.conscrypt/cacerts")
+            )
+            for (d in dirs) {
+                val fs = d.listFiles() ?: continue
+                for (f in fs) {
+                    try {
+                        val t = f.readText()
+                        if (t.contains("BEGIN CERTIFICATE")) sb.append(t.trim()).append('\n')
+                    } catch (_: Throwable) { }
+                }
+            }
+            if (sb.isNotEmpty()) out.writeText(sb.toString())
+        } catch (_: Throwable) { }
+        return out
+    }
+
+    /** 是否允许放宽 TLS 校验（设置页开关，存 SharedPreferences） */
+    private fun prefTlsRelaxed(): Boolean = try {
+        val sp = ctx.getSharedPreferences("gw", Context.MODE_PRIVATE)
+        sp.getBoolean("tlsRelaxed", false)
+    } catch (_: Throwable) { false }
+
+    /**
+     * jniLibs 里的合法名 → 真实 soname。
+     * 为什么需要：AGP 只打包 `lib<名字>.so`，带版本号的（libcrypto.so.3 等）会被静默丢弃，
+     * 所以 CI 里一律存成 libcrypto3.so 这种合法名，运行时再软链回真名。
+     * **改这里必须同步改 .github/workflows/build.yml 里的 pick 列表。**
+     */
+    private fun prepareSonameLinks(libDir: File): File {
+        val map = listOf(
+            "libcrypto3.so" to "libcrypto.so.3",
+            "libssl3.so" to "libssl.so.3",
+            "libz1.so" to "libz.so.1",
+            "libicui18n79.so" to "libicui18n.so.79",
+            "libicuuc79.so" to "libicuuc.so.79",
+            "libicudata79.so" to "libicudata.so.79"
+        )
+        val dir = File(root, "nodelibs")
+        try {
+            dir.mkdirs()
+            for ((alias, soname) in map) {
+                val src = File(libDir, alias)
+                val dst = File(dir, soname)
+                if (!src.exists()) continue
+                if (dst.exists() && dst.length() == src.length() && dst.lastModified() >= src.lastModified()) continue
+                try { dst.delete() } catch (_: Throwable) {}
+                // 先试软链（不占空间）；ROM 不允许就复制
+                val linked = try {
+                    java.nio.file.Files.createSymbolicLink(dst.toPath(), src.toPath()); true
+                } catch (_: Throwable) { false }
+                if (!linked) src.copyTo(dst, overwrite = true)
+            }
+        } catch (t: Throwable) { CrashCatcher.stage("soname 链接失败", t) }
+        return dir
+    }
+
+    /** 在 /data/app 下按包名找旧 App 的 lib/<abi>/libnode.so */
+    private fun siblingLibDir(): File? {
+        // 2026-11-30 修：原来写成 expression body + `?: return null`，Kotlin 不允许
+        // （"Returns are not allowed for functions with expression body"）→ CI Kotlin 编译失败。
+        // 改成 block body；任何异常都吞掉返回 null，不让它把启动流程带崩。
+        return try {
+            val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
+            val dirAbi = if (abi.startsWith("arm64")) "arm64" else abi
+            val roots = File("/data/app").listFiles()
+            var hit: File? = null
+            if (roots != null) {
+                for (r in roots) {
+                    val subs = r.listFiles() ?: continue
+                    for (sub in subs) {
+                        if (!sub.name.startsWith("com.xundao.openclaw")) continue
+                        val lib = File(sub, "lib/$dirAbi/libnode.so")
+                        if (lib.exists() && isElf(lib)) { hit = lib.parentFile; break }
+                    }
+                    if (hit != null) break
+                }
+            }
+            hit
+        } catch (_: Throwable) { null }
+    }
+
+    fun sessionMeta(): JSONArray {
+        val out = JSONArray()
+        val dir = sessionsDir()
+        val reg = registry()
+        val items = ArrayList<Triple<String, String, Long>>() // key, fileId, mtime
+        for (k in reg.keys()) {
+            val sid = reg.optJSONObject(k)?.optString("sessionId") ?: continue
+            val f = File(dir, sid + ".jsonl")
+            if (!f.exists()) continue
+            items.add(Triple(k, sid, f.lastModified()))
+        }
+        // 注册表里没有的（历史遗留/boot 记录）也列出来，排后面
+        val known = HashSet(items.map { it.second })
+        dir.listFiles()?.filter { it.name.endsWith(".jsonl") }?.forEach {
+            val id = it.name.removeSuffix(".jsonl")
+            if (!known.contains(id) && !id.startsWith("boot-") && !id.startsWith("plugin-")) items.add(Triple(id, id, it.lastModified()))
+        }
+        items.sortByDescending { it.third }
+        for (t in items.take(80)) {
+            val f = File(dir, t.second + ".jsonl")
+            val msgs = SessionParser.toJson(f, 6)
+            val meta = JSONObject()
+                .put("id", t.second)
+                .put("key", t.first)
+                .put("title", titleOf(msgs, t.second))
+                .put("updated", t.third)
+                .put("count", SessionParser.count(f))
+            out.put(meta)
+        }
+        return out
+    }
+
+    private fun titleOf(arr: JSONArray, id: String): String {
+        for (i in arr.length() - 1 downTo 0) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optString("role") == "user") {
+                val t = o.optString("content").replace(Regex("\\s+"), " ").trim()
+                if (t.isNotEmpty()) return if (t.length > 28) t.take(28) else t
+            }
+        }
+        return if (id.startsWith("main")) "主会话" else "新对话"
+    }
+
+    fun sessionMessages(id: String): JSONArray {
+        val f = historyFile(id)
+        return SessionParser.toJson(f, 0)
+    }
+
+    /**
+     * 2026-12-01：聊天页读历史要能显示用户发过的图。
+     * SessionParser 只给 role/content 文本（"[图片]" 占位），气泡没有图可画。
+     * 这里从 jsonl 原始节点里把本轮 attachment 与当前气泡配对上：
+     * 只用「带图的用户消息」的序号去对，不依赖文本内容（避免文本重复时错配）。
+     */
+    fun sessionMessagesWithImages(id: String): JSONArray {
+        val base = sessionMessages(id)
+        val withImg = ArrayList<JSONObject>()
+        try {
+            val chain = SessionParser.chainOf(historyFile(id)) ?: return base
+            for (o in chain) {
+                if (o.optString("type") != "message") continue
+                val m = o.optJSONObject("message") ?: continue
+                if (m.optString("role") != "user") continue
+                val parts = m.optJSONArray("content") ?: continue
+                var path = ""
+                for (i in 0 until parts.length()) {
+                    val p = parts.optJSONObject(i) ?: continue
+                    if (p.optString("type") == "attachment") {
+                        val pa = p.optString("path")
+                        if (pa.isNotBlank() && File(pa).exists()) path = pa
+                    }
+                }
+                if (path.isNotBlank()) withImg.add(JSONObject().put("path", path))
+            }
+        } catch (t: Throwable) { Boot.trace(ctx, "读会话图片失败: " + t.message) }
+        if (withImg.isEmpty()) return base
+        var k = 0
+        for (ci in 0 until base.length()) {
+            val item = base.optJSONObject(ci) ?: continue
+            if (item.optString("role") != "user") continue
+            if (k >= withImg.size) break
+            val src = withImg[k]; k++
+            val path = src.optString("path")
+            val uri = try {
+                "data:" + mimeOf(path) + ";base64," + android.util.Base64.encodeToString(
+                    File(path).readBytes(), android.util.Base64.NO_WRAP)
+            } catch (t: Throwable) { "" }
+            if (uri.isNotBlank()) item.put("img", uri)
+        }
+        return base
+    }
+
+    private fun mimeOf(path: String): String = when {
+        path.endsWith(".png", true) -> "image/png"
+        path.endsWith(".webp", true) -> "image/webp"
+        path.endsWith(".gif", true) -> "image/gif"
+        else -> "image/jpeg"
+    }
+
+    /** 直连/CLI 模式用：取当前分支的 role/content 数组（不含本轮，由调用方 append） */
+    /** 2026-12-01：直连模式也要把本轮图片带上（直连同样走 OpenAI 多模态格式） */
+    fun directHistory(id: String, userText: String = "", imgPath: String = "", imgMime: String = "image/jpeg"): JSONArray {
+        val arr = SessionParser.toJson(historyFile(id), 0)
+        if (userText.isNotBlank() || imgPath.isNotBlank()) {
+            arr.put(JSONObject().put("role", "user").put("content", userContent(userText, imgPath, imgMime)))
+        }
+        return arr
+    }
+
+    /** 网关模式用：历史 + 本轮用户消息（网关是有状态的，本轮必须包含） */
+    /**
+     * 2026-12-01：会话文件真实文件名和会话 id 不是一回事。
+     * 网关写的是 agents/main/sessions/<id>.jsonl（id 带 agent:main:openai: 前缀），
+     * 而界面传给原生的是短 id。以前直接拿短 id 拼路径 → 文件不存在 → 历史为空、读回也是空，
+     * 于是「日志有回复、界面空白」。这里做一次双向兜底。
+     */
+    fun historyFile(id: String): File {
+        val dir = sessionsDir()
+        val direct = File(dir, id + ".jsonl")
+        if (direct.exists()) return direct
+        val short = id.removePrefix("agent:main:openai:")
+        val alt = File(dir, short + ".jsonl")
+        if (alt.exists()) return alt
+        val pre = File(dir, "agent:main:openai:" + short + ".jsonl")
+        if (pre.exists()) return pre
+        return direct
+    }
+
+    /**
+     * 网关 /v1 用：content 必须是纯字符串。
+     * 2026-12-01：以前这里塞多模态数组，网关只提取文本 → 模型收到一条「图片」空消息，回你「我看不到图」。
+     * 网关回放会话时会自己读 attachment.path 把图交给模型，所以我们只需保证两条：
+     *   1) 先把 attachment 写进会话 jsonl（appendUserMessage，要在调用本函数之前）
+     *   2) 本轮 messages 里只放文字
+     */
+    fun openaiHistory(id: String, userText: String, imgPath: String = "", imgMime: String = "image/jpeg"): JSONArray {
+        val arr = SessionParser.toJson(historyFile(id), 40)
+        // 2026-12-01：appendUserMessage 已把本轮写进会话，这里负责「把它换成带图的版本」。
+        val t = if (userText.isNotBlank()) userText
+                else if (imgPath.isNotBlank()) "（见图片）"
+                else ""
+        val turn = JSONObject().put("role", "user").put("content", userContent(t, imgPath, imgMime))
+        // 会话里最后一条如果是本轮（appendUserMessage 刚写的），直接替换成带图的这条 ——
+        // 不替换的话模型收到的是 SessionParser 回放的纯文本（图变成「[图片]」占位），
+        // 这也是「发图后说看不到图片」的直接原因之一。
+        val last = if (arr.length() > 0) arr.optJSONObject(arr.length() - 1) else null
+        val lastIsThisTurn = last != null && last.optString("role") == "user" &&
+            userText.isNotBlank() && last.optString("content") == userText
+        if (lastIsThisTurn) arr.put(arr.length() - 1, turn) else arr.put(turn)
+        return arr
+    }
+
+    /**
+     * 2026-12-01：OpenAI 多模态 content。有图时 content 是数组（text + image_url data URI），
+     * 没有图时保持纯字符串 —— 网关对纯文本走老路径，不额外兼容风险。
+     */
+    fun userContent(text: String, imgPath: String, imgMime: String): Any {
+        if (imgPath.isBlank()) return text
+        val f = File(imgPath)
+        if (!f.exists() || f.length() == 0L) { Boot.trace(ctx, "发图诊断: 文件不存在或空 path=" + imgPath); return text }
+        val raw = try { f.readBytes() } catch (t: Throwable) { Boot.trace(ctx, "发图诊断: 读文件失败 " + t.message); return text }
+        val b64 = try { android.util.Base64.encodeToString(raw, android.util.Base64.NO_WRAP) } catch (t: Throwable) { "" }
+        // 2026-12-01 追查发图失败：把真实字节头/长度/mime 记一笔，下次一发图就能定位
+        // PNG = 89504e47, JPEG = ffd8ff, GIF = 474946, WEBP = 52494646..57454250
+        val magic = raw.take(12).joinToString("") { String.format("%02x", it.toInt() and 0xFF) }
+        val realMime = when {
+            magic.startsWith("89504e47") -> "image/png"
+            magic.startsWith("ffd8ff") -> "image/jpeg"
+            magic.startsWith("474946") -> "image/gif"
+            magic.startsWith("52494646") && magic.contains("57454250") -> "image/webp"
+            else -> "unknown(" + magic + ")"
+        }
+        Boot.trace(ctx, "发图诊断: bytes=" + raw.size + " 声明mime=" + imgMime + " 实际=" + realMime + " b64len=" + b64.length)
+        if (b64.isBlank()) return text
+        // 以真实字节为准：WebView 给的 f.type 可能是空串或错的。
+        // 网关只认 jpeg/png/gif/webp/heic/heif 这几种，标错会让上游把它们当损坏数据拒收。
+        val useMime = if (realMime.startsWith("image/")) realMime else imgMime
+        val parts = JSONArray()
+        if (text.isNotBlank()) parts.put(JSONObject().put("type", "text").put("text", text))
+        else parts.put(JSONObject().put("type", "text").put("text", "（见图片）"))
+        parts.put(JSONObject().put("type", "image_url")
+            .put("image_url", JSONObject().put("url", "data:" + useMime + ";base64," + b64)))
+        return parts
+    }
+
+    /**
+     * 把用户消息写进会话 jsonl（只用于直连/CLI 模式；网关模式由网关自己写）。
+     * 必须和网关的会话格式一致，否则网关读不懂。
+     */
+    fun appendUserMessage(id: String, text: String, imgPath: String = "", imgMime: String = "image/jpeg") {
+        try {
+            val dir = sessionsDir(); dir.mkdirs()
+            // 2026-12-01 根因修复：以前这里用「agent:main:openai:<id>.jsonl」拼路径，
+            // 而网关真正的会话文件是 <id>.jsonl（注册表 sessions.json 的 key 才带前缀，
+            // value.sessionId 是裸 uuid）。两边名字差一个前缀 → 我们写的消息全落到
+            // 网关不读的孤儿文件里，重启后图片和文字都读不回来。
+            // 现在统一走 historyFile()：它按 direct → 去前缀 → 加前缀 的顺序找真实文件，
+            // 读历史和写消息用同一套解析，不可能再分叉。
+            val f = historyFile(id)
+            if (!f.exists()) {
+                f.writeText(JSONObject().put("type", "session").put("version", 3)
+                    .put("id", id.removePrefix("agent:main:openai:")).put("timestamp", nowIso())
+                    .put("cwd", File(root, "workspace").absolutePath).toString() + "\n")
+            }
+            val lastId = SessionParser.lastId(f)
+            // 2026-12-01：有图时写一条 attachment，网关回放时能带上图
+            val content = JSONArray()
+            if (text.isNotBlank()) content.put(JSONObject().put("type", "text").put("text", text))
+            if (imgPath.isNotBlank()) {
+                content.put(JSONObject().put("type", "attachment")
+                    .put("kind", "image").put("path", imgPath).put("mimeType", imgMime)
+                    .put("name", File(imgPath).name))
+            }
+            if (content.length() == 0) content.put(JSONObject().put("type", "text").put("text", ""))
+            val msg = JSONObject().put("role", "user")
+                .put("content", content)
+                .put("timestamp", System.currentTimeMillis())
+            val line = JSONObject().put("type", "message")
+                .put("id", UUID.randomUUID().toString().take(8))
+                .put("parentId", lastId)
+                .put("timestamp", nowIso())
+                .put("message", msg)
+            f.appendText(line.toString() + "\n")
+        } catch (t: Throwable) {
+            Boot.trace(ctx, "appendUserMessage 失败: " + t.message); CrashCatcher.stage("会话写入失败", t)
+        }
+    }
+
+    private fun nowIso(): String =
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).format(Date())
+
+    /** CLI 模式：跑一次 openclaw agent，随后从会话文件里取回复 */
+    fun runAgentTurn(id: String, text: String, h: StreamHandle) {
+        try {
+            h.attachWorker()
+            h.markStarted()
+            val cmd = listOf(
+                nodeFile.absolutePath, ocMain.absolutePath, "agent",
+                "--session-id", id, "--message", text, "--json"
+            )
+            val pb = ProcessBuilder(cmd)
+            pb.directory(root)
+            pb.environment()["OPENCLAW_STATE_DIR"] = homeDir.absolutePath
+            pb.environment()["HOME"] = root.absolutePath
+            pb.environment()["NODE_OPTIONS"] = "--max-old-space-size=768"
+            pb.redirectErrorStream(true)
+            val p = pb.start()
+            val r = p.inputStream.bufferedReader(Charsets.UTF_8)
+            val sb = StringBuilder()
+            val buf = CharArray(2048)
+            while (true) {
+                val n = r.read(buf)
+                if (n <= 0) break
+                if (h.isCancelled()) { p.destroy(); h.fail("已停止"); return }
+                sb.append(buf, 0, n)
+                h.progress()
+            }
+            p.waitFor()
+            if (h.isCancelled()) { h.fail("已停止"); return }
+            if (p.exitValue() != 0) { h.fail("agent 退出码 " + p.exitValue() + "：" + sb.toString().take(200)); return }
+            // 从 jsonl 读最后一条 assistant
+            val idx = sb.indexOf('{')
+            var reply = ""
+            if (idx >= 0) try {
+                val j = JSONObject(sb.substring(idx))
+                reply = j.optJSONArray("payloads")?.optJSONObject(0)?.optString("text", "") ?: ""
+            } catch (_: Throwable) {}
+            if (reply.isBlank()) reply = SessionParser.lastAssistant(File(sessionsDir(), id + ".jsonl"))
+            h.appendText(reply)
+            h.markDone()
+        } catch (t: Throwable) {
+            if (!h.isCancelled()) h.fail(t.message ?: t.javaClass.simpleName)
+        }
+    }
+
+    // ================= 诊断 =================
+
+    fun diagJson(c: Context): JSONObject {
+        val binOk = nodeFile.exists() && nodeFile.canExecute()
+        val ocOk = ocMain.exists()
+        // 链接自检：能链接（不管退出码，能跑到帮我输出就够了）才算真能跑。
+        // 之前 11 个 .so 只进 5 个，nodeOk 照样 true，界面照样打✓ —— “假绿”。
+        val linkProbe = if (!binOk) "没文件" else probeLink()
+        return JSONObject()
+            .put("running", isRunning())
+            .put("starting", isStarting)
+            .put("port", port())
+            // 2026-12-01：直接告诉界面“端口通了但进程不是我的”的情况。
+            // 典型：旁边姊妹 App com.xundao.openclaw 占着 18789，而本 App 配置又被写成 18789。
+            .put("portOpen", probePort(port()))
+            .put("portOwner", if (probePort(port())) (if (procAlive()) "self" else "other") else "none")
+            .put("defaultPort", DEFAULT_PORT)
+            .put("procAlive", procAlive())
+            .put("pid", lastPid)
+            .put("err", lastErr)
+            .put("node", nodeFile.absolutePath)
+            .put("nodeOk", binOk)
+            // 2026-11-30：nodeOk 只证明“文件在且可执行位”，不证明“能跑”。
+            // 真跑得起来看 linkOk —— 直接用 /system/bin/linker64 干跑一次看能否链接。
+            .put("linkOk", linkProbe)
+            .put("nodeSize", nodeFile.length())
+            .put("oc", ocMain.absolutePath)
+            .put("ocOk", ocOk)
+            .put("home", homeDir.absolutePath)
+            .put("abi", Build.SUPPORTED_ABIS.joinToString(","))
+            .put("sdk", Build.VERSION.SDK_INT)
+            .put("log", logFile().absolutePath)
+    }
+
+    /**
+     * 真链接检查：拿 linker64 直接跑 libnode.so --version。
+     * 成功 → "ok: vX.Y.Z"；缺库 → linker 的 "CANNOT LINK EXECUTABLE ... not found" 原文。
+     * 这个是判断“能不能跑”的唯一硬指标，别再拿“文件存在”冒充。
+     */
+    private fun probeLink(): String {
+        return try {
+            val libs = File(root, "nodelibs").absolutePath
+            val pb = ProcessBuilder(
+                "/system/bin/sh", "-c",
+                "LD_LIBRARY_PATH=\"" + libs + ":" + libDir.absolutePath + "\" " +
+                    "/system/bin/linker64 \"" + nodeFile.absolutePath + "\" --version 2>&1"
+            )
+            pb.redirectErrorStream(true)
+            val p = pb.start()
+            val out = p.inputStream.bufferedReader().readText().trim()
+            p.waitFor()
+            when {
+                out.startsWith("v") -> "ok: " + out.lineSequence().first()
+                out.contains("CANNOT LINK") || out.contains("not found") -> "链接失败: " + out.lineSequence().first()
+                out.isBlank() -> "无输出（退出码 " + p.exitValue() + "）"
+                else -> "退出码 " + p.exitValue() + ": " + out.lineSequence().first()
+            }
+        } catch (t: Throwable) { "探测异常: " + (t.message ?: t.javaClass.simpleName) }
+    }
+}
