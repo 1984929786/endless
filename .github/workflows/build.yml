@@ -288,6 +288,12 @@ jobs:
           #     这里测它能不能被剥成过程行。
           node ci/test_steps.js
 
+          # 4h) 网关配置完整性测（2026-12-02）
+          #     道友问「为什么寻道能做的它做不到」。根因：App 的 writeConfigIfNeeded()
+          #     只写了 workspace，没写 tools.profile=coding 和模型白名单 → agent 手上没 exec。
+          #     这里把配置字段锁成断言，以后误删会红。
+          node ci/test_gateway_cfg.js
+
           # 5) 最终产物校验：APK 里 lib/arm64-v8a/ 必须真有 11 个 .so。
           #    这一步就是“能用”与“看着构建成功”的分界线 —— 打包完直接查 APK 索引。
           #    （打包后查，见下面的构建步骤）

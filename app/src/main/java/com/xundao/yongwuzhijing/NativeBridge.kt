@@ -61,12 +61,57 @@ class NativeBridge(private val context: Context) {
                 "retrieve" -> retrieve(action, args)
                 "kb" -> kb(action, args)
                 "search" -> search(action, args)
+                "launch" -> launch(action, args, context)
                 else -> err("未知域: " + domain)
             }
         } catch (t: Throwable) {
             err(t.javaClass.simpleName + ": " + (t.message ?: ""))
         }
         return out
+    }
+
+    // ================= launch =================
+    //
+    // 2026-12-02（道友：“为什么你能做它做不到”）：
+    // 网关 agent 在 App 进程里跑，**没有能力拉起别的 App**（exec 被华为 ROM 拒，已记 F39）。
+    // 所以“播放某首歌”这类需求，模型再聪明也只能说“你手动打开”。
+    // 这里给前端一个直接的 intent 通道，UI 侧可以一键跳转。
+    //
+    // 注意：这是 **App 自己发 intent**，用的是 App 的 uid，不是网关子进程。
+    // 只开放"打开某个包"和"搜一个 query"两种，不做任意 intent —— 任意 intent 等于后门。
+    private fun launch(action: String, a: JSONObject, ctx: android.content.Context): String = when (action) {
+        "app" -> {
+            val pkg = a.optString("pkg").trim()
+            if (pkg.isBlank()) return err("缺少 pkg")
+            try {
+                val it = ctx.packageManager.getLaunchIntentForPackage(pkg)
+                    ?: return err("未安装或无可启动入口: " + pkg)
+                it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (a.has("q") && a.optString("q").isNotBlank()) {
+                    // 部分播放器/浏览器认 ACTION_SEARCH
+                    it.action = android.content.Intent.ACTION_SEARCH
+                    it.putExtra(android.app.SearchManager.QUERY, a.optString("q"))
+                }
+                ctx.startActivity(it)
+                ok(JSONObject().put("opened", pkg))
+            } catch (t: Throwable) {
+                err("拉起失败: " + t.javaClass.simpleName)
+            }
+        }
+        "installed" -> {
+            // 给模型/前端查“手机上到底装了什么播放器”
+            val want = a.optString("match")
+            val pm = ctx.packageManager
+            val list = JSONArray()
+            pm.getInstalledApplications(0).forEach { ai ->
+                val n = pm.getApplicationLabel(ai).toString()
+                if (want.isBlank() || ai.packageName.contains(want, true) || n.contains(want, true)) {
+                    list.put(JSONObject().put("pkg", ai.packageName).put("label", n))
+                }
+            }
+            ok(JSONObject().put("items", list))
+        }
+        else -> err("未知 launch 动作: " + action)
     }
 
     // ================= search =================

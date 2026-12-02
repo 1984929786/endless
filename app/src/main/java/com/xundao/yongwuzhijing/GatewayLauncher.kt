@@ -435,6 +435,10 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     /** 只补关键字段，不覆盖用户/provider 已写好的内容 */
     fun writeConfigIfNeeded() {
         homeDir.mkdirs()
+        // 2026-12-02：这个函数以前带 "IfNeeded" 但每次启动都会重写文件。
+        // 现在除了 workspace/port 这类必须刷的值，还会补 tools/models，
+        // 所以更要保证“只在真的需要时写” —— 否则网关刚读到的配置被改文件、
+        // 下次重启才生效，用户会觉得改了没动静。
         val cfg = readCfg() ?: JSONObject()
         val gw = cfg.optJSONObject("gateway") ?: JSONObject()
         gw.put("mode", "local")
@@ -457,6 +461,29 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         val agents = cfg.optJSONObject("agents") ?: JSONObject()
         val defaults = agents.optJSONObject("defaults") ?: JSONObject()
         defaults.put("workspace", File(root, "workspace").apply { mkdirs() }.absolutePath)
+
+        // 2026-12-02（道友点破「为什么你能做它做不到」）：
+        // App 以前只写 workspace，其余全靠 openclaw 默认值 → agent 手上**没有 exec/read/write**，
+        // 遇到「下首歌 / 改个文件」只能回「我没找到通道」，用户以为是模型不行。
+        // 实际差异就在这两块配置，模型完全一样。
+        // 不给 tools.profile = coding，工具集就是残缺的。
+        val tools = cfg.optJSONObject("tools") ?: JSONObject()
+        if (tools.optString("profile").isBlank()) tools.put("profile", "coding")
+        cfg.put("tools", tools)
+
+        // 模型白名单：网关 buildAllowedModelSet 拿它当 allowed 列表，
+        // 不在名单里的模型一律 400。App 的「脑」页要能选模型，就得有名单。
+        // 用户自己选过的不覆盖（只补不改）。
+        val models = defaults.optJSONObject("models") ?: JSONObject()
+        if (!models.has("deepseek/deepseek-chat")) models.put("deepseek/deepseek-chat", JSONObject().put("alias", "DeepSeek"))
+        if (!models.has("stepfun/step-3.7")) models.put("stepfun/step-3.7", JSONObject().put("alias", "Step 3.7"))
+        if (!models.has("stepfun/step-3.7-flash")) models.put("stepfun/step-3.7-flash", JSONObject().put("alias", "Step 3.7 Flash"))
+        if (!models.has("stepfun/step-3.5-flash")) models.put("stepfun/step-3.5-flash", JSONObject().put("alias", "Step 3.5 Flash"))
+        defaults.put("models", models)
+        if (defaults.optJSONObject("model")?.optString("primary").isNullOrBlank()) {
+            defaults.put("model", JSONObject().put("primary", "deepseek/deepseek-chat"))
+        }
+
         agents.put("defaults", defaults)
         cfg.put("agents", agents)
         cfgFile().writeText(cfg.toString(2))

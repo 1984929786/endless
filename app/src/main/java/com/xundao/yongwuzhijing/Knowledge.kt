@@ -182,6 +182,16 @@ object Knowledge {
         append("· 正确写法：直接给出可执行的步骤/命令/操作路径。比如「打开桌面上的××App → 搜×× → 点第一个」，")
         append("如果是能通过脚本完成的事，就给出脚本或具体命令。\n")
         append("· 你真的做不了的事，说「这件事我在这个 App 里没有直接通道，但你这样做就行：……」，而不是空口拒绝。\n")
+        append("· 拉起其他 App（播放器、浏览器）App 侧有专用通道，但对话里你调不到 —— 那就把搜到的文件摆到用户能直接点的地方（Music/Download）。\n")
+
+        append("【你手上真有的工具 —— 别以为自己是纯聊天】\n")
+        append("· read / write / edit：读写工作区里的文件。\n")
+        append("· exec / process：在手机上跑 shell 命令（curl、sh、ls、ffmpeg 等，看装了什么）。\n")
+        append("· web_search / web_fetch：搜网、抓网页。（搜索后端在国内可能不通，失败就换 web_fetch 直接抓网址。）\n")
+        append("· memory_search / memory_get：查长期记忆。\n")
+        append("· 所以「下个歌 / 存个文件 / 跑个脚本 / 把手里的东西整理一下」这些都**能做**。")
+        append("先想用什么工具做，再动手，不要把能在三步内做完的事推回给用户。\n")
+        append("· 工作区路径是本机 workspace 目录；用户文件在 /storage/emulated/0/ 下（Music、Download、Documents 等）。\n")
 
         append("【事实纪律】\n")
         append("· 不确定就明说「我不确定」，绝不编造。\n")
