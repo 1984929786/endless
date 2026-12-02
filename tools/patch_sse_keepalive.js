@@ -119,11 +119,21 @@ const B_TOOL_ANCHOR_NEW = `\t\t\t\twroteRole = true;
 \t\t}
 \t\tif (evt.stream === "tool") {
 \t\t\tif (!toolProgressEnabled) return;
-\t\t\t// 只报 start：update 太密（每个 partial 结果都来一次），会把界面刷爆
-\t\t\tif (evt.data?.phase !== "start") return;
+\t\t\t// 2026-12-03：不再往正文里塞中文句子，改发结构化标记。
+\t\t\t// App 侧解析后渲染成工具卡片（像 Control UI 的「⚡ 1 tool exec」）。
+\t\t\t// 老客户端不认识标记 → 纯文本显示，不影响可用。
+\t\t\t// update 太密（每个 partial 结果都来一次），只报 start / end。
+\t\t\tconst tph = evt.data?.phase;
 \t\t\tconst tn = typeof evt.data?.name === "string" ? evt.data.name : "";
 \t\t\tif (!tn || tn === "webchat_deliver") return;
-\t\t\temitProgress("（正在执行：" + tn + "）\\n");
+\t\t\tif (tph === "start") {
+\t\t\t\temitProgress("<<WZJ:tool|" + tn + ">>");
+\t\t\t\treturn;
+\t\t\t}
+\t\t\tif (tph === "end" || tph === "error" || tph === "done") {
+\t\t\t\temitProgress("<<WZJ:tool_done|" + tn + ">>");
+\t\t\t\treturn;
+\t\t\t}
 \t\t\treturn;
 \t\t}
 \t\tif (evt.stream === "lifecycle") {
@@ -212,14 +222,15 @@ const C_NL_OLD = `\t\tif (evt.stream === "assistant") {
 `;
 
 const C_NL_NEW = `\t\tif (evt.stream === "assistant") {
-\t\t\t// 真模型文字到了：进度行先换行收尾，不跟正文粘成一行
+\t\t\t// 2026-12-03：真正文到了，发一个「切到正文」标记。
+\t\t\t// 不再写换行——换成结构化切分，App 从这里开始把后续当正文渲染。
 \t\t\tif (lastProgressText) {
 \t\t\t\tlastProgressText = "";
 \t\t\t\ttry {
 \t\t\t\t\tres.write(
 \t\t\t\t\t\t"sse: " +
 \t\t\t\t\t\t\tJSON.stringify({
-\t\t\t\t\t\t\t\tchoices: [{ delta: { content: "\\n" }, index: 0 }]
+\t\t\t\t\t\t\t\tchoices: [{ delta: { content: "<<WZJ:text>>" }, index: 0 }]
 \t\t\t\t\t\t\t}) +
 \t\t\t\t\t\t\t"\\n\\n"
 \t\t\t\t\t);
@@ -289,9 +300,11 @@ const ASSERTS = [
   ['保活定时器', (s) => s.includes('keepAliveTimer = setInterval(')],
   ['保活间隔可配', (s) => s.includes('OPENCLAW_SSE_KEEPALIVE_MS')],
   ['工具进度可关', (s) => s.includes('OPENCLAW_SSE_TOOL_PROGRESS')],
-  ['tool start 才报', (s) => s.includes('evt.data?.phase !== "start"')],
-  ['进度行文案', (s) => s.includes('（正在执行：')],
-  ['正文前换行收尾', (s) => s.includes('lastProgressText')],
+  ['tool 只报始末两相', (s) => s.includes('tph === "start"') && s.includes('tph === "end"')],
+  ['工具开始标记', (s) => s.includes('<<WZJ:tool|')],
+  ['工具结束标记', (s) => s.includes('<<WZJ:tool_done|')],
+  ['正文切分标记', (s) => s.includes('<<WZJ:text>>')],
+  ['进度状态有载体', (s) => s.includes('lastProgressText')],
   ['结束清理定时器', (s) => s.includes('stopKeepAlive();')],
 ];
 

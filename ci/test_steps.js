@@ -61,5 +61,28 @@ chk('没有过程行时正文不变', S.split('纯文本回复').text === '纯�
 r = S.split('A\n（正在执行：x）\n\n\nB');
 chk('剥行后空行不超过 2 个', !/\n{3,}/.test(r.text), r.text);
 
+// ---- 2026-12-03 结构化标记 ----
+r = S.split('<<WZJ:tool|exec>>');
+chk('开始标记 → 1 条工具行', r.steps.length === 1 && r.steps[0].name === 'exec', r);
+chk('开始标记 → 未完成', r.steps[0].done === false && r.steps[0].tool === true, r);
+chk('开始标记 → 正文不残留', r.text.indexOf('WZJ') < 0, r.text);
+
+r = S.split('<<WZJ:tool|exec>><<WZJ:tool_done|exec>>');
+chk('始末标记合并为一条', r.steps.length === 1 && r.steps[0].done === true, r);
+
+r = S.split('<<WZJ:tool|exec>><<WZJ:tool_done|exec>><<WZJ:tool|write>>');
+chk('两个工具 → 2 条', r.steps.length === 2 && r.steps[1].name === 'write', r);
+chk('一完成一未完成', r.steps[0].done === true && r.steps[1].done === false, r);
+
+r = S.split('<<WZJ:tool|exec>><<WZJ:tool_done|exec>><<WZJ:text>>这是正文');
+chk('正文标记后内容保留', r.text.indexOf('这是正文') >= 0, r.text);
+chk('正文不含标记', r.text.indexOf('<<WZJ') < 0, r.text);
+
+r = S.split('<<WZJ:to');
+chk('半截标记不被吞掉', r.text.length > 0, r.text);
+
+r = S.split('a << b 且 c >> d');
+chk('普通尖括号不误伤', r.text.indexOf('a << b') >= 0, r.text);
+
 console.log('---- ' + pass + ' pass / ' + fail + ' fail ----');
 process.exit(fail ? 1 : 0);
