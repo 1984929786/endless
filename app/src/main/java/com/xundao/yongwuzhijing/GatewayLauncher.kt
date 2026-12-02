@@ -527,6 +527,15 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         }
         tools.put("allow", allow)
 
+        // 2026-12-02（修道点破「真正代码级进化」）：源码地址必须亲自告诉它，
+        // 不能让它去搜 —— 它也搜不准。
+        // 但**只到“改 + 推 + 编译”为止，安装必须用户点**。
+        val evoCfg = tools.optJSONObject("evolution") ?: JSONObject()
+        evoCfg.put("repo", "1984929786/endless")
+        evoCfg.put("branch", "main")
+        evoCfg.put("installRequiresUser", true)
+        tools.put("evolution", evoCfg)
+
         // 2026-12-02：exec 审批两层中的**第一层**（docs/tools/exec-approvals.md）。
         // 第二层是 exec-approvals.json（见 writeExecApprovals）。
         // 两层都写 full/off，exec 才会真正执行 —— 否则一律等到 60s 看门狗断掉。

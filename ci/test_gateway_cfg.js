@@ -87,6 +87,8 @@ chk('新装版本会强制重启网关（config.stamp 判据）',
 chk('经验本骨架 LESSONS.md', /LESSONS\.md/.test(gl) && /fun seedLessons/.test(gl));
 chk('提示词含进化机制节', /进化机制/.test(kn) && /LESSONS\.md/.test(kn));
 
+chk('进化机制提示词含仓库地址与「安装只能用户点」', /1984929786\/endless/.test(kn) && /只能用户自己点/.test(kn));
+
 // ===== exec 审批两层（2026-12-02：不写就是每拿 60s 超时） =====
 chk('配置层写了 tools.exec.security = full', /execCfg\.put\("security",\s*"full"\)/.test(gl));
 chk('配置层写了 tools.exec.ask = off', /execCfg\.put\("ask",\s*"off"\)/.test(gl));
