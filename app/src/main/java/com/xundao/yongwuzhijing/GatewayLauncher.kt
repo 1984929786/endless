@@ -282,6 +282,27 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         code in 200..499
     } catch (t: Throwable) { false }
 
+    /**
+     * 2026-12-02：这个端口上跑的到底是不是**我自己**的网关？
+     *
+     * 为什么需要：probePort 只回答「有人听」，分不出是谁。
+     * v1726 就是靠 probePort 把自己的网关当成“别人占着”，把端口改成了 18800。
+     * 判据：拿到 /v1/models 之类的响应头，比对自己配置里的 token。
+     * 拿不准一律返回 false —— 宁可不动端口，也不能把自己的网关当成别人。
+     */
+    fun probeOwnGateway(p: Int): Boolean = try {
+        val tk = token()
+        if (tk.isEmpty()) return false
+        val c = URL("http://127.0.0.1:$p/v1/models").openConnection() as HttpURLConnection
+        c.connectTimeout = 1200; c.readTimeout = 1200
+        c.requestMethod = "GET"
+        c.setRequestProperty("Authorization", "Bearer " + tk)
+        c.setRequestProperty("x-openclaw-api-key", tk)
+        val ok = c.responseCode in 200..299
+        try { c.disconnect() } catch (_: Throwable) {}
+        ok
+    } catch (t: Throwable) { false }
+
     fun procAlive(): Boolean {
         val p = proc ?: return readPidAlive()
         return try { p.isAlive } catch (t: Throwable) { false }
@@ -487,9 +508,16 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         if (!gw.has("port")) gw.put("port", DEFAULT_PORT)
         // 2026-12-01：端口被别人（姊妹 App）占着且不是本 App 默认端口 → 纠正。
         // 不然 isRunning 会探测到别人的网关，界面“就绪”，消息全发给别家。
+        //
+        // 2026-12-02 血的教训（v1726 装机后网关“未运行”、界面报 Failed to connect 18800）：
+        // 这个探测的判据是「有人连得上」，它**分不出那是谁**。
+        // 而 writeConfigIfNeeded() 被提到了 procAlive() 之前，
+        // 那一刻自己网关正在监听 18789 但 procAlive 还没更新 → 两个条件刚好同时成立 →
+        // 把自己的端口当成别人的占着，改成了 18800，然后按 18800 去连一个实际在 18789 的网关。
+        // 修法：探到端口通时，先确认它是不是自己人；拿不准就不动。
         val curPort = gw.optInt("port", DEFAULT_PORT)
-        if (curPort != DEFAULT_PORT && probePort(curPort) && !procAlive()) {
-            // 自己没进程而端口却通 → 一定是别人；改用默认端口
+        if (curPort != DEFAULT_PORT && !procAlive() && probePort(curPort) && !probeOwnGateway(curPort)) {
+            // 自己没进程、端口却通、且验明不是自己的网关 → 那才是别人；改用默认端口
             Boot.trace(ctx, "端口 $curPort 被其他进程占用，改用 $DEFAULT_PORT")
             gw.put("port", DEFAULT_PORT)
         }
