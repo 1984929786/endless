@@ -28,7 +28,11 @@
     streamId: null,
     gw: { running: false, starting: false, port: 0, runningSeen: false },
     brain: { id: '', name: '', model: '', cap: '' },
-    strategy: 'auto'
+    strategy: 'auto',
+    // 2026-12-02：联网检索默认开（按钮已移除，用户在设置里可以关）。
+    web: true,
+    // 检索来源默认隐藏；调试时可临时置 true 查看
+    showSearch: false
   };
 
   var listeners = {};

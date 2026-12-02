@@ -40,9 +40,14 @@ input,textarea{font:inherit;color:var(--text)}
    根因（两次都栽在这）：我新加的 .row 与「设置页」里的 .row 选择器撞名，
    后定义的 .row{flex-direction:column} 把消息行的方向压成了纵向 → 头像、气泡上下叠，气泡只剩头像宽。
    现在改名 .mline，名字唯一。 */
-.mline{display:flex;margin-bottom:14px;width:100%}
+.mline{display:flex;margin-bottom:14px;width:100%;max-width:100%;overflow:hidden}
+/* 2026-12-02：整行不许超过屏幕宽。以前只有 .msg 设了 max-width:100%，
+   但 .msg 里还有 30px 头像 + 8px gap，气泡的 78% 是按 .msg 算的 →
+   实际右边界超出容器。改成拿掉百分比，让 .bd 自己占剩余宽度。 */
 .mline>.msg{flex:0 1 auto;min-width:0;justify-content:flex-start;max-width:100%}
-.msg{display:flex;gap:8px;align-items:flex-start;animation:fadeUp .2s ease;margin-bottom:0}
+/* 2026-12-02：气泡宽度上限改由 .bd 承担（.bd 宽度 = 容器 - 头像 - gap），
+   这样 78% 是真实屏幕占比，不是「头像后剩余空间的 78%」。 */
+.msg{display:flex;gap:8px;align-items:flex-start;animation:fadeUp .2s ease;margin-bottom:0;min-width:0;max-width:100%}
 .msg.user{flex-direction:row-reverse;justify-content:flex-start}
 /* 2026-12-01：整行靠右 —— .mline 是 flex 行，不推右边，头像就永远停在左边 */
 .mline.userline{justify-content:flex-end}
@@ -51,18 +56,19 @@ input,textarea{font:inherit;color:var(--text)}
    以前 .bd 写 flex:0 0 auto 还好，但外层 .mline>.msg{flex:0 1 auto;min-width:0} 允许收缩，
    一路把 .bub 压到「一个字宽」→ 逐字竖排。
    治法：这条链上每一层都禁止收缩到内容以下，并显式给宽度上限。 */
-.bd{display:flex;flex-direction:column;flex:0 0 auto;min-width:auto;width:auto}
+.bd{display:flex;flex-direction:column;flex:0 1 auto;min-width:0;max-width:100%}
 .msg.user .bd{align-items:flex-end}
 .av{width:30px;height:30px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;justify-content:center;
   font-size:14px;border:1px solid rgba(108,140,255,.25);background:linear-gradient(135deg,#2b3a6b,#1b2340)}
 .msg.agent .av{border-color:rgba(205,127,50,.3);background:linear-gradient(135deg,var(--bronze-dim),var(--dark))}
 .msg.user .av{background:linear-gradient(135deg,rgba(205,127,50,.9),var(--bronze-dim));border-color:rgba(205,127,50,.5);color:#fff;font-weight:600}
-.bub{width:fit-content;max-width:78%;flex:0 0 auto;padding:9px 13px;border-radius:14px;background:var(--card);border:1px solid rgba(255,255,255,.05);
-  white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere;font-size:14.5px;line-height:1.6;text-align:left;
-  /* 竖排防线：fit-content 按内容取宽；min-width:min-content 挡住"被压成一个字宽"；
-     flex:none 让它不参与任何收缩计算。 */
-  flex:0 0 auto;
-  min-width:min-content;
+.bub{width:fit-content;max-width:100%;flex:0 1 auto;padding:9px 13px;border-radius:14px;background:var(--card);border:1px solid rgba(255,255,255,.05);
+  white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;font-size:14.5px;line-height:1.6;text-align:left;
+  /* 2026-12-02：竖排防线原来靠「最小宽度 = 内容最小宽」，但长英文/代码行会把气泡顶出屏幕。
+     现在改由 .bd 的 flex:0 1 auto + min-width:0 负责不收缩，
+     气泡用 width:fit-content + max-width:100% + overflow-wrap:anywhere 即可：
+     短内容按内容宽，长单词强制断行，永不溢出。 */
+  min-width:0;
   align-self:flex-start;}
 .msg.agent>.bub,.msg.agent>div>.bub{border-top-left-radius:4px}
 .msg.user .bub{align-self:flex-end;text-align:left}

@@ -229,7 +229,26 @@ class NativeBridge(private val context: Context) {
                 }
             } catch (t: Throwable) { err("视频处理失败: " + (t.message ?: t.javaClass.simpleName)) }
         }
-        "send" -> { val r = ok(beginChat(a)); r }
+        "send" -> ok(beginChat(a))
+        // 2026-12-02 卡顿根因：以前 "send" 里同步跑 beginChat，其中包含搜索
+        // （bing→百度→sogou，每个都要联网，最坏 3~5 秒）和 gateway.status 等。
+        // 这些都跑在 WebView 的 JS 调用线程上 → 点发送后界面直接冻住。
+        // 改成：先把句柄建好、立刻返回 id，搜索+发起请求全丢到后台线程。
+        // 界面拿到 id 就能上屏气泡、开始轮询，不会卡死。
+        "sendAsync" -> {
+            val hid = "s" + System.nanoTime().toString(36)
+            val h = StreamHandle(hid, a.optString("sessionId").ifBlank { gw.newSessionId() })
+            cache["stream:" + hid] = h
+            val args = JSONObject(a.toString())
+            pool.execute {
+                try {
+                    beginChat(args, h)
+                } catch (t: Throwable) {
+                    h.fail("发送失败: " + (t.message ?: t.javaClass.simpleName))
+                }
+            }
+            ok(JSONObject().put("ok", true).put("id", hid).put("sessionId", h.sessionId))
+        }
         "streamRead" -> {
             val id = a.optString("id")
             val h = cache["stream:" + id] as? StreamHandle
@@ -255,8 +274,21 @@ class NativeBridge(private val context: Context) {
      *  - gateway_stream：网关 /v1/chat/completions（会话原生，无推理中间态）
      *  - gateway_cli：SDK 型提供商（Anthropic/GLM/混元…），走 openclaw agent，轮询 jsonl
      */
+    /**
+     * 2026-12-02：beginChat 重构成「可先建句柄、后填内容」。
+     * 无 h 参数时保持老行为（自建句柄），供其他地方直接调。
+     */
     private fun beginChat(a: JSONObject): JSONObject {
         val sessionId = a.optString("sessionId").ifBlank { gw.newSessionId() }
+        return beginChat(a, StreamHandle("s" + System.nanoTime().toString(36), sessionId))
+    }
+
+    /**
+     * h 由调用方预先建好并已放进 cache（sendAsync 就是这么做的），
+     * 这样界面能先拿到 id 上屏，搜索/联网在后台跑，不阻塞 UI 线程。
+     */
+    private fun beginChat(a: JSONObject, h: StreamHandle): JSONObject {
+        val sessionId = h.sessionId
         val text = a.optString("text").trim()
         // 2026-12-01：本轮图片（本地绝对路径）。有图时文本可为空。
         val imgPath = a.optString("image").trim()
@@ -289,9 +321,8 @@ class NativeBridge(private val context: Context) {
                 Boot.trace(context, "本地搜索失败: " + (t.message ?: t.javaClass.simpleName))
             }
         }
-        val hid = "s" + System.nanoTime().toString(36)
-        val h = StreamHandle(hid, sessionId)
-        cache["stream:" + hid] = h
+        // 2026-12-02：句柄由 sendAsync 预先建好（已入 cache），这里不再重复创建
+        val hid = h.id
         val strategy: String
         when (mode) {
             "direct" -> {

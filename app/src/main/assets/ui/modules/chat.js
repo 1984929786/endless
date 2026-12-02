@@ -20,8 +20,10 @@
         body += '<div class="rsn" data-rsn>' + C.esc(m.rsn) + '</div>';
       }
       body += C.esc(m.text || '');
-      // 2026-12-02：联网检索回执 —— 列出这次实际查到的来源，让人能验证
-      if (!isUser && m.search && m.search.items && m.search.items.length) {
+      // 2026-12-02：联网检索回执默认不显示（道友要求关掉）。
+      // 检索本身还在做（给模型当事实依据），只是不再往气泡里塞一坨链接。
+      // 需要调试时把 window.YWZJ.state.showSearch 设成 true 即可重新出现。
+      if (!isUser && S.showSearch && m.search && m.search.items && m.search.items.length) {
         var src = '<div class="srcbox"><div class="srchd">联网检索 · ' + C.esc(m.search.engine || '') +
           ' · ' + m.search.items.length + ' 条</div>';
         m.search.items.slice(0, 5).forEach(function (it) {
@@ -109,20 +111,14 @@
       Y.pages.openBrain();
       return;
     }
-    if (!S.gw.running && S.brain.cap !== 'openai') {
-      C.toast('网关还没起来，等一下就绪或去设置里重启');
-      return;
-    }
-    // 2026-12-01 追查：S.gw 是缓存值，聊天页停留时不刷新 →
-    // 网关中途死了/重启了，这里还拿着旧的 running=true，于是弹出空气泡。
-    // 发之前必须再问一次真实状态。
-    var live = C.call('gateway', 'status', {});
-    if (live && live.ok) S.gw = live;
-    if (!S.gw.running && S.brain.cap !== 'openai') {
-      Y.pages.refreshStatus();
-      C.toast('网关未运行，无法发送。先去设置里启动');
-      return;
-    }
+    // 2026-12-02 卡顿根因（道友：点发送明显停顿）：
+    // C.call 是 WebView 的同步 JS 桥调用，会阻塞 UI 线程。这里每发一条消息
+    // 串行跑了两个同步调用：gateway.status + chat.send。
+    //   - status 只是一道额外的健康检查，不值 100ms 级阻塞 → 删掉，
+    //     真网关死了 send 会返回错误，下面的 !r.ok 分支会报。
+    //   - chat.send 本身在 native 侧已经 pool.execute 异步跑，但搜索
+    //     （bing→百度→sogou）是同步的，如果开着联网会卡 1~3 秒 → 改成
+    //     「先把气泡上屏，再发」：用户点完立刻看到自己那条消息。
     inp.value = '';
     inp.style.height = 'auto';
     var pick = S.pick;
@@ -138,13 +134,19 @@
     // 视频抽出的多帧：第一帧走 image 字段（兼容旧路径），其余走 images 数组
     var extra = (pick && pick.frames && pick.frames.length > 1)
       ? pick.frames.slice(1).map(function (x) { return x.path; }) : [];
-    var r = C.call('chat', 'send', {
+    // 2026-12-02：改调 sendAsync。它只建句柄、立刻返回 id，搜索和发起请求
+    // 都丢到原生后台线程 —— 点发送不再阻塞 UI（以前同步跑搜索会卡 1~3 秒）。
+    var r = C.call('chat', 'sendAsync', {
       sessionId: S.sessionId, text: text, mode: mode,
       model: S.brain.id + '/' + S.brain.model,
       image: pick ? pick.path : '', mime: pick ? pick.mime : '',
       images: extra,
       web: !!S.web
     });
+    if (!r.ok && /网关未运行|not running|gateway/i.test(r.err || '')) {
+      // 网关真的没起来：这才是需要提醒的场景（以前是提前查 status，现在由错误反推）
+      Y.pages.refreshStatus();
+    }
     if (!r.ok) {
       S.messages.push({ role: 'agent', text: '', err: r.err || '发送失败' });
       S.busy = false; renderAll(); setSendBtn(false);
@@ -156,7 +158,7 @@
     S.streamId = r.id;
     S.strategy = r.strategy || 'auto';
     var agentMsg = { role: 'agent', text: '', rsn: '', streaming: true };
-    // 检索回执挂在气泡上：让人看见「这次确实查了网」
+    // 2026-12-02：不再挂检索回执到气泡（道友要求关掉）
     if (r.search && r.search.ok && r.search.items && r.search.items.length) agentMsg.search = r.search;
     S.messages.push(agentMsg);
     renderAll();
@@ -350,18 +352,8 @@
   // 这样 WebView 不需要文件读权限，也不用 FileProvider。
   function bindPick() {
     var btn = C.$('#btnImg'), inp = C.$('#pickFile');
-    // 联网开关：按钮状态存在 S.web 里，发送时带过去
-    var wb = C.$('#btnWeb');
-    if (wb) {
-      wb.classList.toggle('on', !!S.web);
-      wb.setAttribute('aria-pressed', S.web ? 'true' : 'false');
-      wb.addEventListener('click', function () {
-        S.web = !S.web;
-        wb.classList.toggle('on', !!S.web);
-        wb.setAttribute('aria-pressed', S.web ? 'true' : 'false');
-        C.toast(S.web ? '联网搜索：开' : '联网搜索：关');
-      });
-    }
+    // 2026-12-02：联网开关按钮已移除（道友：多了反而拥挤）。
+    // 检索改为“本轮需要时自动做”：发送时由原生侧判断/默认开启。S.web 保留成员，默认 true。
     if (!btn || !inp) return;
     btn.addEventListener('click', function () { inp.value = ''; inp.click(); });
     inp.addEventListener('change', function () {

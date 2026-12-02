@@ -260,6 +260,17 @@ jobs:
           #   → 又一次假绿。这里用一个已知未打补丁的替身验证脚本还活着。
           node tools/selftest_keepalive.js
 
+          # 4d) 界面布局回归（2026-12-02）
+          #     道友装机截图：回复文字横向溢出屏幕、像电脑界面。
+          #     根因是上轮修竖排用的「最小宽度 = 内容最小宽」，长单词把气泡顶出容器。
+          #     这类 CSS 缺陷在假 DOM 里看不见 → 必须断言：
+          #       · 消息链逐层有 max-width:100%
+          #       · 气泡可断长单词（overflow-wrap:anywhere）
+          #       · 不再出现 min-width:min-content
+          #       · 「网」按钮已移除、检索回执默认隐藏
+          #       · 发送走 sendAsync（不再同步阻塞 UI）
+          node tools/check_layout.js app/src/main/assets/ui
+
           # 5) 最终产物校验：APK 里 lib/arm64-v8a/ 必须真有 11 个 .so。
           #    这一步就是“能用”与“看着构建成功”的分界线 —— 打包完直接查 APK 索引。
           #    （打包后查，见下面的构建步骤）
