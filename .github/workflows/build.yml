@@ -95,6 +95,9 @@ jobs:
           # 扫描器本身也会写错，所以它得被自己的用例卡住。
           node ci/test_kt_scan.js
           node ci/kt_scan.js app/src
+          # 2026-12-03 加：看门狗策略守卫。
+          # 起因：道友连发三次都卡「超过 60 秒无响应」——首字节预算太短，跑工具时被误杀。
+          node ci/test_watchdog.js
           # 资源：图标别名 / 壁纸 / UI 每个按钮在原生侧有实现
           node ci/check_res.js app/src/main
           # UI：JS 语法 + 跨模块导出引用

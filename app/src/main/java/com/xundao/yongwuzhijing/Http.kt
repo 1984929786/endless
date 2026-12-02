@@ -123,7 +123,13 @@ class StreamHandle(val id: String, val sessionId: String) {
         try { conn?.disconnect() } catch (_: Throwable) {}
     }
 
-    private fun kick(idleMs: Long = 60000) {
+    // 2026-12-03：原来的看门狗只有一个 60 秒预算，**首字节之前也算在内**。
+    // 网关跑工具（查配置、跑命令、搜网）时几十秒不发任何东西，于是被误判"无响应"。
+    // 现在分两档：
+    //   · 还没收到任何正文 → 给 300 秒（真在干活就别打断它）
+    //   · 已经开始吐字   → 回到 60 秒空闲（中途卡死仍旧要救）
+    // 网关侧的 `: keep-alive` 注释帧也会走 progress()，所以正常情况下根本不会触发。
+    private fun kick(idleMs: Long = if (text.isEmpty()) FIRST_BYTE_MS else IDLE_MS) {
         if (done || cancelled) return
         watchdog?.cancel()
         watchdog = java.util.Timer("wd", true)
@@ -131,10 +137,18 @@ class StreamHandle(val id: String, val sessionId: String) {
             override fun run() {
                 if (!done && !cancelled) {
                     try { conn?.disconnect() } catch (_: Throwable) {}
-                    fail("超过 " + (idleMs / 1000) + " 秒无响应，已停止")
+                    val waited = if (text.isEmpty()) "等了 " + (idleMs / 1000) + " 秒还没开始回话" else "已经 " + (idleMs / 1000) + " 秒没有新内容"
+                    fail("超时（" + waited + "），已停止。可能是模型/网关那边卡住了，重发一次试试。")
                 }
             }
         }, idleMs)
+    }
+
+    companion object {
+        /** 首字节预算：网关要先想、要调工具，慢是正常的。 */
+        const val FIRST_BYTE_MS = 300_000L
+        /** 开始吐字之后的空闲预算：卡死要能救。 */
+        const val IDLE_MS = 60_000L
     }
 
     @Synchronized fun snapshot(): JSONObject = JSONObject()
@@ -250,7 +264,10 @@ object GatewayClient {
         var gotAny = false
         Http.streamSse("http://127.0.0.1:$port/v1/chat/completions", headers, body.toString(), 600000) { line ->
             if (h.isCancelled()) throw InterruptedException("cancelled")
-            if (!line.startsWith("data:")) return@streamSse
+            // 2026-12-03：网关每 10 秒发一条 `: keep-alive` 注释帧。
+            // 它不进正文，但**证明对面还活着** —— 必须刷新看门狗，
+            // 否则跑工具的几十秒里一个 data: 都没有，60 秒整直接被判"无响应"。
+            if (!line.startsWith("data:")) { h.progress(); return@streamSse }
             val payload = line.removePrefix("data:").trim()
             if (payload == "[DONE]") { h.markDone(); return@streamSse }
             try {
