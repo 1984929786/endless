@@ -290,18 +290,20 @@ class GatewayLauncher private constructor(private val ctx: Context) {
      * 判据：拿到 /v1/models 之类的响应头，比对自己配置里的 token。
      * 拿不准一律返回 false —— 宁可不动端口，也不能把自己的网关当成别人。
      */
-    fun probeOwnGateway(p: Int): Boolean = try {
+    fun probeOwnGateway(p: Int): Boolean {
         val tk = token()
         if (tk.isEmpty()) return false
-        val c = URL("http://127.0.0.1:$p/v1/models").openConnection() as HttpURLConnection
-        c.connectTimeout = 1200; c.readTimeout = 1200
-        c.requestMethod = "GET"
-        c.setRequestProperty("Authorization", "Bearer " + tk)
-        c.setRequestProperty("x-openclaw-api-key", tk)
-        val ok = c.responseCode in 200..299
-        try { c.disconnect() } catch (_: Throwable) {}
-        ok
-    } catch (t: Throwable) { false }
+        return try {
+            val c = URL("http://127.0.0.1:$p/v1/models").openConnection() as HttpURLConnection
+            c.connectTimeout = 1200; c.readTimeout = 1200
+            c.requestMethod = "GET"
+            c.setRequestProperty("Authorization", "Bearer " + tk)
+            c.setRequestProperty("x-openclaw-api-key", tk)
+            val ok = c.responseCode in 200..299
+            try { c.disconnect() } catch (_: Throwable) {}
+            ok
+        } catch (t: Throwable) { false }
+    }
 
     fun procAlive(): Boolean {
         val p = proc ?: return readPidAlive()
