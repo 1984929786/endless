@@ -11,6 +11,14 @@
 
   // ---------- 渲染 ----------
   // 2026-12-02：Markdown 渲染。md.js 加载失败时回退到 esc，不影响可用。
+  // 2026-12-02：把正文里的「（正在执行：X）」剥成过程行。steps.js 加载失败时原样返回。
+  function splitSteps(t) {
+    try {
+      if (window.YWZJ_STEPS && window.YWZJ_STEPS.split) return window.YWZJ_STEPS.split(t);
+    } catch (e) { }
+    return { text: t, steps: [] };
+  }
+
   function mdOf(t) {
     try {
       if (window.YWZJ_MD && window.YWZJ_MD.md) return window.YWZJ_MD.md(t);
@@ -241,7 +249,12 @@
         var step = remain > 400 ? 6 : remain > 120 ? 4 : 2;
         m._type.shown = Math.min(full.length, m._type.shown + step);
       }
-      m.text = full.slice(0, m._type.shown);
+      // 2026-12-02：网关把工具调用写成正文「（正在执行：web_search）」。
+      // 直接当文字显示 → 用户只看到一堆括号，看不出它在干活。
+      // 这里剥成过程行（.steps），正文只留真正要说的话。
+      var sp = splitSteps(full.slice(0, m._type.shown));
+      m.text = sp.text;
+      if (sp.steps.length) { m.steps = sp.steps; }
       if (m._type.shown < m._type.target || !r.done) {
         if (Date.now() - m._type.at > 24) { m._type.at = Date.now(); patchLast(); }
       } else {

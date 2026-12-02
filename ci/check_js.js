@@ -14,7 +14,7 @@ const acorn = loadAcorn();
 
 const ui = process.argv[2];
 // 2026-12-02：md.js 是 Markdown 渲染器（独立文件，加载失败时 chat.js 回退到 esc）
-const files = ['core.js', 'md.js', 'chat.js', 'pages.js', 'orb.js', 'app.js'];
+const files = ['core.js', 'md.js', 'steps.js', 'chat.js', 'pages.js', 'orb.js', 'app.js'];
 const parsed = {};
 let fail = 0;
 
