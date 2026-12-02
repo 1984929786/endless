@@ -58,7 +58,7 @@ object SearchProxy {
             t.isDaemon = true
             t.start()
             thread = t
-            Log.i(TAG, "listening on $baseUrl")
+            Log.i(TAG, "listening on ${baseUrl()}")
         } catch (e: Throwable) {
             // 端口被占：可能是重启时上一轮还没退。再试一次绑定不成就静默（不致命）。
             Log.w(TAG, "start failed: " + e.message)
