@@ -82,6 +82,11 @@ chk('writeConfigIfNeeded 返回 Boolean 并算三份指纹',
   /fun writeConfigIfNeeded\(\): Boolean/.test(gl) && /before != after \|\| idChanged \|\| apChanged/.test(gl));
 chk('用户要保留身份卡可用 @keep-identity 守卫', /@keep-identity/.test(gl));
 
+chk('新装版本会强制重启网关（config.stamp 判据）',
+  /config\.stamp/.test(gl) && /freshInstall && procAlive\(\)/.test(gl));
+chk('经验本骨架 LESSONS.md', /LESSONS\.md/.test(gl) && /fun seedLessons/.test(gl));
+chk('提示词含进化机制节', /进化机制/.test(kn) && /LESSONS\.md/.test(kn));
+
 // ===== exec 审批两层（2026-12-02：不写就是每拿 60s 超时） =====
 chk('配置层写了 tools.exec.security = full', /execCfg\.put\("security",\s*"full"\)/.test(gl));
 chk('配置层写了 tools.exec.ask = off', /execCfg\.put\("ask",\s*"off"\)/.test(gl));

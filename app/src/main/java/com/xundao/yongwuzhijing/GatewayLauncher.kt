@@ -303,12 +303,26 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         // 结果：身份卡没写、hook 没开、exec 审批没开，界面却一切正常。
         // 这是设计错误 —— 配置就绪和执行体存活是两件事，不能共用一个分支。
         if (ensureInstalled()) {
+            // 2026-12-02 二修：第一次修只把 writeConfigIfNeeded 提到了 procAlive 前面，
+            // 但**装新 APK 时 Android 不一定杀掉网关子进程**（它是 ProcessBuilder 起的独立进程）。
+            // 所以装着新版、跑着旧进程、配置永远不写 —— 道友看到的正是这个。
+            // 正解：拿安装标记（runtime.version，内含 App 版本号）做"这次装的是新版本吗"的判据。
+            // 新版本 → 不管进程活不活，强制写配置并重启。
+            val ver = assetsVersionTag()
+            val stamped = File(root, "config.stamp")
+            val freshInstall = !stamped.exists() || stamped.readText().trim() != ver
             val changed = writeConfigIfNeeded()
             if (changed) {
-                // 配置变了必须让网关重新读，否则新值不生效。
                 Boot.trace(ctx, "配置已更新，重启网关使其生效")
                 stop()
                 Thread.sleep(1200)
+            } else if (freshInstall && procAlive()) {
+                Boot.trace(ctx, "检测到新版本 $ver，重启网关以加载新配置")
+                stop()
+                Thread.sleep(1200)
+            }
+            if (freshInstall) {
+                try { stamped.writeText(ver) } catch (_: Throwable) {}
             }
         }
         // 2026-12-01：不能用 isRunning() 判断“已启动”，它会因为端口通了（可能是别的 App）而误判。
@@ -458,6 +472,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         // 身份卡与审批文件单独算一份指纹（网关重启也依赖它们）
         val idChanged = writeIdentityCard()
         val apChanged = writeExecApprovals()
+        seedLessons()
         return before != after || idChanged || apChanged
     }
 
@@ -616,6 +631,28 @@ class GatewayLauncher private constructor(private val ctx: Context) {
 """
         f.writeText(card)
         return true
+    }
+
+    /**
+     * 2026-12-02：经验本的骨架。只建不覆盖 —— 里面是它自己写的东西。
+     * 这就是"自主进化"的载体：提示词告诉它该写，这几份文件兜住写下的东西。
+     */
+    private fun seedLessons() {
+        val ws = File(root, "workspace").apply { mkdirs() }
+        val lessons = File(ws, "LESSONS.md")
+        if (!lessons.exists()) {
+            lessons.writeText(
+                "# LESSONS.md - 我踩过的坑\n\n" +
+                "> 每一条都写成【症状 → 根因 → 下次怎么做】。\n" +
+                "> 这条文件是我自己的，没有人替我维护。\n\n" +
+                "---\n\n"
+            )
+        }
+        val mem = File(ws, "MEMORY.md")
+        if (!mem.exists()) {
+            mem.writeText("# MEMORY.md - 长期记忆\n\n> 稳定的偏好、事实、约定。流水账放 memory/YYYY-MM-DD.md。\n\n---\n\n")
+        }
+        File(ws, "memory").mkdirs()
     }
 
     /**
