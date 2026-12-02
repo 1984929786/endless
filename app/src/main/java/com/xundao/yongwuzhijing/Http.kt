@@ -82,6 +82,9 @@ object Http {
 class StreamHandle(val id: String, val sessionId: String) {
     private val text = StringBuilder()
     private val reasoning = StringBuilder()
+    /** 2026-12-02：过程行 —— 让用户在界面上看到「它在干什么」（搜索/思考/工具）
+     *  而不是长时间空白然后整段蹦出。每条带时间戳，前端只按顺序显示。 */
+    private val steps = ArrayList<JSONObject>()
     @Volatile var done = false; private set
     @Volatile var started = false; private set
     @Volatile var error = ""; private set
@@ -91,6 +94,20 @@ class StreamHandle(val id: String, val sessionId: String) {
     private var watchdog: java.util.Timer? = null
 
     @Synchronized fun markStarted() { started = true; kick() }
+
+    /** 记一步过程。done=true 表示这步已完成（前端开绿勾），err 表示这步失败。 */
+    @Synchronized fun step(msg: String, done: Boolean = false, err: Boolean = false) {
+        if (done && steps.isNotEmpty()) {
+            // 优先把最后一条同名/相邻的未完成步骤收尾，避免出现两条一样的
+            val last = steps[steps.size - 1]
+            if (!last.optBoolean("done") && msg.startsWith("搜到")) {
+                last.put("s", msg).put("done", true)
+                return
+            }
+        }
+        steps.add(JSONObject().put("s", msg).put("done", done).put("err", err).put("t", System.currentTimeMillis()))
+        if (steps.size > 40) steps.removeAt(0) // 防脏数据把快照撑大
+    }
     @Synchronized fun appendText(s: String) { text.append(s) }
     @Synchronized fun appendReasoning(s: String) { reasoning.append(s) }
     @Synchronized fun progress() { kick() }
@@ -125,6 +142,7 @@ class StreamHandle(val id: String, val sessionId: String) {
         .put("sessionId", sessionId)
         .put("text", text.toString())
         .put("reasoning", reasoning.toString())
+        .put("steps", JSONArray().also { a -> steps.forEach { a.put(it) } })
         .put("done", done)
         .put("started", started)
         .put("error", error)

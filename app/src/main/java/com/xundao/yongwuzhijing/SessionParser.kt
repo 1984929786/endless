@@ -24,14 +24,33 @@ object SessionParser {
             if (role != "user" && role != "assistant") continue
             val parts = m.optJSONArray("content") ?: continue
             var skip = false
+            var tools = 0
+            val toolNames = LinkedHashSet<String>()
             val sb = StringBuilder()
             for (i in 0 until parts.length()) {
                 val p = parts.optJSONObject(i) ?: continue
                 when (p.optString("type")) {
                     "text" -> sb.append(p.optString("text"))
-                    "toolResult", "tool_result" -> skip = true
+                    // 2026-12-02 上下文断裂修复：
+                    // 以前 toolResult 直接丢，模型就不知道上一轮自己调过什么工具、做过什么，
+                    // 道友实测：它刚给自己列了 A/B 选项，下一轮说「你只发了个 A」。
+                    // 现在保留一行摘要，不塞完整输出（那会把上下文炸掉）。
+                    "toolResult", "tool_result" -> { skip = true; tools++ }
+                    "toolCall", "tool_call" -> {
+                        val nm = p.optString("name").ifBlank {
+                            p.optJSONObject("function")?.optString("name") ?: ""
+                        }
+                        if (nm.isNotBlank()) toolNames.add(nm)
+                        tools++
+                    }
                     "attachment" -> sb.append("[图片]")
                 }
+            }
+            // 纯工具往返（无正文）以前整条丢掉；现在如果有工具痕迹，也保留一行摘要，
+            // 否则模型看不到「我上一轮调了搜索」这件事。
+            if (tools > 0) {
+                val names = toolNames.joinToString("/")
+                sb.append(if (names.isNotBlank()) "\n[上一步：调用工具 " + names + "]" else "\n[上一步：工具返回结果]")
             }
             if (skip && sb.isEmpty()) continue
             if (sb.toString().isBlank()) continue
@@ -39,9 +58,20 @@ object SessionParser {
                 .put("role", if (role == "user") "user" else "assistant")
                 .put("content", sb.toString()))
         }
-        if (limit > 0 && out.length() > limit) {
+        // 2026-12-02：从「按条数截」改成「按字符预算截」。
+        // 以前 limit=40 条，但一条回复可能 3000 字，40 条 = 12 万字直接超模型上下文；
+        // 而短消息又可能只剩 40 条就丢掉早期内容。按字符算才是真正的预算。
+        val budget = if (limit > 0) limit * 600 else 0   // 兼容旧调用：limit 条数 * 平均 600 字
+        if (budget > 0) {
             val trimmed = JSONArray()
-            for (i in out.length() - limit until out.length()) trimmed.put(out.get(i))
+            var used = 0
+            for (i in out.length() - 1 downTo 0) {
+                val o = out.getJSONObject(i)
+                val len = o.optString("content").length
+                if (used + len > budget && trimmed.length() > 0) break
+                used += len
+                trimmed.put(0, o)
+            }
             return trimmed
         }
         return out

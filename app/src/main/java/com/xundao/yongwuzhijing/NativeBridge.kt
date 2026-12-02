@@ -305,20 +305,30 @@ class NativeBridge(private val context: Context) {
         // 把结果作为事实依据直接塞进本轮上下文——用户看到的就是「它真的查了」。
         var userText = text
         var searchTrace = JSONObject()
-        if (a.optBoolean("web", false) && text.isNotBlank()) {
+        var searchNote = ""
+        // 2026-12-02 道友点破：不能发什么都搜一遍。
+        // 现在两道门：① web 开关（默认开）② Knowledge.needSearch 判断这句话该不该查。
+        // 闲聊/算数/操作指令/写代码 → 一次网络请求都不发；查了还搜不对 → 明说没查到。
+        if (a.optBoolean("web", true) && text.isNotBlank() && Knowledge.needSearch(text)) {
+            h.step("正在搜索：" + text.take(24))
             try {
                 val sr = SearchKit.search(context, text, 6)
                 searchTrace = sr
                 val ctxText = SearchKit.asContext(sr)
                 if (ctxText.isNotBlank()) {
+                    val n = sr.optJSONArray("items")?.length() ?: 0
+                    h.step("搜到 " + n + " 条（" + sr.optString("engine") + "）", done = true)
                     userText = text + "\n\n" + ctxText +
-                        "\n（以上是实时检索结果，请优先依据它回答；如果里面没有答案就直说没查到。）"
+                        "\n（以上是实时检索结果，按编号引用；里面没有答案就直说没查到，不要编。）"
                 } else {
-                    // 搜不到也要让模型知道，否则它会当作「没有这回事」
-                    userText = text + "\n\n（联网检索没有返回结果，请如实说明没查到，不要编造。）"
+                    searchNote = sr.optString("err")
+                    h.step("没搜到可用结果", err = true)
+                    userText = text + "\n\n（联网检索没有返回有效结果，请如实说明没查到，绝对不要编造。）"
                 }
             } catch (t: Throwable) {
+                h.step("搜索失败", err = true)
                 Boot.trace(context, "本地搜索失败: " + (t.message ?: t.javaClass.simpleName))
+                userText = text + "\n\n（联网检索出错，请如实说明没查到，不要编造。）"
             }
         }
         // 2026-12-02：句柄由 sendAsync 预先建好（已入 cache），这里不再重复创建
@@ -331,12 +341,8 @@ class NativeBridge(private val context: Context) {
                 val hist = gw.directHistoryMulti(sessionId, userText, imgPaths, imgMime)
                 val model = a.optString("model")
                 val ref = Knowledge.contextFor(context, text, 2600)
-                DirectClient.sysSuffix = buildString {
-                    append("你是「永无止境」App 里的助手，运行在用户的手机上。")
-                    append("该 App 内嵌 OpenClaw 网关：App 是面板，网关是手（工具/会话/记忆），你背后的模型是脑。")
-                    append("回答用简体中文，简洁直接，不客套。不确定就说不确定。")
-                    if (ref.isNotBlank()) { append("\n以下是本机随包文档，可作为事实依据：\n"); append(ref) }
-                }
+                // 2026-12-02：身份/能力/事实/行为四条纪律统一走 Knowledge.sysPrompt
+                DirectClient.sysSuffix = Knowledge.sysPrompt(context, ref)
                 pool.execute { DirectClient.stream(store.currentProvider(), model, hist, h) }
             }
             "gateway_cli" -> {
@@ -352,7 +358,10 @@ class NativeBridge(private val context: Context) {
                 gw.appendUserMessage(sessionId, text, imgPath, imgMime)
                 val hist = gw.openaiHistoryMulti(sessionId, userText, imgPaths, imgMime)
                 val port = gw.port(); val tok = gw.token(); val model = a.optString("model")
-                pool.execute { GatewayClient.stream(port, tok, model, hist, h) }
+                // 2026-12-02：默认走的就是这条，但以前根本没有 system ——
+                // 模型不知道自己是「无极」、不知道手机能干什么，一遇事就答「我做不到」。
+                DirectClient.sysSuffix = Knowledge.sysPrompt(context, Knowledge.contextFor(context, text, 2000))
+                pool.execute { GatewayClient.stream(port, tok, model, withSys(hist), h) }
             }
         }
         val ret = JSONObject().put("ok", true).put("id", hid).put("sessionId", sessionId).put("strategy", strategy)

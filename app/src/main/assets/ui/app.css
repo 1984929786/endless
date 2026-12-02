@@ -85,6 +85,39 @@ input,textarea{font:inherit;color:var(--text)}
 .thinking i:nth-child(2){animation-delay:.18s}
 .thinking i:nth-child(3){animation-delay:.36s}
 
+/* ---------- Markdown 渲染（2026-12-02） ---------- */
+/* 以前满屏 ** 星号和裸 URL —— 因为渲染走了 esc()。现在 md.js 出 HTML，这里是它的样式。
+   注意：.bub 是 white-space:pre-wrap，所以块级元素要自己管间距，不能靠换行符。 */
+.bub a{color:#8ab4ff;text-decoration:none;border-bottom:1px solid rgba(138,180,255,.35);word-break:break-all}
+.bub a:active{opacity:.7}
+.bub code{background:rgba(255,255,255,.08);border-radius:4px;padding:1px 5px;font-size:13px;
+  font-family:ui-monospace,Menlo,Consolas,monospace;word-break:break-word}
+.bub pre.code{background:rgba(0,0,0,.32);border:1px solid rgba(255,255,255,.07);border-radius:9px;
+  padding:9px 11px;margin:7px 0;overflow-x:auto;white-space:pre;max-width:100%}
+.bub pre.code code{background:none;padding:0;font-size:12.5px;line-height:1.5;word-break:normal}
+.bub .md-h{font-weight:600;color:var(--text);margin:8px 0 3px}
+.bub .md-h1{font-size:17px}
+.bub .md-h2{font-size:16px}
+.bub .md-h3{font-size:15px}
+.bub .md-h4{font-size:14.5px;color:var(--dim)}
+.bub ul,.bub ol{margin:5px 0;padding-left:20px}
+.bub li{margin:2px 0}
+.bub blockquote{border-left:2px solid rgba(205,127,50,.35);padding-left:9px;color:var(--dim);margin:6px 0}
+.bub hr{border:none;border-top:1px solid rgba(255,255,255,.09);margin:9px 0}
+.bub b{font-weight:600;color:#fff}
+
+/* ---------- 过程行（2026-12-02） ---------- */
+/* 让它像“在执行”而不是“在转圈”：每一步一行小字，失败的标红但不占主位。 */
+.steps{margin:0 0 7px;padding:6px 9px;border-radius:9px;background:rgba(255,255,255,.035);
+  border:1px solid rgba(255,255,255,.05);font-size:12.5px;line-height:1.55;color:var(--dim)}
+.steps .st{padding-left:15px;position:relative;white-space:normal}
+.steps .st:before{content:'○';position:absolute;left:0;color:var(--dim2);font-size:10px;top:2px}
+.steps .st.ok:before{content:'✓';color:#4ade80}
+.steps .st.bad{color:#f87171}
+.steps .st.bad:before{content:'✕';color:#f87171}
+.steps.live .st:last-child{color:var(--bronze)}
+.steps.live .st:last-child:before{content:'◐';color:var(--bronze);animation:pulse .9s infinite}
+
 /* ---------- 输入 ---------- */
 .composer{display:flex;gap:8px;padding:8px 10px 12px;flex-shrink:0;align-items:flex-end;
   background:linear-gradient(to top,var(--bg) 70%,transparent)}

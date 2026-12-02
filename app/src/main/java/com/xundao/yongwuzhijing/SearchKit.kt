@@ -34,9 +34,12 @@ object SearchKit {
      * 返回的 JSONObject 一定带 ok 字段；失败带 err。
      */
     fun search(ctx: Context, query: String, count: Int = 8, engine: String = "auto"): JSONObject {
-        val q = query.trim()
-        if (q.isBlank()) return JSONObject().put("ok", false).put("err", "搜索词为空")
+        if (query.isBlank()) return JSONObject().put("ok", false).put("err", "搜索词为空")
         val n = count.coerceIn(1, 20)
+        // 2026-12-02 质量修复：以前直接拿用户原句去搜，长句会被搜索引擎当词典查询。
+        // 道友实测：「播放音乐」搜回来全是“播放”的词典解释。→ 先改写再搜。
+        val q = rewrite(query)
+        val keywords = keywordsOf(q)
         val tries = when (engine.lowercase()) {
             "bing" -> listOf("bing")
             "baidu" -> listOf("baidu")
@@ -44,26 +47,113 @@ object SearchKit {
             else -> listOf("bing", "baidu", "sogou")
         }
         val failures = StringBuilder()
+        val all = ArrayList<Hit>()
+        var usedEngine = ""
+        var lastRaw = 0
         for (e in tries) {
             val hits = when (e) {
                 "bing" -> tryBing(ctx, q, n)
                 "baidu" -> tryBaidu(ctx, q, n)
                 else -> trySogou(ctx, q, n)
             }
-            if (hits.isNotEmpty()) {
-                val arr = JSONArray()
-                for (h in hits) {
-                    arr.put(JSONObject().put("title", h.title).put("url", h.url).put("snippet", h.snippet))
-                }
-                return JSONObject().put("ok", true).put("engine", e).put("query", q).put("items", arr)
+            lastRaw += hits.size
+            if (hits.isEmpty()) {
+                if (failures.isNotEmpty()) failures.append("；")
+                failures.append(e).append(" 无结果")
+                Boot.trace(ctx, "搜索 $e 无结果: $q")
+                continue
             }
-            if (failures.isNotEmpty()) failures.append("；")
-            failures.append(e).append(" 无结果")
-            Boot.trace(ctx, "搜索 $e 无结果: $q")
+            // 2026-12-02：相关性过滤 —— 这是编造事实的源头。
+            // 以前拿到什么就往上下文里塞，模型把垃圾当事实用，编出「天空无极限」那种两次不同的错。
+            // 现在：标题/摘要一个关键词都不含 → 当无结果，换下一家。
+            val good = hits.filter { relevant(it, keywords) }
+            if (good.isEmpty()) {
+                if (failures.isNotEmpty()) failures.append("；")
+                failures.append(e).append(" 结果不相关")
+                Boot.trace(ctx, "搜索 $e 结果不相关(${hits.size}条): $q")
+                continue
+            }
+            if (all.isEmpty()) usedEngine = e
+            // 合并去重：不同引擎的相同页面只留一条
+            for (h in good) {
+                if (all.none { samePage(it, h) }) all.add(h)
+                if (all.size >= n) break
+            }
+            if (all.size >= n) break
         }
-        return JSONObject().put("ok", false)
-            .put("err", "所有搜索引擎都没给出结果（" + failures + "）")
-            .put("query", q)
+        if (all.isNotEmpty()) {
+            val arr = JSONArray()
+            for (h in all) arr.put(JSONObject().put("title", h.title).put("url", h.url).put("snippet", h.snippet))
+            return JSONObject().put("ok", true).put("engine", usedEngine).put("query", q)
+                .put("asked", query).put("items", arr)
+        }
+        // 拿到过原始结果但全被判不相关 → 告诉调用方真实原因（而不是假装搜到了）
+        val why = if (lastRaw > 0) "搜到 $lastRaw 条但都不相关" else "所有搜索引擎都没给出结果（$failures）"
+        return JSONObject().put("ok", false).put("err", why).put("query", q)
+    }
+
+    // ───────────── 查询改写 / 相关性（2026-12-02） ─────────────
+
+    /** 口语前缀与疑问尾巴：留着它们会把整句变成词典查询 */
+    private val NOISE = listOf(
+        "帮我", "帮忙", "麻烦", "请问", "我想", "我要", "我想问", "能不能", "可不可以", "可以", "是否",
+        "你知道", "告诉我", "一下", "怎么样", "怎么办", "如何", "为什么", "是什么", "是谁", "吗？", "吗?",
+        "呢", "吧", "啊", "呀", "哦"
+    )
+
+    /** 把用户原话改写成搜索引擎友好的一串关键词 */
+    fun rewrite(raw: String): String {
+        var s = raw.trim()
+        if (s.isBlank()) return s
+        // 只取第一行/第一句（模型上下文里可能夹着我们自己加的回执）
+        s = s.split('\n').first().trim()
+        for (sep in listOf("（", "(以上是", "\n（")) {
+            val i = s.indexOf(sep)
+            if (i > 0) s = s.substring(0, i).trim()
+        }
+        // 去掉搜索类动词（它们不影响搜索意图，反而污染关键词）
+        for (w in listOf("搜一下", "搜索", "帮我搜", "帮我查", "查一下", "查查", "上网查", "网上查", "联网", "最新的", "最新的")) {
+            s = s.replace(w, " ")
+        }
+        // 去口语噪音
+        for (w in NOISE) s = s.replace(w, " ")
+        // 去标点（中英文都是）
+        s = s.replace(Regex("[？？！。，、；：“”‘’\"'()（）\\[\\]{}]+"), " ")
+        s = s.replace(Regex("\\s+"), " ").trim()
+        // 过长就截前 30 字（搜索引擎对超长查询一律降级）
+        if (s.length > 30) s = s.substring(0, 30).trim()
+        // 改完变成空了（用户就发了个「搜一下」）→ 退回原句
+        return if (s.isBlank()) raw.trim().take(30) else s
+    }
+
+    /** 提取关键词：中文按 2 字滑窗，英文/数字按词 */
+    fun keywordsOf(q: String): List<String> {
+        val out = LinkedHashSet<String>()
+        val en = Regex("[A-Za-z0-9_+.#-]{2,}").findAll(q).map { it.value.lowercase() }
+        en.forEach { out.add(it) }
+        val cjk = q.filter { it.code in 0x4E00..0x9FFF }
+        if (cjk.length >= 2) {
+            for (i in 0 until cjk.length - 1) out.add(cjk.substring(i, i + 2))
+        } else if (cjk.length == 1) out.add(cjk)
+        return out.toList()
+    }
+
+    /** 相关性：标题或摘要命中任一关键词即算相关（关键词本身多，命中门槛不能高） */
+    private fun relevant(h: Hit, keywords: List<String>): Boolean {
+        if (keywords.isEmpty()) return true
+        val hay = (h.title + " " + h.snippet + " " + h.url).lowercase()
+        return keywords.any { hay.contains(it) }
+    }
+
+    /** 同页去重：域名+路径主干相同即视为同一页 */
+    private fun samePage(a: Hit, b: Hit): Boolean {
+        fun norm(u: String): String {
+            var s = u.substringAfter("://", u).substringBefore('#')
+            s = s.substringBefore('?')
+            s = s.removeSuffix("/")
+            return s.lowercase()
+        }
+        return norm(a.url) == norm(b.url)
     }
 
     /** 把搜索结果转成一段给模型看的纯文本 */

@@ -10,6 +10,28 @@
   var autoScroll = true;
 
   // ---------- 渲染 ----------
+  // 2026-12-02：Markdown 渲染。md.js 加载失败时回退到 esc，不影响可用。
+  function mdOf(t) {
+    try {
+      if (window.YWZJ_MD && window.YWZJ_MD.md) return window.YWZJ_MD.md(t);
+    } catch (e) { }
+    return C.esc(t || '');
+  }
+
+  // 2026-12-02：过程行 —— 让用户看到"它在干什么"（搜索/思考/工具），
+  // 不再是长时间空白然后整段蹦出。steps 是 [{t:'search', s:'正在搜索…'}, ...]
+  function stepsHtml(m) {
+    if (!m || !m.steps || !m.steps.length) return '';
+    var live = m.streaming;
+    var h = '<div class="steps' + (live ? ' live' : '') + '">';
+    m.steps.forEach(function (s) {
+      var cls = 'st' + (s.err ? ' bad' : '') + (s.done ? ' ok' : '');
+      h += '<div class="' + cls + '">' + C.esc(s.s || '') + '</div>';
+    });
+    h += '</div>';
+    return h;
+  }
+
   function msgHtml(m, streaming) {
     var isUser = m.role === 'user';
     var body = '';
@@ -19,7 +41,9 @@
       if (m.rsn) {
         body += '<div class="rsn" data-rsn>' + C.esc(m.rsn) + '</div>';
       }
-      body += C.esc(m.text || '');
+      body += stepsHtml(m);
+      // 2026-12-02：用户消息不需要 Markdown（直接原样），助手回复走 md()
+      body += (isUser ? C.esc(m.text || '') : mdOf(m.text));
       // 2026-12-02：联网检索回执默认不显示（道友要求关掉）。
       // 检索本身还在做（给模型当事实依据），只是不再往气泡里塞一坨链接。
       // 需要调试时把 window.YWZJ.state.showSearch 设成 true 即可重新出现。
@@ -87,7 +111,8 @@
     if (last.err) body = '<div class="err">' + C.esc(last.err) + '</div>';
     else {
       if (last.rsn) body += '<div class="rsn">' + C.esc(last.rsn) + '</div>';
-      body += C.esc(last.text || '');
+      body += stepsHtml(last);
+      body += (isUser ? C.esc(last.text || '') : mdOf(last.text));
       if (last.streaming) body += '<span class="cursor"></span>';
       if (!isUser && !last.streaming && !body.trim()) body = '<div class="err">（没有收到任何内容）</div>';
     }
@@ -189,6 +214,19 @@
     // ---- 分段揭晓（2026-12-01）----
     // 网关会话 / CLI 策略是「跑完一次性拿全文」，用户看到的是长时间转圈然后整段蹦出来。
     // 真流式（direct）不动；其余策略把全文分帧吐出来，像在打字。
+    // 2026-12-02：过程行（steps）要比正文更早出现 —— 搜索/思考时就上屏，
+    // 用户不该对着一片空白等。steps 变了就立即重绘，不走打字机节流。
+    var stepsChanged = false;
+    var stepsSig = (r.steps || []).map(function (s) { return (s.s || '') + (s.done ? '1' : '0') + (s.err ? 'E' : ''); }).join('|');
+    if (stepsSig && stepsSig !== (m._stepsSig || '')) {
+      m.steps = r.steps || [];
+      m._stepsSig = stepsSig;
+      stepsChanged = true;
+    } else if (!m.steps && r.steps && r.steps.length) {
+      m.steps = r.steps; stepsChanged = true;
+    }
+    if (stepsChanged) patchLast();
+
     if (S.strategy === 'direct') {
       m.text = r.text || '';
       m.rsn = r.reasoning || '';
