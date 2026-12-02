@@ -79,21 +79,27 @@ class NativeBridge(private val context: Context) {
     //
     // 注意：这是 **App 自己发 intent**，用的是 App 的 uid，不是网关子进程。
     // 只开放"打开某个包"和"搜一个 query"两种，不做任意 intent —— 任意 intent 等于后门。
-    private fun launch(action: String, a: JSONObject, ctx: android.content.Context): String = when (action) {
+    private fun launch(action: String, a: JSONObject, ctx: android.content.Context): String {
+        // 2026-12-02：CI 报 "Returns are not allowed for functions with expression body"。
+        // 块体内不能用 return 已经从 `= when {…}` 改成普通块体，
+        // 但里面仍有 return —— 一并改成 when 表达式直接返回值。
+        return when (action) {
         "app" -> {
             val pkg = a.optString("pkg").trim()
-            if (pkg.isBlank()) return err("缺少 pkg")
-            try {
+            if (pkg.isBlank()) err("缺少 pkg")
+            else try {
                 val it = ctx.packageManager.getLaunchIntentForPackage(pkg)
-                    ?: return err("未安装或无可启动入口: " + pkg)
-                it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                if (a.has("q") && a.optString("q").isNotBlank()) {
-                    // 部分播放器/浏览器认 ACTION_SEARCH
-                    it.action = android.content.Intent.ACTION_SEARCH
-                    it.putExtra(android.app.SearchManager.QUERY, a.optString("q"))
+                if (it == null) err("未安装或无可启动入口: " + pkg)
+                else {
+                    it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    if (a.optString("q").isNotBlank()) {
+                        // 部分播放器/浏览器认 ACTION_SEARCH
+                        it.action = android.content.Intent.ACTION_SEARCH
+                        it.putExtra(android.app.SearchManager.QUERY, a.optString("q"))
+                    }
+                    ctx.startActivity(it)
+                    ok(JSONObject().put("opened", pkg))
                 }
-                ctx.startActivity(it)
-                ok(JSONObject().put("opened", pkg))
             } catch (t: Throwable) {
                 err("拉起失败: " + t.javaClass.simpleName)
             }
@@ -112,6 +118,7 @@ class NativeBridge(private val context: Context) {
             ok(JSONObject().put("items", list))
         }
         else -> err("未知 launch 动作: " + action)
+        }
     }
 
     // ================= search =================

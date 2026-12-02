@@ -29,6 +29,9 @@ const body = i < 0 ? '' : gl.slice(i, gl.indexOf('\n    // ================= 会
 chk('writeConfigIfNeeded 存在', body.length > 100, body.length);
 
 chk('配置写了 tools.profile = coding（工具集完整的前提）', /tools\.put\("profile",\s*"coding"\)/.test(body));
+chk('显式补了 group:web（coding 不含搜索工具）', body.indexOf('group:web') > 0);
+chk('显式补了 group:automation（coding 不含 cron）', body.indexOf('group:automation') > 0);
+chk('allow 是追加不是覆盖（有去重判断）', /if \(!found\) allow\.put\(g\)/.test(body));
 chk('配置写了模型白名单 models', /defaults\.put\("models"/.test(body));
 chk('配置写了 primary 模型', /put\("primary"/.test(body));
 chk('配置写了 workspace', /defaults\.put\("workspace"/.test(body));

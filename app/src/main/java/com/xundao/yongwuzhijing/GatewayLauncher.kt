@@ -466,9 +466,24 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         // App 以前只写 workspace，其余全靠 openclaw 默认值 → agent 手上**没有 exec/read/write**，
         // 遇到「下首歌 / 改个文件」只能回「我没找到通道」，用户以为是模型不行。
         // 实际差异就在这两块配置，模型完全一样。
-        // 不给 tools.profile = coding，工具集就是残缺的。
+        //
+        // profile 取值（查 docs/gateway/configuration-reference.md 得来，别再猜）：
+        //   minimal = 只有 session_status
+        //   coding  = group:fs + group:runtime + group:sessions + group:memory + image
+        //   full    = 不限制
+        //
+        // 但 coding **不含** group:web（web_search/web_fetch）与 group:automation（cron），
+        // 所以模型会搜不了网、建不了定时任务。要对齐 18 个工具，得在 allow 里显式补上这两组。
+        // allow 与 profile 是叠加关系（profile 先定基底，allow 再补），deny 优先。
         val tools = cfg.optJSONObject("tools") ?: JSONObject()
         if (tools.optString("profile").isBlank()) tools.put("profile", "coding")
+        val allow = tools.optJSONArray("allow") ?: JSONArray()
+        for (g in arrayOf("group:web", "group:automation")) {
+            var found = false
+            for (k in 0 until allow.length()) if (allow.optString(k) == g) { found = true; break }
+            if (!found) allow.put(g)
+        }
+        tools.put("allow", allow)
         cfg.put("tools", tools)
 
         // 模型白名单：网关 buildAllowedModelSet 拿它当 allowed 列表，
