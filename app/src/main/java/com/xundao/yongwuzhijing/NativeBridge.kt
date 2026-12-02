@@ -1,0 +1,592 @@
+package com.xundao.yongwuzhijing
+
+import android.content.Context
+import android.webkit.JavascriptInterface
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.InputStream
+import java.lang.reflect.Modifier
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+
+/**
+ * WebView ↔ Kotlin 桥梁（v5）
+ *
+ * 职责：
+ *  - 启动页入口
+ *  - 网关控制 / 探活 / 诊断 / 日志
+ *  - 提供商（"脑"）配置：增删改 + 生效（写 openclaw.json 并重启网关）
+ *  - 会话：读 OpenClaw 原生会话（jsonl），聊天写入同一会话
+ *  - 对话：同步 HTTP，流式通过轮询 streamRead 实现
+ *
+ * JS 侧一律用 YWZJ.bridge（JSON 字符串 + invoke 通道），本类的 @JavascriptInterface 只保留基础方法。
+ */
+class NativeBridge(private val context: Context) {
+
+    companion object {
+        private val cache = ConcurrentHashMap<String, Any?>()
+        private val pool = Executors.newCachedThreadPool()
+        const val VERSION = "5.0.0"
+    }
+
+    private val gw get() = GatewayLauncher.get(context)
+    private val store get() = BrainStore.get(context)
+
+    // ================= 启动 =================
+
+    @JavascriptInterface fun enterMain(): String = "ok"
+    fun appVersion(): String = VERSION
+
+    // ================= 通用 invoke（JSON 进 JSON 出） =================
+
+    @JavascriptInterface
+    fun invoke(domain: String, action: String, argsJson: String?): String {
+        val args = try {
+            if (argsJson.isNullOrBlank()) JSONObject() else JSONObject(argsJson)
+        } catch (t: Throwable) { JSONObject() }
+        val out = try {
+            when (domain) {
+                "gateway" -> gateway(action, args, context)
+                "brain" -> brain(action, args, context)
+                "chat" -> chat(action, args, context)
+                "session" -> session(action, args)
+                "diag" -> diag(action, args)
+                "ui" -> ui(action, args)
+                "skill" -> skill(action, args)
+                "wallet" -> wallet(action, args)
+                "retrieve" -> retrieve(action, args)
+                "kb" -> kb(action, args)
+                "search" -> search(action, args)
+                else -> err("未知域: " + domain)
+            }
+        } catch (t: Throwable) {
+            err(t.javaClass.simpleName + ": " + (t.message ?: ""))
+        }
+        return out
+    }
+
+    // ================= search =================
+
+    /**
+     * 本机搜索。不走网关的 web_search（它默认后端 DuckDuckGo 在国内直接不通），
+     * 走 SearchKit 的 bing → baidu → sogou 降级链。
+     *
+     * actions:
+     *   web   { q, count?, engine? }  → { ok, engine, items:[{title,url,snippet}] }
+     *   ctx   { q, count? }           → { ok, text }  （整理成给模型看的段落）
+     */
+    private fun search(action: String, a: JSONObject): String = when (action) {
+        "web" -> ok(SearchKit.search(
+            context,
+            a.optString("q"),
+            a.optInt("count", 8),
+            a.optString("engine", "auto")
+        ))
+        "ctx" -> {
+            val r = SearchKit.search(context, a.optString("q"), a.optInt("count", 6), a.optString("engine", "auto"))
+            ok(JSONObject().put("text", SearchKit.asContext(r)).put("raw", r))
+        }
+        else -> err("未知 search 动作: " + action)
+    }
+
+    // ================= gateway =================
+
+    private fun gateway(action: String, a: JSONObject, c: Context): String = when (action) {
+        "status" -> ok(JSONObject()
+            .put("running", gw.isRunning())
+            .put("starting", gw.isStarting)
+            .put("port", gw.port())
+            .put("procAlive", gw.procAlive())
+            .put("err", gw.lastError())
+            .put("pid", gw.pid()))
+        "start" -> ok(JSONObject().put("ok", gw.start()).put("err", gw.lastError()).put("ms", 0))
+        "stop" -> { gw.stop(); ok(JSONObject().put("ok", true)) }
+        "restart" -> ok(JSONObject().put("ok", gw.restart()).put("err", gw.lastError()))
+        "info" -> ok(gw.diagJson(context))
+        // 2026-12-01：网络自检 —— 用本 App 自己的 node 发一次真实请求，
+        // 把完整错误栈显示出来。日志里只有 “Connection error.” 这种一句话，
+        // 根本看不出是 DNS、TLS 还是超时。
+        "netcheck" -> ok(gw.netCheck(a.optString("url", "https://api.stepfun.com/v1/models")))
+        // 2026-12-01：链路中间有人替证书（SELF_SIGNED_CERT_IN_CHAIN）。
+        // 默认只拼信任库（安全）；实在拼不上时允许手动放宽，重启后生效。
+        "setTls" -> {
+            val on = a.optBoolean("on", false)
+            context.getSharedPreferences("gw", Context.MODE_PRIVATE).edit().putBoolean("tlsRelaxed", on).apply()
+            ok(JSONObject().put("ok", true).put("tlsRelaxed", on))
+        }
+        "getTls" -> ok(JSONObject().put("tlsRelaxed",
+            context.getSharedPreferences("gw", Context.MODE_PRIVATE).getBoolean("tlsRelaxed", false)))
+        "log" -> {
+            val n = a.optInt("lines", 200)
+            ok(JSONObject().put("text", Tail.read(gw.logFile(), n)))
+        }
+        "clearLog" -> { gw.logFile().writeText(""); ok(JSONObject()) }
+        else -> err("未知 gateway 动作")
+    }
+
+    // ================= brain =================
+
+    private fun brain(action: String, a: JSONObject, c: Context): String = when (action) {
+        "list" -> ok(JSONObject()
+            .put("providers", store.listProviders())
+            .put("active", store.active()))
+        "addProvider" -> ok(JSONObject().put("ok", store.addProvider(a))) // 不直接生效，等 apply
+        "updateProvider" -> ok(JSONObject().put("ok", store.updateProvider(a)))
+        "removeProvider" -> ok(JSONObject().put("ok", store.removeProvider(a.optString("id"))))
+        "apply" -> {
+            val id = a.optString("id")
+            val model = a.optString("model")
+            val okApply = store.apply(id, model)
+            if (okApply) {
+                // 2026-12-01：以前这里同步 gw.restart()（停进程 + sleep 1.2s + 起进程 + 等端口），
+                // 整段跑在 WebView 的 JS 调用线程上 → 界面卡死，点完什么都点不动。
+                // 现在配置写完立刻返回，重启丢后台；前端轮询 gateway.status 看结果。
+                pool.execute {
+                    try { gw.restart() } catch (t: Throwable) {
+                        Boot.trace(context, "apply 后台重启失败: " + t.message)
+                    }
+                }
+                ok(JSONObject().put("ok", true).put("restarted", true).put("async", true).put("err", ""))
+            } else err("应用失败: 提供商不存在或缺少地址/模型")
+        }
+        "preset" -> {
+            val pid = a.optString("id")
+            val p = BrainStore.presetById(pid)
+            if (p == null) err("没有这个预设: " + pid)
+            else ok(JSONObject().put("provider", p))
+        }
+        "presets" -> ok(JSONObject().put("items", BrainStore.presets()))
+        "scanLocal" -> {
+            val hs = ArrayList<String>()
+            a.optJSONArray("hosts")?.let { for (i in 0 until it.length()) hs.add(it.optString(i)) }
+            // 默认再探一下本机网关所在网卡的常见局域网地址（.1 和自身 IP）
+            ok(store.scanLocal(hs))
+        }
+        "probe" -> ok(store.probe(a.optString("id"), a.optString("model")))
+        "models" -> ok(store.fetchModels(a.optString("id")))
+        "importEnv" -> ok(JSONObject().put("providers", store.importEnv()))
+        else -> err("未知 brain 动作")
+    }
+
+    // ================= chat =================
+
+    private fun chat(action: String, a: JSONObject, c: Context): String = when (action) {
+        // 2026-12-01：聊天发图。图片以 base64 传进来（WebView 读文件受限于 FileProvider，
+        // 用系统选择器 + JS 读 base64 最稳），存到 files/attachments/ 下，返回绝对路径给 send 引用。
+        "attach" -> {
+            try {
+                val b64 = a.optString("data").substringAfter(",")
+                val mime = a.optString("mime", "image/jpeg")
+                if (b64.isBlank()) {
+                    err("图片数据为空")
+                } else {
+                    val ext = when {
+                        mime.contains("png") -> "png"
+                        mime.contains("webp") -> "webp"
+                        mime.contains("gif") -> "gif"
+                        else -> "jpg"
+                    }
+                    val dir = File(gw.root, "attachments").apply { mkdirs() }
+                    val f = File(dir, "img-" + System.currentTimeMillis() + "-" + (1000..9999).random() + "." + ext)
+                    f.writeBytes(android.util.Base64.decode(b64, android.util.Base64.NO_WRAP))
+                    ok(JSONObject().put("path", f.absolutePath).put("size", f.length())
+                        .put("data", "data:" + mime + ";base64," + android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP))
+                        .put("mime", mime))
+                }
+            } catch (t: Throwable) { err("写入附件失败: " + t.message) }
+        }
+        // 2026-12-02：视频抽帧。模型没有原生的视频输入（能收视频的只有 Gemini/GPT 原生接口，
+        // 而我们走的是通用 chat/completions），所以把视频拆成几帧静态图送给模型。
+        // 帧数：首/1/4/1/2/3/4/尾，最多 5 帧；时长超过 3 分钟只取前 3 分钟。
+        // 抽帧失败必须明确报错，不许「假装成功返回空」——那是和当年静默丢图一样的坑。
+        "attachVideo" -> {
+            try {
+                val b64 = a.optString("data").substringAfter(",")
+                if (b64.isBlank()) {
+                    err("视频数据为空")
+                } else {
+                    val dir = File(gw.root, "attachments").apply { mkdirs() }
+                    val src = File(dir, "vid-" + System.currentTimeMillis() + "-" + (1000..9999).random() + ".mp4")
+                    src.writeBytes(android.util.Base64.decode(b64, android.util.Base64.NO_WRAP))
+                    val frames = extractVideoFrames(src, 5)
+                    src.delete() // 原始视频不留（几十 MB，没意义）
+                    if (frames.isEmpty()) {
+                        err("无法从视频里取到画面（格式不支持或文件损坏）")
+                    } else {
+                        val arr = JSONArray()
+                        for (f in frames) {
+                            arr.put(JSONObject()
+                                .put("path", f.absolutePath)
+                                .put("data", "data:image/jpeg;base64," + android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP))
+                                .put("mime", "image/jpeg"))
+                        }
+                        ok(JSONObject().put("frames", arr).put("count", arr.length()))
+                    }
+                }
+            } catch (t: Throwable) { err("视频处理失败: " + (t.message ?: t.javaClass.simpleName)) }
+        }
+        "send" -> { val r = ok(beginChat(a)); r }
+        "streamRead" -> {
+            val id = a.optString("id")
+            val h = cache["stream:" + id] as? StreamHandle
+            if (h == null) err("流不存在") else ok(h.snapshot())
+        }
+        "streamStop" -> {
+            val h = cache.remove("stream:" + a.optString("id")) as? StreamHandle
+            h?.cancel()
+            ok(JSONObject().put("ok", true))
+        }
+        "abort" -> {
+            for (k in cache.keys.toList()) {
+                if (k.startsWith("stream:")) (cache.remove(k) as? StreamHandle)?.cancel()
+            }
+            ok(JSONObject().put("ok", true))
+        }
+        else -> err("未知 chat 动作")
+    }
+
+    /**
+     * 三档策略：
+     *  - direct：直连提供商（OpenAI 兼容 SSE，带现场推理）
+     *  - gateway_stream：网关 /v1/chat/completions（会话原生，无推理中间态）
+     *  - gateway_cli：SDK 型提供商（Anthropic/GLM/混元…），走 openclaw agent，轮询 jsonl
+     */
+    private fun beginChat(a: JSONObject): JSONObject {
+        val sessionId = a.optString("sessionId").ifBlank { gw.newSessionId() }
+        val text = a.optString("text").trim()
+        // 2026-12-01：本轮图片（本地绝对路径）。有图时文本可为空。
+        val imgPath = a.optString("image").trim()
+        val imgMime = a.optString("mime", "image/jpeg")
+        // 2026-12-02：视频抽帧后，第一帧在 image，其余在 images[] 里
+        val imgPaths = ArrayList<String>()
+        if (imgPath.isNotBlank()) imgPaths.add(imgPath)
+        a.optJSONArray("images")?.let { for (i in 0 until it.length()) { val x = it.optString(i).trim(); if (x.isNotBlank()) imgPaths.add(x) } }
+        val mode = a.optString("mode", "auto")
+        // 2026-12-02：联网搜索开关。
+        // 为什么放在这里而不是让模型自己调 web_search：网关默认后端 DuckDuckGo 在国内
+        // DNS 直接被拒（实测 ECONNREFUSED），模型调 web_search 必然失败，然后它会
+        // 拿「搜索失败」当结论继续编。改成：开关打开时先在本地搜一遍，
+        // 把结果作为事实依据直接塞进本轮上下文——用户看到的就是「它真的查了」。
+        var userText = text
+        var searchTrace = JSONObject()
+        if (a.optBoolean("web", false) && text.isNotBlank()) {
+            try {
+                val sr = SearchKit.search(context, text, 6)
+                searchTrace = sr
+                val ctxText = SearchKit.asContext(sr)
+                if (ctxText.isNotBlank()) {
+                    userText = text + "\n\n" + ctxText +
+                        "\n（以上是实时检索结果，请优先依据它回答；如果里面没有答案就直说没查到。）"
+                } else {
+                    // 搜不到也要让模型知道，否则它会当作「没有这回事」
+                    userText = text + "\n\n（联网检索没有返回结果，请如实说明没查到，不要编造。）"
+                }
+            } catch (t: Throwable) {
+                Boot.trace(context, "本地搜索失败: " + (t.message ?: t.javaClass.simpleName))
+            }
+        }
+        val hid = "s" + System.nanoTime().toString(36)
+        val h = StreamHandle(hid, sessionId)
+        cache["stream:" + hid] = h
+        val strategy: String
+        when (mode) {
+            "direct" -> {
+                strategy = "direct"
+                gw.appendUserMessage(sessionId, text, imgPath, imgMime)
+                val hist = gw.directHistoryMulti(sessionId, userText, imgPaths, imgMime)
+                val model = a.optString("model")
+                val ref = Knowledge.contextFor(context, text, 2600)
+                DirectClient.sysSuffix = buildString {
+                    append("你是「永无止境」App 里的助手，运行在用户的手机上。")
+                    append("该 App 内嵌 OpenClaw 网关：App 是面板，网关是手（工具/会话/记忆），你背后的模型是脑。")
+                    append("回答用简体中文，简洁直接，不客套。不确定就说不确定。")
+                    if (ref.isNotBlank()) { append("\n以下是本机随包文档，可作为事实依据：\n"); append(ref) }
+                }
+                pool.execute { DirectClient.stream(store.currentProvider(), model, hist, h) }
+            }
+            "gateway_cli" -> {
+                strategy = "gateway_cli"
+                // 2026-12-01：CLI 模式由 openclaw agent 自己写会话文件，
+                // 以前这里先 appendUserMessage 会写出一条孤立的用户消息，读回时对不上。
+                pool.execute { gw.runAgentTurn(sessionId, userText, h) }
+            }
+            else -> {
+                strategy = "gateway_stream"
+                // 2026-12-01：/v1 是无状态接口，网关不会替这次请求写会话。
+                // 不写 → 历史里没有本轮用户消息，模型看不到上下文，重开会话也看不到用户说过什么。
+                gw.appendUserMessage(sessionId, text, imgPath, imgMime)
+                val hist = gw.openaiHistoryMulti(sessionId, userText, imgPaths, imgMime)
+                val port = gw.port(); val tok = gw.token(); val model = a.optString("model")
+                pool.execute { GatewayClient.stream(port, tok, model, hist, h) }
+            }
+        }
+        val ret = JSONObject().put("ok", true).put("id", hid).put("sessionId", sessionId).put("strategy", strategy)
+        // 把检索结果回给界面：用户能看到「这次真的查了，查到几条、来自哪个引擎」
+        if (searchTrace.length() > 0) ret.put("search", searchTrace)
+        return ret
+    }
+
+    // ================= session =================
+
+    private fun session(action: String, a: JSONObject): String = when (action) {
+        "list" -> ok(JSONObject().put("items", gw.sessionMeta()))
+        "load" -> ok(JSONObject().put("id", a.optString("id")).put("messages", gw.sessionMessagesWithImages(a.optString("id"))))
+        "new" -> ok(JSONObject().put("id", gw.createSession()))
+        "id" -> ok(JSONObject().put("id", a.optString("id").ifBlank { "main" }))
+        "rename", "delete", "clear" ->
+            // 对话存档归网关所有：只允许改名（写侧车索引），删除提示不可用
+            err("会话存档由网关持有；请用「新对话」开启新会话")
+        else -> err("未知 session 动作")
+    }
+
+    // ================= diag =================
+
+    private fun diag(action: String, a: JSONObject): String = when (action) {
+        "summary" -> ok(gw.diagJson(context))
+        "crash" -> ok(JSONObject().put("text", CrashCatcher.read(context)))
+        "exportLog" -> {
+            val f = File(context.getExternalFilesDir(null), "gateway-" + System.currentTimeMillis() + ".log")
+            try { f.writeText(Tail.read(gw.logFile(), 5000)); ok(JSONObject().put("path", f.absolutePath)) }
+            catch (t: Throwable) { err("导出失败: " + t.message) }
+        }
+        "exportCrash" -> {
+            val txt = CrashCatcher.read(context)
+            if (txt.isBlank()) err("没有崩溃记录") else {
+                val f = File(context.getExternalFilesDir(null), "crash-" + System.currentTimeMillis() + ".txt")
+                try { f.writeText(txt); ok(JSONObject().put("path", f.absolutePath)) }
+                catch (t: Throwable) { err("导出失败: " + t.message) }
+            }
+        }
+        "appLog" -> {
+            val dir = File(context.filesDir, "yongwuzhijing")
+            val f = File(dir, Boot.todayFile())
+            ok(JSONObject().put("text", Tail.read(f, 300)))
+        }
+        else -> err("未知 diag 动作")
+    }
+
+    // ================= ui =================
+
+    private fun ui(action: String, a: JSONObject): String = when (action) {
+        "iconList" -> ok(IconSwitcher.info().put("current", IconSwitcher.current(context))
+            .put("keys", org.json.JSONArray().apply { IconSwitcher.list().forEach { put(it.second) } }))
+        "iconSet" -> {
+            val key = a.optString("key").let { if (it.isBlank()) a.optString("alias") else it }
+            if (key.isBlank()) err("缺 key")
+            else { IconSwitcher.set(context, key); ok(JSONObject().put("current", IconSwitcher.current(context))) }
+        }
+        "setWallpaper" -> {
+            IconSwitcher.openWallpaperPicker(context)
+            ok(JSONObject().put("opened", true))
+        }
+        "battery" -> {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+            ok(JSONObject().put("ignoring", pm.isIgnoringBatteryOptimizations(context.packageName)))
+        }
+        "requestBattery" -> {
+            try {
+                val i = android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                    .setData(android.net.Uri.parse("package:" + context.packageName))
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(i)
+                ok(JSONObject().put("ok", true))
+            } catch (t: Throwable) { err(t.message ?: "") }
+        }
+        "info" -> ok(JSONObject()
+            // 2026-11-30 修：原来 VERSION 是硬编码常量 "5.0.0"，改名升级后仍显示 5.0.0，
+            // 等于假数据。现在读真实包版本（versionName + versionCode）。
+            .put("version", appVersionName())
+            .put("sdk", android.os.Build.VERSION.SDK_INT)
+            .put("device", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
+            .put("mem", memInfo(context)))
+        else -> err("未知 ui 动作")
+    }
+
+    // ================= 技能 / 钱包 / 检索（持久化在 files/yongwuzhijing） =================
+
+    private fun store(name: String): JSONObject = try {
+        JSONObject(File(context.filesDir, "yongwuzhijing/" + name).readText())
+    } catch (t: Throwable) { JSONObject() }
+
+    private fun saveEnt(name: String, o: JSONObject) {
+        File(context.filesDir, "yongwuzhijing/").mkdirs()
+        File(context.filesDir, "yongwuzhijing/" + name).writeText(o.toString(2))
+    }
+
+    private fun skill(action: String, a: JSONObject): String {
+        val o = store("skills.json")
+        val arr = o.optJSONArray("items") ?: JSONArray().also { o.put("items", it) }
+        when (action) {
+            "list" -> return ok(JSONObject().put("items", arr))
+            "toggle" -> {
+                val id = a.optString("id")
+                for (i in 0 until arr.length()) {
+                    val s = arr.getJSONObject(i)
+                    if (s.optString("id") == id) { s.put("on", a.optBoolean("on", true)); saveEnt("skills.json", o); return ok(JSONObject()) }
+                }
+                return err("技能不存在")
+            }
+            else -> return err("未知 skill 动作")
+        }
+    }
+
+    private fun wallet(action: String, a: JSONObject): String {
+        val o = store("wallet.json")
+        val arr = o.optJSONArray("items") ?: JSONArray().also { o.put("items", it) }
+        when (action) {
+            "list" -> return ok(JSONObject().put("items", arr))
+            "add" -> {
+                val name = a.optString("name").trim()
+                val key = a.optString("key").trim()
+                if (name.isBlank() || key.isBlank()) return err("名称和密钥都要填")
+                for (i in 0 until arr.length()) if (arr.getJSONObject(i).optString("name") == name) return err("已存在同名密钥")
+                arr.put(JSONObject().put("name", name).put("key", key).put("ts", System.currentTimeMillis()))
+                saveEnt("wallet.json", o); return ok(JSONObject())
+            }
+            "remove" -> {
+                val name = a.optString("name")
+                val kept = JSONArray()
+                for (i in 0 until arr.length()) if (arr.getJSONObject(i).optString("name") != name) kept.put(arr.getJSONObject(i))
+                o.put("items", kept); saveEnt("wallet.json", o); return ok(JSONObject())
+            }
+            else -> return err("未知 wallet 动作")
+        }
+    }
+
+    private fun retrieve(action: String, a: JSONObject): String = when (action) {
+        "info" -> ok(JSONObject()
+            .put("dir", File(context.filesDir, "yongwuzhijing/kb").apply { mkdirs() }.absolutePath)
+            .put("files", File(context.filesDir, "yongwuzhijing/kb").list()?.size ?: 0)
+            .put("embed", "keyword（本地关键词召回）")
+            .put("vec", Knowledge.vecInfo().put("docs", Knowledge.count(context))))
+        else -> err("未知 retrieve 动作")
+    }
+
+    private fun kb(action: String, a: JSONObject): String = when (action) {
+        "search" -> ok(JSONObject().put("items", Knowledge.search(context, a.optString("q"), a.optInt("top", 6))))
+        "count" -> ok(JSONObject().put("n", Knowledge.count(context)).put("vec", Knowledge.vecInfo()))
+        "read" -> {
+            val path = a.optString("path")
+            val txt = Knowledge.read(context, path)
+            if (txt.isBlank()) err("没找到这篇文档") else ok(JSONObject().put("text", txt.takeLast(20000)))
+        }
+        else -> err("未知 kb 动作")
+    }
+
+    // ================= 小工具 =================
+
+    private fun ok(o: JSONObject): String {
+        // 2026-12-01 修假绿：以前无条件 put("ok", true)，把内层已经写好的
+        // ok:false（probe/models 失败）覆盖成成功 → 前端永远看到“✓ 连通”，
+        // 只是 ms/text 缺失显示成 undefinedms /（空回复）。
+        // 现在：内层已经明确给过 ok 就尊重它。
+        if (!o.has("ok")) o.put("ok", true)
+        return o.toString()
+    }
+
+    /**
+     * 从视频里均匀抽 n 帧，转成 JPEG 文件。
+     *
+     * MediaMetadataRetriever 是系统 API，不需要任何第三方库或 ffmpeg。
+     * 注意两点：
+     *  - 必须 try/catch：损坏文件会让 getFrameAtTime 抛异常，不能让它冒到界面上变成 ANR
+     *  - 抽完必须 release()，否则句柄泄漏，抽第二个视频就失败
+     */
+    private fun extractVideoFrames(video: File, n: Int): List<File> {
+        val r = android.media.MediaMetadataRetriever()
+        val out = ArrayList<File>()
+        try {
+            r.setDataSource(video.absolutePath)
+            val durMs = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            if (durMs <= 0L) return out
+            // 最多取前 180 秒：短视频通常是重点，长视频后面的帧大概率是空白结尾
+            val span = minOf(durMs, 180_000L)
+            val dir = File(gw.root, "attachments").apply { mkdirs() }
+            val pts = if (n <= 1) listOf(span / 2) else (0 until n).map { i -> span * i / (n - 1).toLong() }.distinct()
+            for (i in pts.indices) {
+                val bmp = try {
+                    r.getFrameAtTime(pts[i] * 1000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                } catch (t: Throwable) { null }
+                if (bmp == null) continue
+                val f = File(dir, "frame-" + System.currentTimeMillis() + "-" + i + ".jpg")
+                try {
+                    f.outputStream().use { os ->
+                        bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, os)
+                    }
+                    if (f.length() > 0) out.add(f) else f.delete()
+                } catch (t: Throwable) {
+                    f.delete()
+                } finally {
+                    bmp.recycle()
+                }
+            }
+            return out
+        } catch (t: Throwable) {
+            Boot.trace(context, "视频抽帧失败: " + (t.message ?: t.javaClass.simpleName))
+            return out
+        } finally {
+            try { r.release() } catch (_: Throwable) {}
+        }
+    }
+
+
+    private fun err(msg: String): String = JSONObject().put("ok", false).put("err", msg).toString()
+
+    /** 真实包版本（versionName + versionCode），不再用硬编码常量冒充 */
+    private fun appVersionName(): String = try {
+        val pi = context.packageManager.getPackageInfo(context.packageName, 0)
+        val vn = pi.versionName ?: "?"
+        val vc = if (android.os.Build.VERSION.SDK_INT >= 28) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
+        vn + " (" + vc + ")"
+    } catch (t: Throwable) { VERSION }
+
+    private fun memInfo(ctx: Context): String = try {
+        val rt = Runtime.getRuntime()
+        val am = ctx.getSystemService(android.app.ActivityManager::class.java)
+        val mi = android.app.ActivityManager.MemoryInfo()
+        am.getMemoryInfo(mi)
+        "堆 " + (rt.totalMemory() - rt.freeMemory()) / 1048576 + "/" + rt.maxMemory() / 1048576 + "MB · 系统可用 " + mi.availMem / 1048576 + "MB"
+    } catch (t: Throwable) { "未知" }
+}
+
+/** 读文件尾部若干行（避免整文件进内存） */
+object Tail {
+    fun read(f: File, n: Int): String = try {
+        if (!f.exists()) "(无)" else run {
+            val len = f.length()
+            if (len <= 512 * 1024L) {
+                val lines = f.readLines()
+                lines.takeLast(n).joinToString("\n")
+            } else {
+                java.io.RandomAccessFile(f, "r").use { raf ->
+                    val start = maxOf(0L, len - 256 * 1024L)
+                    raf.seek(start)
+                    val buf = ByteArray((len - start).toInt())
+                    raf.readFully(buf)
+                    String(buf, Charsets.UTF_8).split('\n').takeLast(n).joinToString("\n")
+                }
+            }
+        }
+    } catch (t: Throwable) { "(读取失败: " + t.message + ")" }
+}
+
+/** 读 InputStream 到字符串（在 IO 线程调用） */
+object Io {
+    fun readAll(input: InputStream, max: Int = 4 * 1024 * 1024): String {
+        val out = ByteArrayOutputStream()
+        val b = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val r = input.read(b)
+            if (r < 0) break
+            total += r
+            if (total > max) break
+            out.write(b, 0, r)
+        }
+        return String(out.toByteArray(), Charsets.UTF_8)
+    }
+}
