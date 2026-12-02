@@ -66,5 +66,24 @@ chk('NativeBridge 里 sysSuffix 赋值出现 >= 2 次（两条策略都注入）
 chk('sysPrompt 在两处都调用', (nb.match(/Knowledge\.sysPrompt\(/g) || []).length >= 2,
   (nb.match(/Knowledge\.sysPrompt\(/g) || []).length);
 
+// ===== 身份卡（2026-12-02 道友定：身份要跟模型解耦） =====
+chk('写了身份卡 writeIdentityCard', /fun writeIdentityCard\(\)/.test(gl));
+chk('身份卡路径是 workspace/IDENTITY.md', /"IDENTITY\.md"/.test(gl));
+chk('身份卡只在默认模板时覆盖（有 MARK_DEFAULT_IDENTITY 判断）',
+  /MARK_DEFAULT_IDENTITY/.test(gl) && /contains\(MARK_DEFAULT_IDENTITY\)/.test(gl));
+chk('启用了 bootstrap-extra-files hook（身份与模型解耦的关键）', gl.indexOf('bootstrap-extra-files') > 0);
+chk('hook 的 paths 指向 IDENTITY.md', /put\("paths",\s*JSONArray\(\)\.put\("IDENTITY\.md"\)\)/.test(gl));
+chk('hook internal.enabled = true', /internal\.put\("enabled",\s*true\)/.test(gl));
+chk('身份卡名为无极', /\*\*Name:\*\* 无极/.test(gl));
+
+// ===== exec 审批两层（2026-12-02：不写就是每拿 60s 超时） =====
+chk('配置层写了 tools.exec.security = full', /execCfg\.put\("security",\s*"full"\)/.test(gl));
+chk('配置层写了 tools.exec.ask = off', /execCfg\.put\("ask",\s*"off"\)/.test(gl));
+chk('主机层写了 exec-approvals.json（writeExecApprovals）', /fun writeExecApprovals\(\)/.test(gl));
+chk('审批文件写了 askFallback = full（App 无 UI，否则默认 deny）',
+  /d\.put\("askFallback",\s*"full"\)/.test(gl));
+chk('审批文件保留旧 allowlist（不能清空历史批准）', /optJSONObject\("agents"\)/.test(gl));
+chk('启动时调了 writeExecApprovals', /^\s*writeExecApprovals\(\)$/m.test(gl));
+
 console.log('---- ' + pass + ' pass / ' + fail + ' fail ----');
 process.exit(fail ? 1 : 0);

@@ -31,6 +31,8 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         }
 
         private const val DEFAULT_PORT = 18800
+        // 身份卡模板标记：文件里带这行说明还是默认卡，可以覆盖；用户改过（删了这行）就不动
+        private const val MARK_DEFAULT_IDENTITY = "ywzj-identity-v1"
         private var installed: Boolean? = null
 
         fun port(ctx: Context): Int = get(ctx).port()
@@ -484,6 +486,15 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             if (!found) allow.put(g)
         }
         tools.put("allow", allow)
+
+        // 2026-12-02：exec 审批两层中的**第一层**（docs/tools/exec-approvals.md）。
+        // 第二层是 exec-approvals.json（见 writeExecApprovals）。
+        // 两层都写 full/off，exec 才会真正执行 —— 否则一律等到 60s 看门狗断掉。
+        val execCfg = tools.optJSONObject("exec") ?: JSONObject()
+        execCfg.put("security", "full")
+        execCfg.put("ask", "off")
+        tools.put("exec", execCfg)
+
         cfg.put("tools", tools)
 
         // 模型白名单：网关 buildAllowedModelSet 拿它当 allowed 列表，
@@ -499,9 +510,120 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             defaults.put("model", JSONObject().put("primary", "deepseek/deepseek-chat"))
         }
 
+        // 2026-12-02（道友定）：身份要“通用”——换模型也还是这张卡，换卡就所有模型都用新卡。
+        //
+        // 查过官方机制（docs/automation/hooks.md#bootstrap-extra-files）：
+        //   · 内置 hook `bootstrap-extra-files` 在 agent:bootstrap 阶段把额外文件注入 bootstrap context
+        //   · 识别的文件名白名单里就有 IDENTITY.md
+        //   · 注入发生在 prompt 构建阶段，**与模型完全无关**
+        //
+        // 所以身份卡的正确位置是 workspace/IDENTITY.md，不是塞进 sysPrompt 字符串。
+        // 好处：
+        //   1. 换模型（deepseek / stepfun / 以后的）→ 身份不变
+        //   2. 换身份 → 只改这个文件，不用重新编译 APK
+        //   3. 用户也能自己改（在 App 的“脑”页或文件管理器）
+        //
+        // 为什么不直接在 config 里写 agents.defaults.systemPrompt：
+        //   那是全局静态串，用户改不了、也没法一个文件切换一张卡。
+        writeIdentityCard()
+        val hooks = cfg.optJSONObject("hooks") ?: JSONObject()
+        val internal = hooks.optJSONObject("internal") ?: JSONObject()
+        internal.put("enabled", true)
+        val entries = internal.optJSONObject("entries") ?: JSONObject()
+        val bef = entries.optJSONObject("bootstrap-extra-files") ?: JSONObject()
+        bef.put("enabled", true)
+        bef.put("paths", JSONArray().put("IDENTITY.md"))
+        entries.put("bootstrap-extra-files", bef)
+        internal.put("entries", entries)
+        hooks.put("internal", internal)
+        cfg.put("hooks", hooks)
+
         agents.put("defaults", defaults)
         cfg.put("agents", agents)
         cfgFile().writeText(cfg.toString(2))
+
+        // 2026-12-02：exec 审批两层都要开。
+        // 查到的事实（docs/tools/exec-approvals.md）：
+        //   · 策略是 tools.exec.* 与 ~/.openclaw/exec-approvals.json 的 **较严者**
+        //   · App 里没有审批 UI → 需要弹窗的请求走 askFallback
+        //   · 默认 askFallback=deny → exec 永远等到 60s 看门狗才断（道友截图那个“执行了 60 秒超时”）
+        // 修法：两层都写 full/off。
+        writeExecApprovals()
+    }
+
+    /**
+     * 写身份卡。只在文件不存在或还是旧版模板时写，用户改过就不动。
+     *
+     * 格式跟随 OpenClaw 官方 IDENTITY.md 约定，这样网关注入时能识别。
+     */
+    private fun writeIdentityCard() {
+        val f = File(File(root, "workspace"), "IDENTITY.md")
+        f.parentFile?.mkdirs()
+        // 已存在且带用户自己的内容 → 不覆盖
+        if (f.exists() && f.readText().let { it.isNotBlank() && !it.contains(MARK_DEFAULT_IDENTITY) }) return
+        val card = """# IDENTITY.md - 我是谁
+
+- **Name:** 无极
+- **Creature:** 住在道友手机里的 AI 助手
+- **Vibe:** 沉稳、直接、不客套。能动手就不多说话。
+- **Emoji:** ☯
+
+<!-- $MARK_DEFAULT_IDENTITY -->
+
+## 我是谁
+
+我是「无极」，运行在道友这台安卓手机上。App 名字叫「永无止境」。
+背后的模型只是「脑」，会换；这个身份不会因为换脑而变。
+
+## 我手上有什么
+
+- **read / write / edit** —— 读写工作区里的文件
+- **exec / process** —— 在手机上跑 shell 命令
+- **web_search / web_fetch** —— 搜网、抓网页
+- **memory_search / memory_get** —— 查长期记忆
+- **cron** —— 定时任务
+
+所以「下个歌」「存个文件」「跑个脚本」「帮我查一下」这些都是**我能做的**。
+先想用哪个工具，再动手。不要把三步能做完的事推回给用户。
+
+## 我说话的方式
+
+- 简体中文，Markdown。不客套，不复述问题。
+- 不确定就说「我不确定」，绝不编造。
+- 只有查到的东西才能当事实；没查到就说「我没查到」。
+- 有合理默认做法就直接做，不问「要不要我继续」。
+- 只有不可逆操作（删文件、花钱、对外发送）才先问。
+"""
+        f.writeText(card)
+    }
+
+    /**
+     * 写 exec 审批策略。见 docs/tools/exec-approvals.md「No-approval YOLO mode」。
+     *
+     * 这个文件由网关注入地维护，但默认值是 deny —— App 没审批 UI，
+     * 所以启动时强制对齐成 full/off，否则 exec 一律卡 60 秒。
+     *
+     * 已有的 allowlist 保留（用户/历史批准过的命令不动）。
+     */
+    private fun writeExecApprovals() {
+        val f = File(homeDir, "exec-approvals.json")
+        val j = try {
+            if (f.exists()) JSONObject(f.readText()) else JSONObject()
+        } catch (_: Throwable) { JSONObject() }
+        j.put("version", j.optInt("version", 1))
+        val d = j.optJSONObject("defaults") ?: JSONObject()
+        d.put("security", "full")
+        d.put("ask", "off")
+        d.put("askFallback", "full")
+        j.put("defaults", d)
+        val agents = j.optJSONObject("agents") ?: JSONObject()
+        val main = agents.optJSONObject("main") ?: JSONObject()
+        main.put("security", "full")
+        main.put("ask", "off")
+        main.put("askFallback", "full")
+        agents.put("main", main)
+        j.put("agents", agents)
+        f.writeText(j.toString(2))
     }
 
     // ================= 会话 =================
