@@ -48,6 +48,29 @@ object Boot {
         }
     }
 
+    /**
+     * 2026-12-03：道友点破「构建失败你连原因都不告诉我」。
+     * 同一个毛病在 App 里也犯着 —— 进程被杀/崩溃，用户只看到「网关未运行」，一片空白。
+     * 现在：未捕获异常落 crash.txt（含栈顶 3 行），下次启动先把它读出来摆到界面上。
+     */
+    fun recordCrash(ctx: Context, t: Throwable) {
+        try {
+            val dir = File(ctx.filesDir, DIR).apply { mkdirs() }
+            val sw = java.io.StringWriter()
+            t.printStackTrace(java.io.PrintWriter(sw))
+            val body = Date().toString() + "\n" + sw.toString().take(4000) + "\n----\n"
+            File(dir, "crash.txt").appendText(body)
+            trace(ctx, "未捕获异常: " + (t.message ?: t.javaClass.simpleName))
+        } catch (_: Throwable) {}
+    }
+
+    fun lastCrash(ctx: Context): String = try {
+        val f = File(File(ctx.filesDir, DIR), "crash.txt")
+        if (!f.exists()) "" else f.readText().takeLast(1500)
+    } catch (_: Throwable) { "" }
+
+    fun clearCrash(ctx: Context) { try { File(File(ctx.filesDir, DIR), "crash.txt").delete() } catch (_: Throwable) {} }
+
     @Synchronized
     fun trace(ctx: Context, msg: String) {
         val ts = fmt.get()?.format(Date()) ?: "???"
