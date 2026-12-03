@@ -63,6 +63,7 @@ class NativeBridge(private val context: Context) {
                 "search" -> search(action, args)
                 "launch" -> launch(action, args, context)
                 "mem" -> mem(action, args)
+                "tool" -> tool(action, args)
                 else -> err("未知域: " + domain)
             }
         } catch (t: Throwable) {
@@ -542,6 +543,36 @@ class NativeBridge(private val context: Context) {
         File(context.filesDir, "yongwuzhijing/" + name).writeText(o.toString(2))
     }
 
+    /**
+     * 2026-12-03：技能面板以前是个空壳 —— 注册表从未写过内容，永远是空数组。
+     * 现在明确列出「真的能调」的技能及其调用方式，toggle 仍保留（关掉会从清单消失）。
+     */
+    private fun skillsCatalog(): JSONArray {
+        val off = try { store("skills.json").optJSONArray("items") } catch (e: Throwable) { null }
+        fun enabled(id: String): Boolean {
+            if (off == null) return true
+            for (i in 0 until off.length()) {
+                val o = off.optJSONObject(i) ?: continue
+                if (o.optString("id") == id && !o.optBoolean("on", true)) return false
+            }
+            return true
+        }
+        val arr = JSONArray()
+        fun add(id: String, name: String, desc: String, call: String) {
+            if (!enabled(id)) return
+            arr.put(JSONObject().put("id", id).put("name", name).put("desc", desc).put("call", call))
+        }
+        add("search", "联网搜索", "必应+百度，返回标题/链接/摘要", "tool.run(id=search, arg=关键词)")
+        add("kb", "随身文档", "本机打包的 OpenClaw 文档检索", "tool.run(id=kb, arg=关键词)")
+        add("memory", "长期记忆", "读/写 MEMORY.md 与 LESSONS.md", "tool.run(id=mem|remember|lesson)")
+        add("image", "看图", "发图直接识别（多模态）", "直接在对话里附图")
+        add("video", "看视频", "抽 5 帧理解画面", "直接附图/视频")
+        add("launch", "拉起 App", "打开指定包名或搜索", "launch.open(pkg) / launch.search(q)")
+        add("gateway", "网关面板", "启停/状态/日志/网络诊断", "面板操作（需用户点）")
+        add("evolution", "改自己", "读写 GitHub 源码→CI 编译→发布", "需用户确认后推送")
+        return arr
+    }
+
     private fun skill(action: String, a: JSONObject): String {
         val o = store("skills.json")
         val arr = o.optJSONArray("items") ?: JSONArray().also { o.put("items", it) }
@@ -600,6 +631,103 @@ class NativeBridge(private val context: Context) {
             if (txt.isBlank()) err("没找到这篇文档") else ok(JSONObject().put("text", txt.takeLast(20000)))
         }
         else -> err("未知 kb 动作")
+    }
+
+    // ================= tool：App 侧真实能做的事（2026-12-03） =================
+    //
+    // 起因（道友）："工具方面呢？有没有完善优化，调动方面呢？权限方面呢？技能方面呢？"
+    // 查下来：检索里搜不到技能/命令；技能面板是个空壳；模型说"我做不到"时没有一条
+    // 真正能执行的通道。这里补：这些能力真实存在，且**通过对话就能调动**。
+    //
+    // 边界（不动安全线）：只列只读/写 App 自己目录的动作；重启网关、改配置这类
+    // 破坏性动作仍然只让用户在面板上点，不给模型调。
+
+    private fun tool(action: String, a: JSONObject): String = when (action) {
+        "list" -> ok(JSONObject().put("items", toolList()))
+        // 统一入口：模型/用户说"执行 X"，这里真跑一次，返回输出
+        "run" -> {
+            val id = a.optString("id")
+            val arg = a.optString("arg")
+            when (id) {
+                "time" -> ok(JSONObject().put("text", java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.CHINA).format(java.util.Date())))
+                "sysinfo" -> ok(toolSysInfo())
+                "storage" -> ok(toolStorage())
+                "mem" -> ok(JSONObject().put("text", Knowledge.memoryContext(context, arg, 6000)))
+                "kb" -> ok(JSONObject().put("items", Knowledge.search(context, arg, 6)))
+                "search" -> ok(JSONObject().put("items", SearchKit.search(context, arg, 6)))
+                "lesson" -> ok(JSONObject().put("ok", Knowledge.addLesson(context, arg)))
+                "remember" -> ok(JSONObject().put("ok", Knowledge.rememberFact(context, arg)))
+                "daily" -> ok(JSONObject().put("ok", Knowledge.appendDaily(context, arg)))
+                "files" -> ok(JSONObject().put("items", toolFiles()))
+                "skills" -> ok(JSONObject().put("items", skillsCatalog()))
+                else -> err("没有这个工具：" + id)
+            }
+        }
+        else -> err("未知 tool 动作")
+    }
+
+    /** 工具清单：给面板展示，也给模型当"我能做什么"的事实依据 */
+    private fun toolList(): JSONArray {
+        val arr = JSONArray()
+        fun add(id: String, name: String, desc: String, needs: String) {
+            arr.put(JSONObject().put("id", id).put("name", name).put("desc", desc).put("arg", needs))
+        }
+        add("time", "当前时间", "手机本地时间", "")
+        add("sysinfo", "设备信息", "型号/系统/剩余空间", "")
+        add("storage", "存储占用", "App 数据与缓存大小", "")
+        add("mem", "查记忆", "读长期记忆与相关教训（可带关键词）", "关键词(可空)")
+        add("kb", "查随身文档", "在打包的 OpenClaw 文档里检索", "关键词")
+        add("search", "联网搜索", "必应/百度，返回标题+链接+摘要", "关键词")
+        add("lesson", "记教训", "把这次的坑写进 LESSONS.md", "一段话")
+        add("remember", "记事实", "写进长期记忆 MEMORY.md", "一段话")
+        add("daily", "记流水", "追加到当天记录", "一段话")
+        add("files", "工作区文件", "列出 workspace 下的文件", "")
+        add("skills", "技能清单", "内置技能及其能否调用", "")
+        return arr
+    }
+
+    private fun toolSysInfo(): JSONObject {
+        val dm = android.util.DisplayMetrics()
+        @Suppress("DEPRECATION")
+        val wm = context.getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager
+        wm.defaultDisplay.getMetrics(dm)
+        val st = android.os.StatFs(context.filesDir.absolutePath)
+        val freeMb = st.availableBytes / 1024 / 1024
+        val totalMb = st.totalBytes / 1024 / 1024
+        return JSONObject()
+            .put("model", android.os.Build.MODEL)
+            .put("brand", android.os.Build.BRAND)
+            .put("android", android.os.Build.VERSION.RELEASE + " (API " + android.os.Build.VERSION.SDK_INT + ")")
+            .put("screen", dm.widthPixels.toString() + "x" + dm.heightPixels)
+            .put("freeMb", freeMb).put("totalMb", totalMb)
+    }
+
+    private fun toolStorage(): JSONObject {
+        fun size(f: File): Long {
+            if (!f.exists()) return 0
+            if (f.isFile) return f.length()
+            var n = 0L
+            f.listFiles()?.forEach { n += size(it) }
+            return n
+        }
+        val files = size(File(context.filesDir.absolutePath))
+        val cache = size(context.cacheDir)
+        return JSONObject()
+            .put("filesMb", files / 1024 / 1024)
+            .put("cacheMb", cache / 1024 / 1024)
+            .put("path", context.filesDir.absolutePath)
+    }
+
+    /** 工作区文件列表（只在 App 自己的 files/workspace 里，不出这个目录） */
+    private fun toolFiles(): JSONArray {
+        val arr = JSONArray()
+        val root = File(File(context.filesDir, "workspace"), "memory")
+        root.mkdirs()
+        root.listFiles()?.sortedByDescending { it.name }?.take(50)?.forEach {
+            arr.put(JSONObject().put("name", it.name).put("size", it.length())
+                .put("mtime", it.lastModified()))
+        }
+        return arr
     }
 
     // ================= 小工具 =================
