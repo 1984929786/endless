@@ -84,7 +84,7 @@ object ShellKit {
         // 一次性：先标记再执行，即使执行崩了也不能重放
         it.put("state", "running"); o.put(id, it); save(ctx, o)
         val out = exec(ctx, cmd, it.optString("cwd"), timeoutSec)
-        it.put("state", out.optBoolean("ok") ? "done" : "failed")
+        it.put("state", if (out.optBoolean("ok")) "done" else "failed")
             .put("out", out.optString("out").take(4000))
             .put("code", out.optInt("code", -1))
         o.put(id, it); save(ctx, o)
