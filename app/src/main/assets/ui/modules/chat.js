@@ -172,6 +172,9 @@
     // 2026-12-03：用户这句话同时落进当天记忆流水（memory/YYYY-MM-DD.md），
     // 这样「上一轮说过什么」在开新会话后仍然记得，不再每轮从零开始。
     try { C.call('mem', 'daily', { text: '用户：' + String(text || '').slice(0, 200) }); } catch (e) {}
+    // 2026-12-03：每发一次消息顺手看一眼有没有待批命令。
+    // 模型在后台"申请"跑命令时不会打断对话，用户下一次开口就能看到审批条 —— 不打断、也不漏。
+    try { if (window.Y && window.Y.pollApprovals) window.Y.pollApprovals(); } catch (e) {}
     var r = C.call('chat', 'sendAsync', {
       sessionId: S.sessionId, text: text, mode: mode,
       model: S.brain.id + '/' + S.brain.model,
