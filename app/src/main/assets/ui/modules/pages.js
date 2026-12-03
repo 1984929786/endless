@@ -36,6 +36,30 @@
   // 模型发起的命令只落成一张待批单，绝不自己跑。这里把它顶到屏幕上，
   // 用户点"同意"才真正执行，执行结果（含退出码和输出）也留在同一条里。
   var _approvals = [];
+  // 2026-12-03 道友问「现在网关怎么回事」，界面只给了一个红点。
+  // 以后起不来/掉了，直接把原因写在聊天页顶部：崩在哪、最后一条日志、连拉几次都失败。
+  function renderGwBar() {
+    var el = document.getElementById('gwbar');
+    if (!el) return;
+    try {
+      var r = Y.call('gw', 'diag', {});
+      renderApprovals();
+      {
+        var d = (r && r.data) || {};
+        var msg = '';
+        if (!d.running) {
+          msg = '网关未运行';
+          if (d.err) msg += '：' + d.err;
+          if (d.crash) msg += '\n上次崩溃：' + d.crash;
+        }
+        if (d.restarts > 0 && !d.running) msg += '\n已自动拉起 ' + d.restarts + ' 次';
+        if (msg) { el.textContent = msg; el.classList.add('on'); }
+        else { el.textContent = ''; el.classList.remove('on'); }
+      }
+    } catch (e) {}
+  }
+  window.Y.renderGwBar = renderGwBar;
+
   function pollApprovals() {
     var r = C.call('shell', 'list', {});
     _approvals = (r && r.ok && r.items) ? r.items : [];
@@ -78,6 +102,7 @@
 
   function renderSessions() {
     try { pollApprovals(); } catch (e) {}
+    try { renderGwBar(); } catch (e) {}
     var r = C.call('session', 'list', {});
     var el = C.$('#sessions');
     if (!r.ok) { el.innerHTML = '<div class="hint" style="padding:16px">' + C.esc(r.err || '读取失败') + '</div>'; return; }
