@@ -65,6 +65,7 @@ class NativeBridge(private val context: Context) {
                 "mem" -> mem(action, args)
                 "tool" -> tool(action, args)
                 "proj" -> proj(action, args)
+                "shell" -> shell(action, args)
                 else -> err("未知域: " + domain)
             }
         } catch (t: Throwable) {
@@ -708,6 +709,8 @@ class NativeBridge(private val context: Context) {
                 "proj-check" -> ok(JSONObject().put("text", ProjectKit.check(context, ProjectKit.root(context), arg)))
                 "open-app" -> launch("app", JSONObject().put("pkg", arg), context)
                 "installed-apps" -> launch("installed", JSONObject().put("match", arg), context)
+                // 工具侧也只能"申请"，执行权在用户手上
+                "shell" -> ok(JSONObject().put("req", ShellKit.request(context, arg, "模型发起", "")).put("note", "已提交待批，需要你点同意后才会执行"))
                 else -> err("没有这个工具：" + id)
             }
         }
@@ -732,6 +735,22 @@ class NativeBridge(private val context: Context) {
         }
     }
 
+    /**
+     * shell 域（2026-12-03 道友定）：模型能申请执行命令，但**必须用户点同意**。
+     * 这一层是 UI 的入口；模型侧只能走 request，拿不到 approve。
+     */
+    private fun shell(action: String, a: JSONObject): String = when (action) {
+        "request" -> {
+            val cmd = a.optString("cmd").trim()
+            if (cmd.isBlank()) err("命令为空")
+            else ok(JSONObject().put("req", ShellKit.request(context, cmd, a.optString("why"), a.optString("cwd"))))
+        }
+        "list" -> ok(JSONObject().put("items", ShellKit.list(context)))
+        "approve" -> ok(ShellKit.approve(context, a.optString("id"), a.optInt("timeout", 60)))
+        "deny" -> ok(ShellKit.deny(context, a.optString("id")))
+        else -> err("未知 shell 动作")
+    }
+
     /** 工具清单：给面板展示，也给模型当"我能做什么"的事实依据 */
     private fun toolList(): JSONArray {
         val arr = JSONArray()
@@ -754,6 +773,7 @@ class NativeBridge(private val context: Context) {
         add("proj-check", "检查代码", "JS/JSON 语法自检", "相对路径")
         add("open-app", "打开 App", "按包名拉起手机上已装的应用", "包名")
         add("installed-apps", "已装应用", "列出本机应用（可模糊匹配）", "关键词(可空)")
+        add("shell", "执行命令", "申请执行 shell（需你点同意后才跑）", "命令")
         return arr
     }
 
