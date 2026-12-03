@@ -169,6 +169,9 @@
       ? pick.frames.slice(1).map(function (x) { return x.path; }) : [];
     // 2026-12-02：改调 sendAsync。它只建句柄、立刻返回 id，搜索和发起请求
     // 都丢到原生后台线程 —— 点发送不再阻塞 UI（以前同步跑搜索会卡 1~3 秒）。
+    // 2026-12-03：用户这句话同时落进当天记忆流水（memory/YYYY-MM-DD.md），
+    // 这样「上一轮说过什么」在开新会话后仍然记得，不再每轮从零开始。
+    try { C.call('mem', 'daily', { text: '用户：' + String(text || '').slice(0, 200) }); } catch (e) {}
     var r = C.call('chat', 'sendAsync', {
       sessionId: S.sessionId, text: text, mode: mode,
       model: S.brain.id + '/' + S.brain.model,
