@@ -64,6 +64,7 @@ class NativeBridge(private val context: Context) {
                 "launch" -> launch(action, args, context)
                 "mem" -> mem(action, args)
                 "tool" -> tool(action, args)
+                "proj" -> proj(action, args)
                 else -> err("未知域: " + domain)
             }
         } catch (t: Throwable) {
@@ -403,7 +404,8 @@ class NativeBridge(private val context: Context) {
                 val ref = Knowledge.contextFor(context, text, 2600)
                 // 2026-12-02：身份/能力/事实/行为四条纪律统一走 Knowledge.sysPrompt
                 DirectClient.sysSuffix = Knowledge.sysPrompt(context, ref, Knowledge.memoryContext(context, text, 4000))
-                pool.execute { DirectClient.stream(store.currentProvider(), model, hist, h) }
+                // 2026-12-03：带工具的循环版 —— 模型能真的查/读/写，而不是"我做不到"
+                pool.execute { agentStream(store.currentProvider(), model, hist, h) }
             }
             "gateway_cli" -> {
                 strategy = "gateway_cli"
@@ -431,6 +433,46 @@ class NativeBridge(private val context: Context) {
     }
 
     // ================= session =================
+
+    // ================= 工具循环（2026-12-03） =================
+    //
+    // 道友："增加一些开发项目的技能和工具，权限可以放开点，要不然开发编程无法展开。"
+    // 真正的"放开"不是给个开关，而是让模型自己能把事做完：
+    //   想查 → search_web；要记 → remember_fact；要写代码 → file_write → code_check → 自己修。
+    // 这一层就是那个闭环。上限 6 轮，防止它在两个工具之间打转。
+    private fun agentStream(provider: JSONObject, model: String, history: JSONArray, h: StreamHandle) {
+        val projRoot = ProjectKit.root(context)
+        val tools = try { ToolLoop.spec() } catch (t: Throwable) { JSONArray() }
+        val msgs = JSONArray()
+        for (i in 0 until history.length()) msgs.put(history.getJSONObject(i))
+        try {
+            for (round in 0 until ToolLoop.MAX_ROUNDS) {
+                val textBuf = StringBuilder()
+                val calls = ArrayList<JSONObject>()
+                DirectClient.stream(provider, model, msgs, h, tools, textBuf, calls, round)
+                if (h.isCancelled()) return
+                if (calls.isEmpty()) return // 模型不再需要工具 → 结束
+                // 助手这一轮的 tool_calls 必须原样进历史，否则下一轮接口会 400
+                val tc = JSONArray()
+                for (c in calls) tc.put(JSONObject().put("id", c.optString("id")).put("type", "function")
+                    .put("function", JSONObject().put("name", c.optString("name")).put("arguments", c.optString("args"))))
+                msgs.put(JSONObject().put("role", "assistant")
+                    .put("content", textBuf.toString()).put("tool_calls", tc))
+                for (c in calls) {
+                    val name = c.optString("name")
+                    h.step("用工具：" + name)
+                    val out = ToolLoop.exec(name, c.optString("args"), context, projRoot)
+                    h.step("完成：" + name, done = true)
+                    msgs.put(JSONObject().put("role", "tool").put("tool_call_id", c.optString("id"))
+                        .put("content", out.take(8000)))
+                }
+            }
+            // 到上限还没收敛：说清楚，而不是无限循环
+            h.step("工具调用达到上限（" + ToolLoop.MAX_ROUNDS + " 轮）", done = true)
+        } catch (t: Throwable) {
+            h.fail("工具循环失败：" + (t.message ?: t.javaClass.simpleName))
+        }
+    }
 
     // ================= mem：长期记忆（2026-12-03） =================
     // 以前 App 里没有任何「记住」的通道，用户说过的话只活在当前会话文件里，
@@ -660,10 +702,34 @@ class NativeBridge(private val context: Context) {
                 "daily" -> ok(JSONObject().put("ok", Knowledge.appendDaily(context, arg)))
                 "files" -> ok(JSONObject().put("items", toolFiles()))
                 "skills" -> ok(JSONObject().put("items", skillsCatalog()))
+                // 2026-12-03：写代码/编译链路 —— 模型能在这里真的建项目、改文件、自检
+                "proj-list" -> ok(JSONObject().put("text", ProjectKit.list(ProjectKit.root(context), arg)))
+                "proj-read" -> ok(JSONObject().put("text", ProjectKit.read(ProjectKit.root(context), arg)))
+                "proj-check" -> ok(JSONObject().put("text", ProjectKit.check(context, ProjectKit.root(context), arg)))
+                "open-app" -> launch("app", JSONObject().put("pkg", arg), context)
+                "installed-apps" -> launch("installed", JSONObject().put("match", arg), context)
                 else -> err("没有这个工具：" + id)
             }
         }
         else -> err("未知 tool 动作")
+    }
+
+    /**
+     * 2026-12-03：项目域 —— 开发编程的落地通道（面板也能直接调）。
+     * 与 ToolLoop 用的是同一个沙箱（files/projects），一处改两边都变。
+     */
+    private fun proj(action: String, a: JSONObject): String {
+        val root = ProjectKit.root(context)
+        return when (action) {
+            "list" -> ok(JSONObject().put("text", ProjectKit.list(root, a.optString("dir"))))
+            "read" -> ok(JSONObject().put("text", ProjectKit.read(root, a.optString("path"))))
+            "write" -> ok(JSONObject().put("text", ProjectKit.write(root, a.optString("path"), a.optString("content"))))
+            "patch" -> ok(JSONObject().put("text", ProjectKit.patch(root, a.optString("path"), a.optString("find"), a.optString("replace"))))
+            "delete" -> ok(JSONObject().put("text", ProjectKit.delete(root, a.optString("path"))))
+            "check" -> ok(JSONObject().put("text", ProjectKit.check(context, root, a.optString("path"))))
+            "root" -> ok(JSONObject().put("path", root.absolutePath))
+            else -> err("未知 proj 动作")
+        }
     }
 
     /** 工具清单：给面板展示，也给模型当"我能做什么"的事实依据 */
@@ -683,6 +749,11 @@ class NativeBridge(private val context: Context) {
         add("daily", "记流水", "追加到当天记录", "一段话")
         add("files", "工作区文件", "列出 workspace 下的文件", "")
         add("skills", "技能清单", "内置技能及其能否调用", "")
+        add("proj-list", "项目文件", "列出 App 项目目录（模型可读写）", "子目录(可空)")
+        add("proj-read", "读项目文件", "读一个源码文件", "相对路径")
+        add("proj-check", "检查代码", "JS/JSON 语法自检", "相对路径")
+        add("open-app", "打开 App", "按包名拉起手机上已装的应用", "包名")
+        add("installed-apps", "已装应用", "列出本机应用（可模糊匹配）", "关键词(可空)")
         return arr
     }
 
