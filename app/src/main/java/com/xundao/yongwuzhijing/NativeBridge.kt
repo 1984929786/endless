@@ -62,6 +62,7 @@ class NativeBridge(private val context: Context) {
                 "kb" -> kb(action, args)
                 "search" -> search(action, args)
                 "launch" -> launch(action, args, context)
+                "mem" -> mem(action, args)
                 else -> err("未知域: " + domain)
             }
         } catch (t: Throwable) {
@@ -385,6 +386,12 @@ class NativeBridge(private val context: Context) {
         }
         // 2026-12-02：句柄由 sendAsync 预先建好（已入 cache），这里不再重复创建
         val hid = h.id
+        // 2026-12-03：把本轮用户发言落进当天流水（memory/YYYY-MM-DD.md）。
+        // 天道/寻道的连续性就靠这个；App 以前连「昨天聊了什么」都留不下。
+        // 只记用户侧，助手回复由会话 jsonl 保底，避免记忆文件被长回复灌满。
+        if (text.isNotBlank()) {
+            try { Knowledge.appendDaily(context, "用户：" + text.replace(RegExp("\\s+"), " ").take(200)) } catch (_: Throwable) {}
+        }
         val strategy: String
         when (mode) {
             "direct" -> {
@@ -394,7 +401,7 @@ class NativeBridge(private val context: Context) {
                 val model = a.optString("model")
                 val ref = Knowledge.contextFor(context, text, 2600)
                 // 2026-12-02：身份/能力/事实/行为四条纪律统一走 Knowledge.sysPrompt
-                DirectClient.sysSuffix = Knowledge.sysPrompt(context, ref)
+                DirectClient.sysSuffix = Knowledge.sysPrompt(context, ref, Knowledge.memoryContext(context, text, 4000))
                 pool.execute { DirectClient.stream(store.currentProvider(), model, hist, h) }
             }
             "gateway_cli" -> {
@@ -412,7 +419,7 @@ class NativeBridge(private val context: Context) {
                 val port = gw.port(); val tok = gw.token(); val model = a.optString("model")
                 // 2026-12-02：默认走的就是这条，但以前根本没有 system ——
                 // 模型不知道自己是「无极」、不知道手机能干什么，一遇事就答「我做不到」。
-                DirectClient.sysSuffix = Knowledge.sysPrompt(context, Knowledge.contextFor(context, text, 2000))
+                DirectClient.sysSuffix = Knowledge.sysPrompt(context, Knowledge.contextFor(context, text, 2000), Knowledge.memoryContext(context, text, 4000))
                 pool.execute { GatewayClient.stream(port, tok, model, withSys(hist), h) }
             }
         }
@@ -424,14 +431,40 @@ class NativeBridge(private val context: Context) {
 
     // ================= session =================
 
+    // ================= mem：长期记忆（2026-12-03） =================
+    // 以前 App 里没有任何「记住」的通道，用户说过的话只活在当前会话文件里，
+    // 开新会话就全没了。现在：读记忆 / 追加当天流水 / 记长期事实 / 记教训。
+    private fun mem(action: String, a: JSONObject): String = when (action) {
+        "context" -> ok(JSONObject().put("text", Knowledge.memoryContext(context, a.optString("q"))))
+        "daily" -> ok(JSONObject().put("ok", Knowledge.appendDaily(context, a.optString("text"))))
+        "lesson" -> ok(JSONObject().put("ok", Knowledge.addLesson(context, a.optString("text"))))
+        "remember" -> ok(JSONObject().put("ok", Knowledge.rememberFact(context, a.optString("text"))))
+        "files" -> {
+            val o = JSONObject()
+            for (n in listOf("MEMORY.md", "LESSONS.md")) {
+                val f = Knowledge.memoryFile(context, n)
+                o.put(n, if (f.exists()) f.length() else 0L)
+            }
+            ok(o)
+        }
+        "read" -> {
+            val f = Knowledge.memoryFile(context, a.optString("name", "MEMORY.md"))
+            ok(JSONObject().put("text", if (f.exists()) (try { f.readText().take(20000) } catch (e: Throwable) { "" }) else ""))
+        }
+        else -> err("未知 mem 动作")
+    }
+
     private fun session(action: String, a: JSONObject): String = when (action) {
         "list" -> ok(JSONObject().put("items", gw.sessionMeta()))
         "load" -> ok(JSONObject().put("id", a.optString("id")).put("messages", gw.sessionMessagesWithImages(a.optString("id"))))
         "new" -> ok(JSONObject().put("id", gw.createSession()))
         "id" -> ok(JSONObject().put("id", a.optString("id").ifBlank { "main" }))
-        "rename", "delete", "clear" ->
-            // 对话存档归网关所有：只允许改名（写侧车索引），删除提示不可用
-            err("会话存档由网关持有；请用「新对话」开启新会话")
+        // 2026-12-03：以前这里一律报「会话存档由网关持有」，导致会话右侧的 × 永远点不动。
+        // 现在 delete 真能删（改名 .deleted 可恢复）；clear 等于新建一条空会话。
+        "delete" -> if (gw.deleteSession(a.optString("id"))) ok(JSONObject().put("ok", true))
+                    else err("这条会话删不掉（可能不存在，或它是主会话）")
+        "clear" -> ok(JSONObject().put("id", gw.createSession()))
+        "rename" -> err("改名还没做")
         else -> err("未知 session 动作")
     }
 
