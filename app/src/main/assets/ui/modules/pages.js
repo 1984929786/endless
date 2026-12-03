@@ -46,13 +46,33 @@
       var on = it.id === S.sessionId ? ' on' : '';
       html += '<div class="sitem' + on + '" data-id="' + C.esc(it.id) + '">' +
         '<div class="t">' + C.esc(it.title || '新对话') + '</div>' +
-        '<div class="m">' + C.esc(C.fmtTime(it.updated)) + ' · ' + (it.count || 0) + ' 条</div></div>';
+        '<div class="m">' + C.esc(C.fmtTime(it.updated)) + ' · ' + (it.count || 0) + ' 条</div>' +
+        '<button class="sdel" data-del="' + C.esc(it.id) + '" title="删除该会话">×</button></div>';
     });
     el.innerHTML = html;
     C.$all('#sessions .sitem').forEach(function (n) {
       n.addEventListener('click', function () {
         Y.chat.loadSession(n.getAttribute('data-id'));
         closeSessions();
+      });
+    });
+    // 2026-12-03：每条会话右侧的删除键。
+    // 以前这里「×」是「关闭侧栏」的意思，用户以为是「删掉这条会话」，按了没反应 —— 错觉最伤人。
+    // 现在：点 × → 从列表里真的删掉（文件改名为 .deleted，可恢复，不物理删除）。
+    C.$all('#sessions .sdel').forEach(function (b) {
+      b.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        var id = b.getAttribute('data-del');
+        if (!id) return;
+        if (!window.confirm('删除这条会话？\n（只是从列表移除，文件保留可恢复）')) return;
+        var r = C.call('session', 'delete', { id: id });
+        if (r && r.ok) {
+          C.toast('已删除');
+          if (S.sessionId === id) Y.chat.newSession();
+          renderSessions();
+        } else {
+          C.toast((r && r.err) || '删除失败');
+        }
       });
     });
   }
