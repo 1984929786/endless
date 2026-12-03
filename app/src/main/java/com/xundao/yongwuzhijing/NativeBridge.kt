@@ -360,37 +360,16 @@ class NativeBridge(private val context: Context) {
         // DNS 直接被拒（实测 ECONNREFUSED），模型调 web_search 必然失败，然后它会
         // 拿「搜索失败」当结论继续编。改成：开关打开时先在本地搜一遍，
         // 把结果作为事实依据直接塞进本轮上下文——用户看到的就是「它真的查了」。
-        var userText = text
-        var searchTrace = JSONObject()
-        var searchNote = ""
+        val userText = text
         // 2026-12-02 道友点破：不能发什么都搜一遍。
         // 现在两道门：① web 开关（默认开）② Knowledge.needSearch 判断这句话该不该查。
         // 闲聊/算数/操作指令/写代码 → 一次网络请求都不发；查了还搜不对 → 明说没查到。
-        // 2026-12-03：搜之前先把问题收窄。整句丢出去必是零相关（道友原话：
-        // 「很多交互它是直接整句话搜索的，根本不联系上下文」）。
-        val query = if (text.isBlank()) "" else Knowledge.searchQuery(text)
-        if (a.optBoolean("web", true) && text.isNotBlank() && query.isNotBlank() && Knowledge.needSearch(text)) {
-            h.step("正在搜索：" + query.take(24))
-            try {
-                val sr = SearchKit.search(context, query, 6)
-                searchTrace = sr
-                val ctxText = SearchKit.asContext(sr)
-                if (ctxText.isNotBlank()) {
-                    val n = sr.optJSONArray("items")?.length() ?: 0
-                    h.step("搜到 " + n + " 条（" + sr.optString("engine") + "）", done = true)
-                    userText = text + "\n\n" + ctxText +
-                        "\n（以上是实时检索结果，按编号引用；里面没有答案就直说没查到，不要编。）"
-                } else {
-                    searchNote = sr.optString("err")
-                    h.step("没搜到可用结果", err = true)
-                    userText = text + "\n\n（联网检索没有返回有效结果，请如实说明没查到，绝对不要编造。）"
-                }
-            } catch (t: Throwable) {
-                h.step("搜索失败", err = true)
-                Boot.trace(context, "本地搜索失败: " + (t.message ?: t.javaClass.simpleName))
-                userText = text + "\n\n（联网检索出错，请如实说明没查到，不要编造。）"
-            }
-        }
+        // 2026-12-04 道友定：不再用「关键词表猜要不要搜」。
+        // 那是笨办法 —— 猜错就把整句丢给必应，猜对也只会搜不会想。
+        // 寻道从来没干过这件事：它把完整历史发给模型，搜索做成工具，
+        // 由模型自己判断「这句话在问什么、要不要查、查什么词」。
+        // 这里保留 web 开关：关掉时沿用旧行为（不预先搜），
+        // 开的时候也不再预先搜 —— 一律交给 ToolLoop 里的 search_web。
         // 2026-12-02：句柄由 sendAsync 预先建好（已入 cache），这里不再重复创建
         val hid = h.id
         // 2026-12-03：把本轮用户发言落进当天流水（memory/YYYY-MM-DD.md）。
@@ -432,12 +411,10 @@ class NativeBridge(private val context: Context) {
                 // 模型不知道自己是「无极」、不知道手机能干什么，一遇事就答「我做不到」。
                 DirectClient.sysSuffix = Knowledge.sysPrompt(context, Knowledge.contextFor(context, text, 2000), Knowledge.memoryContext(context, text, 4000))
                 h.onFinish = { done -> gw.appendAssistantMessage(sessionId, done) }
-                pool.execute { GatewayClient.stream(port, tok, model, withSys(hist), h) }
+                pool.execute { agentGwStream(port, tok, model, withSys(hist), h) }
             }
         }
         val ret = JSONObject().put("ok", true).put("id", hid).put("sessionId", sessionId).put("strategy", strategy)
-        // 把检索结果回给界面：用户能看到「这次真的查了，查到几条、来自哪个引擎」
-        if (searchTrace.length() > 0) ret.put("search", searchTrace)
         return ret
     }
 
@@ -477,6 +454,42 @@ class NativeBridge(private val context: Context) {
                 }
             }
             // 到上限还没收敛：说清楚，而不是无限循环
+            h.step("工具调用达到上限（" + ToolLoop.MAX_ROUNDS + " 轮）", done = true)
+        } catch (t: Throwable) {
+            h.fail("工具循环失败：" + (t.message ?: t.javaClass.simpleName))
+        }
+    }
+
+    /**
+     * 2026-12-04：网关这条路的工具循环。
+     * 和 agentStream 同一套逻辑，只是底层换成 /v1（网关自带会话与记忆）。
+     * 道友要的"参考寻道的方式"就是这一条：**历史给全 + 工具给模型自己调**，
+     * 而不是我在前面用关键词表猜"这句话要不要搜"。
+     */
+    private fun agentGwStream(port: Int, tok: String, model: String, history: JSONArray, h: StreamHandle) {
+        val projRoot = ProjectKit.root(context)
+        val tools = try { ToolLoop.spec() } catch (t: Throwable) { JSONArray() }
+        val msgs = JSONArray()
+        for (i in 0 until history.length()) msgs.put(history.getJSONObject(i))
+        try {
+            for (round in 0 until ToolLoop.MAX_ROUNDS) {
+                val textBuf = StringBuilder()
+                val calls = ArrayList<JSONObject>()
+                GatewayClient.streamWithTools(port, tok, model, msgs, h, tools, textBuf, calls, round)
+                if (h.isCancelled()) return
+                if (calls.isEmpty()) return
+                val tc = JSONArray()
+                for (c in calls) tc.put(JSONObject().put("id", c.optString("id")).put("type", "function")
+                    .put("function", JSONObject().put("name", c.optString("name")).put("arguments", c.optString("args"))))
+                msgs.put(JSONObject().put("role", "assistant").put("content", textBuf.toString()).put("tool_calls", tc))
+                for (c in calls) {
+                    val name = c.optString("name")
+                    h.step("用工具：" + name)
+                    val out = ToolLoop.exec(name, c.optString("args"), context, projRoot)
+                    h.step("完成：" + name, done = true)
+                    msgs.put(JSONObject().put("role", "tool").put("tool_call_id", c.optString("id")).put("content", out.take(8000)))
+                }
+            }
             h.step("工具调用达到上限（" + ToolLoop.MAX_ROUNDS + " 轮）", done = true)
         } catch (t: Throwable) {
             h.fail("工具循环失败：" + (t.message ?: t.javaClass.simpleName))
