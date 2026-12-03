@@ -348,7 +348,12 @@
     if (r.ok && r.messages) {
       for (var i = 0; i < r.messages.length; i++) {
         var m = r.messages[i];
-        S.messages.push({ role: m.role, text: m.content || '' });
+        var mi = { role: m.role === 'user' ? 'user' : 'agent', text: m.content || '' };
+        // 2026-12-03 修复「历史只显示用户发言、不显示回复」：
+        // 以前 loadSession 拿到 role=assistant 的消息却直接原样推入，
+        // 渲染端只认 user/agent 两种 —— assistant 被当成未知角色 → 气泡不画或画空。
+        if (m.img) mi.img = m.img;
+        S.messages.push(mi);
       }
     }
     renderAll();
