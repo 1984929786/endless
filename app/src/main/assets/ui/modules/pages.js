@@ -32,7 +32,52 @@
     C.$('#side').classList.remove('open');
   }
 
+  // ===== 待批执行（2026-12-03 道友定：shell 可以放，但每次要问我）=====
+  // 模型发起的命令只落成一张待批单，绝不自己跑。这里把它顶到屏幕上，
+  // 用户点"同意"才真正执行，执行结果（含退出码和输出）也留在同一条里。
+  var _approvals = [];
+  function pollApprovals() {
+    var r = C.call('shell', 'list', {});
+    _approvals = (r && r.ok && r.items) ? r.items : [];
+    renderApprovals();
+  }
+  function renderApprovals() {
+    var el = C.$('#approvals');
+    if (!el) return;
+    var pend = _approvals.filter(function (x) { return x.state === 'pending'; });
+    if (!pend.length) { el.innerHTML = ''; return; }
+    el.innerHTML = pend.map(function (x) {
+      return '<div class="approval" data-id="' + C.esc(x.id) + '">' +
+        '<div class="why">它想执行一条命令 · ' + C.esc(x.why || '未说明原因') + '</div>' +
+        '<code>' + C.esc(x.cmd) + '</code>' +
+        '<div class="row"><button class="no" data-deny="' + C.esc(x.id) + '">拒绝</button>' +
+        '<button class="ok" data-ok="' + C.esc(x.id) + '">同意并执行</button></div></div>';
+    }).join('');
+    C.$all('#approvals [data-ok]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var id = b.getAttribute('data-ok');
+        b.textContent = '执行中…'; b.disabled = true;
+        var r = C.call('shell', 'approve', { id: id, timeout: 60 });
+        var box = b.closest('.approval');
+        var out = document.createElement('div');
+        out.className = 'out';
+        out.textContent = (r && r.ok ? '退出码 ' + r.code : '失败：' + ((r && r.err) || '未知')) + '\n' + ((r && r.out) || '');
+        box.appendChild(out);
+        setTimeout(pollApprovals, 1200);
+      });
+    });
+    C.$all('#approvals [data-deny]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        C.call('shell', 'deny', { id: b.getAttribute('data-deny') });
+        pollApprovals();
+      });
+    });
+  }
+  window.Y = window.Y || {};
+  window.Y.pollApprovals = pollApprovals;
+
   function renderSessions() {
+    try { pollApprovals(); } catch (e) {}
     var r = C.call('session', 'list', {});
     var el = C.$('#sessions');
     if (!r.ok) { el.innerHTML = '<div class="hint" style="padding:16px">' + C.esc(r.err || '读取失败') + '</div>'; return; }
