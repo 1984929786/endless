@@ -818,6 +818,26 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         return id
     }
 
+    /**
+     * 2026-12-03：删除会话 = 从列表移除。
+     * 为什么不物理删：会话 jsonl 是网关写的，直接删文件网关可能重建；
+     * 而且用户手滑删掉重要对话不可逆。改名成 .deleted 既从列表消失，又能找回。
+     */
+    fun deleteSession(id: String): Boolean {
+        if (id.isBlank() || id == "main") return false
+        val dir = sessionsDir()
+        val f = File(dir, id + ".jsonl")
+        var ok = false
+        if (f.exists()) ok = f.renameTo(File(dir, id + ".jsonl.deleted-" + System.currentTimeMillis()))
+        try {
+            val reg = registry()
+            val keys = reg.keys().asSequence().filter { reg.optJSONObject(it)?.optString("sessionId") == id }.toList()
+            for (k in keys) reg.remove(k)
+            if (keys.isNotEmpty()) File(dir, "sessions.json").writeText(reg.toString())
+        } catch (_: Throwable) {}
+        return ok
+    }
+
     /** 注册表：sessions.json 的 key → sessionId，UI 会话名要以此为准 */
     private fun registry(): JSONObject = try {
         JSONObject(File(sessionsDir(), "sessions.json").readText())
@@ -936,7 +956,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         }
         // 注册表里没有的（历史遗留/boot 记录）也列出来，排后面
         val known = HashSet(items.map { it.second })
-        dir.listFiles()?.filter { it.name.endsWith(".jsonl") }?.forEach {
+        dir.listFiles()?.filter { it.name.endsWith(".jsonl") && !it.name.contains(".deleted-") }?.forEach {
             val id = it.name.removeSuffix(".jsonl")
             if (!known.contains(id) && !id.startsWith("boot-") && !id.startsWith("plugin-")) items.add(Triple(id, id, it.lastModified()))
         }
@@ -956,14 +976,27 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     }
 
     private fun titleOf(arr: JSONArray, id: String): String {
-        for (i in arr.length() - 1 downTo 0) {
+        // 2026-12-03：以前取「最后一条 user 消息」，结果心跳/定时/系统注入那几段
+        // （"Read HEARTBEAT.md if it exis…"）把标题顶掉，列表看着乱七八糟。
+        // 现在从最早往后找第一条「像人说的话」，首条用户发言才代表这次会话。
+        for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            if (o.optString("role") == "user") {
-                val t = o.optString("content").replace(Regex("\\s+"), " ").trim()
-                if (t.isNotEmpty()) return if (t.length > 28) t.take(28) else t
-            }
+            if (o.optString("role") != "user") continue
+            val raw = o.optString("content").replace(Regex("\\s+"), " ").trim()
+            if (looksLikeHuman(raw)) return if (raw.length > 28) raw.take(28) else raw
         }
         return if (id.startsWith("main")) "主会话" else "新对话"
+    }
+
+    /** 心跳/定时/系统注入不算「人说的话」 */
+    private fun looksLikeHuman(t: String): Boolean {
+        if (t.isBlank()) return false
+        val bad = listOf(
+            "Read HEARTBEAT.md", "HEARTBEAT_OK", "[System]", "System:", "系统：",
+            "【盯梢】", "【提醒】", "systemEvent", "Sender (untrusted", "Conversation info", "对话上下文"
+        )
+        for (b in bad) if (t.contains(b, ignoreCase = true)) return false
+        return true
     }
 
     fun sessionMessages(id: String): JSONArray {
