@@ -406,12 +406,15 @@ class NativeBridge(private val context: Context) {
                 // 2026-12-02：身份/能力/事实/行为四条纪律统一走 Knowledge.sysPrompt
                 DirectClient.sysSuffix = Knowledge.sysPrompt(context, ref, Knowledge.memoryContext(context, text, 4000))
                 // 2026-12-03：带工具的循环版 —— 模型能真的查/读/写，而不是"我做不到"
+                h.onFinish = { done -> gw.appendAssistantMessage(sessionId, done) }
                 pool.execute { agentStream(store.currentProvider(), model, hist, h) }
             }
             "gateway_cli" -> {
                 strategy = "gateway_cli"
                 // 2026-12-01：CLI 模式由 openclaw agent 自己写会话文件，
                 // 以前这里先 appendUserMessage 会写出一条孤立的用户消息，读回时对不上。
+                // CLI 模式网关自己写会话文件，这里只在它没写成功时兜底（幂等检查在同名最后一条）
+                h.onFinish = { done -> gw.appendAssistantMessage(sessionId, done) }
                 pool.execute { gw.runAgentTurn(sessionId, userText, h) }
             }
             else -> {
@@ -424,6 +427,7 @@ class NativeBridge(private val context: Context) {
                 // 2026-12-02：默认走的就是这条，但以前根本没有 system ——
                 // 模型不知道自己是「无极」、不知道手机能干什么，一遇事就答「我做不到」。
                 DirectClient.sysSuffix = Knowledge.sysPrompt(context, Knowledge.contextFor(context, text, 2000), Knowledge.memoryContext(context, text, 4000))
+                h.onFinish = { done -> gw.appendAssistantMessage(sessionId, done) }
                 pool.execute { GatewayClient.stream(port, tok, model, withSys(hist), h) }
             }
         }
