@@ -58,6 +58,8 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         else siblingLibDir() ?: ownLibDir
     }
     private val nodeFile = File(libDir, "libnode.so")
+    /** 2026-12-03：给代码自检用 —— 内置 node 的绝对路径（空=没找到） */
+    fun nodeExe(): String = if (nodeFile.exists()) nodeFile.absolutePath else ""
     private val ocMain = File(ocDir, "openclaw.mjs")
     private val pidFile = File(root, "gateway.pid")
 
