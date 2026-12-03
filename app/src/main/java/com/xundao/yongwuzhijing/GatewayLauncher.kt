@@ -1377,6 +1377,11 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         // 之前 11 个 .so 只进 5 个，nodeOk 照样 true，界面照样打✓ —— “假绿”。
         val linkProbe = if (!binOk) "没文件" else probeLink()
         return JSONObject()
+            // 2026-12-03：界面要能回答「网关怎么回事」，不是只给一个红点。
+            .put("crash", CrashCatcher.read(c).takeLast(600))
+            .put("crash2", Boot.lastCrash(c).takeLast(600))
+            .put("restarts", restartCount())
+            .put("lastErr", lastErr)
             .put("running", isRunning())
             .put("starting", isStarting)
             .put("port", port())
