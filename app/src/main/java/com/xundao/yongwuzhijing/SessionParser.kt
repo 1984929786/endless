@@ -16,7 +16,7 @@ object SessionParser {
 
     fun toJson(f: File, limit: Int): JSONArray {
         val out = JSONArray()
-        val chain = chainOf(f) ?: return out
+        val chain = chainWithGaps(f, limit) ?: return out
         for (o in chain) {
             if (o.optString("type") != "message") continue
             val m = o.optJSONObject("message") ?: continue
@@ -109,6 +109,94 @@ object SessionParser {
         }
         chain.reverse()
         return chain
+    }
+
+    /**
+     * 2026-12-03 修复「会话里只显示用户发言、不显示助手回复」：
+     * 根因有两个，都是只会出现在真实数据结构里、单测样例覆盖不到的情况：
+     *   A) assistant 节点 content 为空数组（例如带图轮次之后、被中断的替身），回溯链里这一轮正文就没了；
+     *   B) 本轮真正的 assistant 文本挂在另一条分支（分支切换/toolResult 之后的续写），末端回溯走不到它。
+     * 修法：拿到链之后，对链里每一条 user 做一次「本轮补正文」：
+     *   - 找该 user 节点在这条链上的下一个 user 之前，链上有没有 assistant 文本；
+     *   - 没有，就按文件顺序在该 user 之后的节点里找第一条非工具结果的 assistant 文本，
+     *     且该节点没有出现在链上（否则会重复），才补进去。
+     * 这会保证「每条 user 后面至少有一条助手回复」，除非整轮确实没有任何助手文本
+     * （例如只调了下一次 user 就打断），那种情况下界面会显示「（没有收到任何内容）」，是真实信息。
+     */
+    private fun chainWithGaps(f: File, limit: Int): List<JSONObject>? {
+        val chain = chainOf(f) ?: return null
+        val all = readAll(f) ?: return chain
+        val seenIds = HashSet<String>()
+        for (o in chain) seenIds.add(o.optString("id"))
+        val result = ArrayList<JSONObject>(chain.size + 16)
+        val used = HashSet<String>()
+        for (i in chain.indices) {
+            val o = chain[i]
+            result.add(o)
+            used.add(o.optString("id"))
+            if (o.optString("type") != "message") continue
+            val m = o.optJSONObject("message") ?: continue
+            if (m.optString("role") != "user") continue
+            // 链上下一条（直到下一个 user）有没有正文
+            var hasText = false
+            var j = i + 1
+            while (j < chain.size) {
+                val nx = chain[j]
+                if (nx.optString("type") == "message") {
+                    val nm = nx.optJSONObject("message")
+                    if (nm != null && nm.optString("role") == "user") break
+                    val nt = nm?.let { textOfNode(it) } ?: ""
+                    if (nt.isNotBlank()) { hasText = true; break }
+                }
+                j++
+            }
+            if (hasText) continue
+            // 从全量里按顺序找这条 user 之后的第一个非工具 assistant 正文
+            val pos = all.indexOfFirst { it.optString("id") == o.optString("id") && it.optString("id").isNotEmpty() }
+            if (pos < 0) continue
+            var k = pos + 1
+            while (k < all.size) {
+                val nx = all[k]
+                if (nx.optString("type") == "message") {
+                    val nm = nx.optJSONObject("message")
+                    val role = nm?.optString("role") ?: ""
+                    if (role == "user") break
+                    val nid = nx.optString("id")
+                    if (!used.contains(nid)) {
+                        val nt = nm?.let { textOfNode(it) } ?: ""
+                        if (nt.isNotBlank()) { result.add(nx); used.add(nid); break }
+                    }
+                }
+                k++
+            }
+        }
+        return result
+    }
+
+    private fun textOfNode(m: JSONObject): String {
+        if (m.optString("role") == "toolResult") return ""
+        val parts = m.optJSONArray("content") ?: return ""
+        val sb = StringBuilder()
+        for (i in 0 until parts.length()) {
+            val p = parts.optJSONObject(i) ?: continue
+            if (p.optString("type") == "text") sb.append(p.optString("text"))
+        }
+        return sb.toString()
+    }
+
+    private fun readAll(f: File): List<JSONObject>? {
+        if (!f.exists()) return null
+        val objs = ArrayList<JSONObject>()
+        try {
+            f.bufferedReader(Charsets.UTF_8).use { r ->
+                while (true) {
+                    val line = r.readLine() ?: break
+                    if (line.isEmpty() || line[0] != '{') continue
+                    try { objs.add(JSONObject(line)) } catch (_: Throwable) {}
+                }
+            }
+        } catch (t: Throwable) { return null }
+        return objs
     }
 
     fun count(f: File): Int {
