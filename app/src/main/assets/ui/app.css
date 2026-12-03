@@ -226,7 +226,7 @@ input,textarea{font:inherit;color:var(--text)}
   border-radius:8px;padding:0 4px}
 
 /* 2026-12-03 待批执行条：模型申请跑命令时出现，用户点同意才执行 */
-#approvals{position:sticky;top:0;z-index:60;padding:0 8px}
+#approvals{z-index:60;padding:0 8px;flex:none;max-height:50vh;overflow-y:auto}
 .approval{background:#2b1d0e;border:1px solid #8a5a13;border-radius:10px;margin:6px 0;padding:10px 12px;color:#f3e2c7;font-size:13px}
 .approval .why{color:#c9a26a;margin-bottom:6px}
 .approval code{display:block;background:#1a1208;border-radius:6px;padding:8px;margin:6px 0;white-space:pre-wrap;word-break:break-all;color:#ffd9a0;font-size:12px}
