@@ -27,7 +27,16 @@ object ShellKit {
     private fun file(ctx: Context) = File(ctx.filesDir, "shell").apply { mkdirs() }.let { File(it, "pending.json") }
     private const val TTL_MS = 5 * 60 * 1000L
 
+    /** 2026-12-03：如果 load/save 抛异常，"过期的登记"会越积越多。这里兜一层。 */
+    private fun pruneOld(ctx: Context) {
+        try {
+            val f = file(ctx)
+            if (f.exists() && f.length() > 200_000) f.delete()
+        } catch (_: Throwable) {}
+    }
+
     private fun load(ctx: Context): JSONObject = try {
+        pruneOld(ctx)
         val f = file(ctx)
         if (f.exists()) JSONObject(f.readText()) else JSONObject()
     } catch (t: Throwable) { JSONObject() }
