@@ -118,7 +118,15 @@ class StreamHandle(val id: String, val sessionId: String) {
     @Synchronized fun progress() { kick() }
     @Synchronized fun textOf(): String = text.toString()
     @Synchronized fun fail(msg: String) { if (!done) { error = msg; done = true }; watchdog?.cancel() }
-    @Synchronized fun markDone() { if (!cancelled) done = true; watchdog?.cancel() }
+    // 2026-12-03：收工回调。模型说完话不代表落盘了 —— 以前回复只活在这个句柄里，
+    // 网关一重启就没了。NativeBridge 在这里把正文写进会话文件。
+    @Volatile var onFinish: ((String) -> Unit)? = null
+
+    @Synchronized fun markDone() {
+        if (!cancelled) done = true
+        watchdog?.cancel()
+        try { onFinish?.invoke(text) } catch (_: Throwable) {}
+    }
 
     fun isCancelled() = cancelled
 
