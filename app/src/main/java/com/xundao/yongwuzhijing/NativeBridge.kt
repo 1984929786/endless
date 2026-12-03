@@ -53,6 +53,7 @@ class NativeBridge(private val context: Context) {
                 "gateway" -> gateway(action, args, context)
                 "brain" -> brain(action, args, context)
                 "chat" -> chat(action, args, context)
+                "gw" -> gw(action, args, context)
                 "session" -> session(action, args)
                 "diag" -> diag(action, args)
                 "ui" -> ui(action, args)
@@ -477,6 +478,14 @@ class NativeBridge(private val context: Context) {
         } catch (t: Throwable) {
             h.fail("工具循环失败：" + (t.message ?: t.javaClass.simpleName))
         }
+    }
+
+    // gw：网关自检（界面据此说明"为什么没起来"）
+    private fun gw(action: String, a: JSONObject, c: Context): String = when (action) {
+        "diag" -> ok(gw.diagJson(c))
+        "start" -> ok(JSONObject().put("ok", gw.start()))
+        "clearCrash" -> { CrashCatcher.clear(c); Boot.clearCrash(c); ok(JSONObject().put("ok", true)) }
+        else -> err("未知 gw 动作")
     }
 
     // ================= mem：长期记忆（2026-12-03） =================
