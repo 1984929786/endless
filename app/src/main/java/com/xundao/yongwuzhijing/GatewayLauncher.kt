@@ -995,9 +995,23 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         if (t.isBlank()) return false
         val bad = listOf(
             "Read HEARTBEAT.md", "HEARTBEAT_OK", "[System]", "System:", "系统：",
-            "【盯梢】", "【提醒】", "systemEvent", "Sender (untrusted", "Conversation info", "对话上下文"
+            "【盯梢】", "【提醒】", "systemEvent", "Sender (untrusted", "Conversation info", "对话上下文",
+            // 2026-12-03 实测漏网：手机端 UI 把上下文包成一段英文方块塞进 user 消息，
+            // 会话列表标题就成了 "[Chat messages since your la…"。以下是各类注入的开头特征。
+            "[Chat messages since", "Chat messages since your", "was the last message",
+            "[Context]", "[Attachment]", "[Image", "[File:", "[Document",
+            "[Tool result", "[tool_result", "以下是", "以下内容来自",
+            "You are a personal assistant", "Tool availability"
         )
         for (b in bad) if (t.contains(b, ignoreCase = true)) return false
+
+        // 再兜一层：整段方括号开头的，几乎都是机器注入的，不是人打的字
+        if (t.startsWith("[") || t.startsWith("【") || t.startsWith("<")) {
+            val close = if (t.startsWith("[")) t.indexOf(']') else if (t.startsWith("【")) t.indexOf('】') else t.indexOf('>')
+            if (close in 1..40) return false
+        }
+        // 纯英文长句（无中文）且带换行 —— 用户的短指令一般有中文；这是启发式，宁缺勿滥
+        if (t.length > 60 && !t.any { it.code in 0x4E00..0x9FFF }) return false
         return true
     }
 
