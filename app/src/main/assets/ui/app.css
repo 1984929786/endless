@@ -235,3 +235,6 @@ input,textarea{font:inherit;color:var(--text)}
 .approval .ok{background:#2e7d32;color:#fff}
 .approval .no{background:#3a3a3a;color:#ddd}
 .approval .out{background:#0e0e0e;border-radius:6px;padding:8px;margin-top:8px;max-height:180px;overflow:auto;white-space:pre-wrap;font-size:11px;color:#bdbdbd}
+
+#gwbar{display:none;margin:8px;padding:10px 12px;border-radius:10px;background:#2a1f14;border:1px solid #7a5a2a;color:#e8c987;font-size:13px;line-height:1.5;white-space:pre-wrap;flex:none}
+#gwbar.on{display:block}
