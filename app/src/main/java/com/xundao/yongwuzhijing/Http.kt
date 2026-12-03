@@ -248,6 +248,46 @@ fun withSys(history: JSONArray): JSONArray {
 
 /** 走网关 OpenAI 兼容接口（原生会话/工具/记忆；文本流式，无推理中间态）。必须带 x-openclaw-api-key。 */
 object GatewayClient {
+    /**
+     * 2026-12-04：网关这条路也要能调工具。
+     * 以前只有 direct 有 ToolLoop，走网关时模型是个哑巴 —— 明明能搜能写文件，却只能回答"我做不到"。
+     * 这里复用 direct 那套解析：带 tools 请求，收集 tool_calls，交给 ToolLoop.exec 执行。
+     */
+    fun streamWithTools(port: Int, token: String, model: String, msgs: JSONArray, h: StreamHandle,
+                        tools: JSONArray, textOut: StringBuilder, callsOut: ArrayList<JSONObject>, round: Int) {
+        val headers = HashMap<String, String>()
+        headers["Content-Type"] = "application/json"
+        headers["Authorization"] = "Bearer " + token
+        headers["x-openclaw-api-key"] = token
+        if (model.isNotBlank()) headers["x-openclaw-model"] = model
+        val body = JSONObject()
+            .put("model", "openclaw/default")
+            .put("stream", true)
+            .put("messages", msgs)
+        if (tools.length() > 0) body.put("tools", tools).put("tool_choice", "auto")
+        val acc = JSONObject()
+        var started = false
+        Http.streamSse("http://127.0.0.1:$port/v1/chat/completions", headers, body.toString(), 600000) { line ->
+            if (h.isCancelled()) throw InterruptedException("cancelled")
+            if (!line.startsWith("data:")) { h.progress(); return@streamSse }
+            val payload = line.removePrefix("data:").trim()
+            if (payload == "[DONE]") return@streamSse
+            try {
+                val d = JSONObject(payload).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")
+                    ?: return@streamSse
+                val c = d.optString("content", "")
+                if (c.isNotEmpty()) {
+                    textOut.append(c)
+                    if (round == 0 && !started) { h.markStarted(); started = true }
+                    h.appendText(c)
+                }
+                d.optJSONArray("tool_calls")?.let { ToolLoop.mergeCalls(acc, it) }
+                h.progress()
+            } catch (_: Throwable) {}
+        }
+        ToolLoop.collectCalls(acc, callsOut)
+    }
+
     fun stream(port: Int, token: String, model: String, history: JSONArray, h: StreamHandle) {
         try {
             streamOnce(port, token, model, history, h)
@@ -343,6 +383,32 @@ object GatewayClient {
  */
 object ToolLoop {
     const val MAX_ROUNDS = 6
+
+    /**
+     * 2026-12-04：流式 tool_calls 是"碎"的 —— id/name 在首片，arguments 逐片拼。
+     * direct 和 gateway 两条路都要这段，抽出来一份，别再复制粘贴（复制一次就是一处分叉的 bug）。
+     */
+    fun mergeCalls(acc: JSONObject, tcs: JSONArray) {
+        for (i in 0 until tcs.length()) {
+            val tc = tcs.optJSONObject(i) ?: continue
+            val idx = tc.optInt("index", i)
+            val key = idx.toString()
+            val slot = acc.optJSONObject(key) ?: JSONObject().put("id", "").put("name", "").put("args", "").also { acc.put(key, it) }
+            val f = tc.optJSONObject("function") ?: JSONObject()
+            if (tc.optString("id").isNotBlank()) slot.put("id", tc.optString("id"))
+            if (f.optString("name").isNotBlank()) slot.put("name", f.optString("name"))
+            if (f.optString("arguments").isNotBlank()) slot.put("args", slot.optString("args") + f.optString("arguments"))
+        }
+    }
+
+    /** 把累积器转成有序列表 */
+    fun collectCalls(acc: JSONObject, out: ArrayList<JSONObject>) {
+        val keys = acc.keys().asSequence().toList().sortedBy { it.toIntOrNull() ?: 0 }
+        for (k in keys) {
+            val o = acc.optJSONObject(k) ?: continue
+            if (o.optString("name").isNotBlank()) out.add(o)
+        }
+    }
 
     /** 工具清单（JSON Schema），和 NativeBridge.tool 域的 id 一一对应 */
     fun spec(): JSONArray {
