@@ -364,6 +364,11 @@ object ToolLoop {
         add("file_delete", "删除项目目录里的文件（软删，改名为 .del-时间戳）。", JSONObject().put("path", pArg), JSONArray().put("path"))
         add("code_check", "对项目里的 JS/JSON 做语法自检，返回错误列表。改完代码必须调它。",
             JSONObject().put("path", pArg), JSONArray().put("path"))
+        // 注意：这条不是"执行"，是"申请"。用户不点同意就永远不跑 —— 措辞上也要如实告诉模型
+        add("run_shell", "申请执行一条 shell 命令。你不会立刻拿到结果：命令会排队等用户在界面上点同意（或拒绝）。",
+            JSONObject().put("cmd", JSONObject().put("type", "string").put("description", "要执行的命令"))
+                .put("why", JSONObject().put("type", "string").put("description", "为什么需要这条命令")),
+            JSONArray().put("cmd").put("why"))
         return arr
     }
 
@@ -400,6 +405,10 @@ object ToolLoop {
                 "file_patch" -> ProjectKit.patch(projRoot, a.optString("path"), a.optString("find"), a.optString("replace"))
                 "file_delete" -> ProjectKit.delete(projRoot, a.optString("path"))
                 "code_check" -> ProjectKit.check(ctx, projRoot, a.optString("path"))
+                "run_shell" -> {
+                    val r = ShellKit.request(ctx, a.optString("cmd"), a.optString("why"), "")
+                    "已提交待批（编号 " + r.optString("id") + "）。用户同意后才会执行，请不要假设它已经跑过。"
+                }
                 else -> "没有这个工具：" + name
             }
         } catch (t: Throwable) {
