@@ -58,7 +58,7 @@
       }
     } catch (e) {}
   }
-  window.Y.renderGwBar = renderGwBar;
+  Y.renderGwBar = renderGwBar;
 
   function pollApprovals() {
     var r = C.call('shell', 'list', {});
