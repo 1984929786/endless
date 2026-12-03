@@ -366,10 +366,13 @@ class NativeBridge(private val context: Context) {
         // 2026-12-02 道友点破：不能发什么都搜一遍。
         // 现在两道门：① web 开关（默认开）② Knowledge.needSearch 判断这句话该不该查。
         // 闲聊/算数/操作指令/写代码 → 一次网络请求都不发；查了还搜不对 → 明说没查到。
-        if (a.optBoolean("web", true) && text.isNotBlank() && Knowledge.needSearch(text)) {
-            h.step("正在搜索：" + text.take(24))
+        // 2026-12-03：搜之前先把问题收窄。整句丢出去必是零相关（道友原话：
+        // 「很多交互它是直接整句话搜索的，根本不联系上下文」）。
+        val query = if (text.isBlank()) "" else Knowledge.searchQuery(text)
+        if (a.optBoolean("web", true) && text.isNotBlank() && query.isNotBlank() && Knowledge.needSearch(text)) {
+            h.step("正在搜索：" + query.take(24))
             try {
-                val sr = SearchKit.search(context, text, 6)
+                val sr = SearchKit.search(context, query, 6)
                 searchTrace = sr
                 val ctxText = SearchKit.asContext(sr)
                 if (ctxText.isNotBlank()) {
