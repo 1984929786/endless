@@ -390,7 +390,7 @@ class NativeBridge(private val context: Context) {
         // 天道/寻道的连续性就靠这个；App 以前连「昨天聊了什么」都留不下。
         // 只记用户侧，助手回复由会话 jsonl 保底，避免记忆文件被长回复灌满。
         if (text.isNotBlank()) {
-            try { Knowledge.appendDaily(context, "用户：" + text.replace(RegExp("\\s+"), " ").take(200)) } catch (_: Throwable) {}
+            try { Knowledge.appendDaily(context, "用户：" + text.replace(Regex("\\s+"), " ").take(200)) } catch (_: Throwable) {}
         }
         val strategy: String
         when (mode) {
