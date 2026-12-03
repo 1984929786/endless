@@ -60,6 +60,12 @@ class GatewayService : Service() {
             post(if (ok) "网关就绪 · $brain" else "网关未就绪 · " + (gw.lastError().ifBlank { "未知原因" }))
             CrashCatcher.stage(if (ok) "网关就绪" else "网关启动失败")
         }, "gw-boot").start()
+        // 2026-12-03：服务托管 = 守夜。被系统清理后自动拉起，并保留计数。
+        try {
+            GatewayLauncher.get(this).startGuard { msg ->
+                android.util.Log.e("gw-check", msg)
+            }
+        } catch (t: Throwable) { android.util.Log.e("gw-check", "守夜启动失败: " + t.message) }
         return START_STICKY
     }
 
