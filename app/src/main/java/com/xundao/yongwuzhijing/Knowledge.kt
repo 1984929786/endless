@@ -171,7 +171,7 @@ object Knowledge {
      * 这份提示两条策略（直连 / 网关）共用 —— 以前只有直连有 system，
      * 默认走的 gateway_stream 根本没有，这才是「它不知道自己是谁」的根因。
      */
-    fun sysPrompt(ctx: Context, ref: String = ""): String = buildString {
+    fun sysPrompt(ctx: Context, ref: String = "", mem: String = ""): String = buildString {
         append("【你是谁】\n")
         append("你的身份写在 workspace/IDENTITY.md 里，且已经注入在本提示词前面 —— 以那张卡为准。\n")
         append("不管背后用的是哪个模型（deepseek / stepfun / 以后换的），你说的都是同一个人。\n")
@@ -194,6 +194,12 @@ object Knowledge {
         append("· 所以「下个歌 / 存个文件 / 跑个脚本 / 把手里的东西整理一下」这些都**能做**。")
         append("先想用什么工具做，再动手，不要把能在三步内做完的事推回给用户。\n")
         append("· 工作区路径是本机 workspace 目录；用户文件在 /storage/emulated/0/ 下（Music、Download、Documents 等）。\n")
+
+        if (mem.isNotBlank()) {
+            append("\n").append(mem).append("\n")
+            append("· 上面是你的记忆：用户说过的偏好、你踩过的坑。**按它说话**，别装不记得，")
+            append("也别把没写进去的事当成记得。\n")
+        }
 
         append("【事实纪律】\n")
         append("· 不确定就明说「我不确定」，绝不编造。\n")
@@ -273,6 +279,91 @@ object Knowledge {
 
         return false
     }
+
+    // ================= 长期记忆（2026-12-03） =================
+    //
+    // 治的问题：App 每次开新对话都从零开始 —— 用户上一轮教过的事、纠正过的话，
+    // 这一轮全忘了。寻道靠 workspace 里的 MEMORY.md + memory/日期.md 有连续性，
+    // 无极以前没有这两份文件，等于每一轮都是陌生人。
+    //
+    // 做法（刻意做小，不搞向量库）：
+    //  · MEMORY.md            —— 长期稳定的事实/偏好，全文注入（限 4000 字）
+    //  · memory/LESSONS.md    —— 踩过的坑（症状→根因→下次怎么做），按当前问题检索前 3 条
+    //  · memory/README.md     —— 首次运行给用户的说明（防止空白）
+    //  · 都不存在就返回空串，不误导模型「记得什么」。
+
+    private fun keywordsOf(q: String): List<String> {
+        val out = ArrayList<String>()
+        val cjk = q.filter { it.code in 0x4E00..0x9FFF }
+        if (cjk.length >= 2) for (i in 0 until cjk.length - 1) out.add(cjk.substring(i, i + 2))
+        Regex("[A-Za-z0-9_]{2,}").findAll(q).forEach { out.add(it.value.lowercase()) }
+        return out
+    }
+
+    private fun mdDir(ctx: Context) = File(File(ctx.filesDir, "workspace"), "memory")
+
+    fun memoryFile(ctx: Context, name: String) = File(mdDir(ctx), name)
+
+    /** 追加一段到今天的流水（memory/YYYY-MM-DD.md） */
+    fun appendDaily(ctx: Context, text: String): Boolean = try {
+        val d = mdDir(ctx); d.mkdirs()
+        val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        val f = File(d, day + ".md")
+        val line = "- " + text.replace("\n", " ").trim() + "\n"
+        f.appendText(line)
+        true
+    } catch (t: Throwable) { Boot.trace(ctx, "记忆写入失败：" + t.message); false }
+
+    /** 把「用户纠正 / 踩坑」追加进 LESSONS.md，同一条不重复记 */
+    fun addLesson(ctx: Context, text: String): Boolean = try {
+        val d = mdDir(ctx); d.mkdirs()
+        val f = File(d, "LESSONS.md")
+        val body = if (f.exists()) f.readText() else "# LESSONS\n\n症状 → 根因 → 下次怎么做\n"
+        val key = text.take(30)
+        if (body.contains(key)) true
+        else { f.writeText(body + "\n## " + key + "\n" + text.trim() + "\n"); true }
+    } catch (t: Throwable) { false }
+
+    /**
+     * 拼一段「记忆」给系统提示。q 为空时只给长期记忆；有 q 时再按关键词挑几条教训。
+     * 全程离线、无网络、毫秒级。
+     */
+    fun memoryContext(ctx: Context, q: String = "", maxChars: Int = 4000): String {
+        val sb = StringBuilder()
+        val long = memoryFile(ctx, "MEMORY.md")
+        if (long.exists() && long.length() > 0) {
+            val t = try { long.readText() } catch (e: Throwable) { "" }
+            if (t.isNotBlank()) {
+                sb.append("【长期记忆（MEMORY.md，真实用户偏好与事实）】\n")
+                sb.append(t.take(2500)).append("\n")
+            }
+        }
+        val lessons = memoryFile(ctx, "LESSONS.md")
+        if (lessons.exists() && lessons.length() > 0) {
+            val t = try { lessons.readText() } catch (e: Throwable) { "" }
+            val blocks = t.split("\n## ").drop(1)
+            val picked = if (q.isBlank()) blocks.takeLast(3) else {
+                val kws = keywordsOf(q)
+                blocks.filter { b -> kws.any { b.contains(it, ignoreCase = true) } }.take(3)
+            }
+            if (picked.isNotEmpty()) {
+                sb.append("\n【经验教训（踩过的坑，别重犯）】\n")
+                for (b in picked) sb.append("· ").append(b.trim().replace("\n", " · ")).append("\n")
+            }
+        }
+        if (sb.isEmpty()) return ""
+        return if (sb.length > maxChars) sb.substring(0, maxChars) else sb.toString()
+    }
+
+    /** 记住一条长期事实（写 MEMORY.md 末尾），返回是否成功 */
+    fun rememberFact(ctx: Context, text: String): Boolean = try {
+        val d = mdDir(ctx); d.mkdirs()
+        val f = File(d, "MEMORY.md")
+        val body = if (f.exists()) f.readText() else "# MEMORY\n\n"
+        val line = "- " + text.trim().replace("\n", " ") + "\n"
+        if (body.contains(text.trim().take(24))) true
+        else { f.writeText(body + line); true }
+    } catch (t: Throwable) { false }
 
     fun vecInfo(): JSONObject = JSONObject()
         .put("engine", "关键词 BM25-lite")
