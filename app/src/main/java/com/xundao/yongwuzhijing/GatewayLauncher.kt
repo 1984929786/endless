@@ -434,7 +434,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             env["OPENCLAW_STATE_DIR"] = homeDir.absolutePath
             env["HOME"] = root.absolutePath
             env["TMPDIR"] = File(root, "tmp").apply { mkdirs() }.absolutePath
-            env["NODE_OPTIONS"] = "--max-old-space-size=320 --optimize-for-size"
+            env["NODE_OPTIONS"] = "--max-old-space-size=320"
             // 2026-12-01（实机自检得出）：SELF_SIGNED_CERT_IN_CHAIN
             //   DNS 通、118 张根证书在，但 fetch 报 “证书链里含自签证书”。
             //   这是链路中间有人替换证书（代理/路由器/运营商拦截）。
@@ -1337,7 +1337,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             pb.directory(root)
             pb.environment()["OPENCLAW_STATE_DIR"] = homeDir.absolutePath
             pb.environment()["HOME"] = root.absolutePath
-            pb.environment()["NODE_OPTIONS"] = "--max-old-space-size=320 --optimize-for-size"
+            pb.environment()["NODE_OPTIONS"] = "--max-old-space-size=320"
             pb.redirectErrorStream(true)
             val p = pb.start()
             val r = p.inputStream.bufferedReader(Charsets.UTF_8)
