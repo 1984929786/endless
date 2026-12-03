@@ -125,7 +125,7 @@ class StreamHandle(val id: String, val sessionId: String) {
     @Synchronized fun markDone() {
         if (!cancelled) done = true
         watchdog?.cancel()
-        try { onFinish?.invoke(text) } catch (_: Throwable) {}
+        try { onFinish?.invoke(text.toString()) } catch (_: Throwable) {}
     }
 
     fun isCancelled() = cancelled
