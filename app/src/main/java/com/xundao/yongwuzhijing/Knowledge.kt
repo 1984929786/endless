@@ -340,7 +340,13 @@ object Knowledge {
             "能不能", "是不是", "为什么", "怎么", "请问", "帮我", "一下", "吗", "呢", "啊", "吧"
         )
         for (d in drop) q = q.replace(d, " ")
-        q = q.replace(Regex("[？?！!。，,、；;：:（）()【】\[\]\s]+"), " ").trim()
+        // 2026-12-04：不用 Regex —— Kotlin 字符串里的反斜杠转义是踩过坑的（"\s" 写错就是编译错）。
+        // 这里只要「留下字母数字和汉字」，用字符判断既清楚又不可能写错。
+        val sb = StringBuilder()
+        for (ch in q) {
+            if (ch.isLetterOrDigit() && ch != '　') sb.append(ch) else if (sb.isNotEmpty() && sb.last() != ' ') sb.append(' ')
+        }
+        q = sb.toString().trim()
         if (q.length < 2) return ""
         return if (q.length > 30) q.take(30) else q
     }
