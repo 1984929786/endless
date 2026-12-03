@@ -197,6 +197,65 @@ class GatewayLauncher private constructor(private val ctx: Context) {
 
     // ================= 启停 =================
 
+    // ================= 守夜（2026-12-03） =================
+    //
+    // 道友问："为什么会时不时网关掉线重启？"
+    // 真相：Android 的低内存杀手（lmkd）会按内存压力杀后台进程，node 这种吃几百 MB 的
+    // 是头号目标。它不是崩溃，是被系统"清理"了 —— 所以日志里往往连报错都没有。
+    // 光靠"用户发现问题再点启动"不行，得有个守夜的：每隔一会儿看一眼，没了就拉起来。
+    //
+    // 但不许无限重启：5 分钟内超过 3 次就停手（那说明是启动就崩，不是被杀），
+    // 并把原因摆到界面，免得用户对着一遍遍重启干等。
+    @Volatile private var guardOn = false
+    @Volatile private var guardThread: Thread? = null
+    private val restarts get() = File(root, "restarts.txt")
+
+    fun restartCount(): Int = try { restarts.takeIf { it.exists() }?.readText()?.trim()?.toIntOrNull() ?: 0 } catch (_: Throwable) { 0 }
+
+    private fun bumpRestart() {
+        try {
+            val n = restartCount() + 1
+            File(root, "restarts.txt").writeText(n.toString())
+            File(root, "restarts.log").appendText(nowIso() + " 第 " + n + " 次自动拉起\n")
+        } catch (_: Throwable) {}
+    }
+
+    fun startGuard(onGiveUp: (String) -> Unit) {
+        if (guardOn) return
+        guardOn = true
+        val t = Thread {
+            var recent = ArrayList<Long>()
+            while (guardOn) {
+                try { Thread.sleep(15000) } catch (_: Throwable) { break }
+                try {
+                    if (!guardOn) break
+                    if (isRunning()) {
+                        recent.clear()
+                        continue
+                    }
+                    val now = System.currentTimeMillis()
+                    recent = ArrayList(recent.filter { now - it < 5 * 60 * 1000 })
+                    if (recent.size >= 3) {
+                        // 连续三次都拉不起来 → 不是被杀，是启动就崩。停手，把话说明白。
+                        guardOn = false
+                        try { onGiveUp("网关连续三次启动失败，已停止自动重启。请查看日志后再手动启动。") } catch (_: Throwable) {}
+                        break
+                    }
+                    recent.add(now)
+                    bumpRestart()
+                    Boot.trace(ctx, "守夜：网关不在了，重新拉起（近 5 分钟第 " + recent.size + " 次）")
+                    start()
+                } catch (_: Throwable) {}
+            }
+        }
+        t.isDaemon = true
+        t.name = "gw-guard"
+        guardThread = t
+        t.start()
+    }
+
+    fun stopGuard() { guardOn = false; try { guardThread?.interrupt() } catch (_: Throwable) {} }
+
     fun isRunning(): Boolean {
         return try {
             val p = port()
@@ -1219,6 +1278,47 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             f.appendText(line.toString() + "\n")
         } catch (t: Throwable) {
             Boot.trace(ctx, "appendUserMessage 失败: " + t.message); CrashCatcher.stage("会话写入失败", t)
+        }
+    }
+
+    /**
+     * 2026-12-03：把助手回复也写进会话文件。
+     *
+     * 为什么必须写：App 以前只落「用户说了什么」，助手说的话只存在内存里的 StreamHandle。
+     * 网关一重启 / 进程被系统杀 / 用户切走再回来，上一轮回答就凭空消失 ——
+     * 道友看到的就是「好好的总结被冲掉了」。
+     *
+     * 格式与网关一致：type=message, message.role=assistant,
+     * content=[{type:"text",text:...}]，parentId 指向这条回复所回应的用户消息。
+     */
+    fun appendAssistantMessage(id: String, text: String, parentUserText: String = "") {
+        if (text.isBlank()) return
+        try {
+            val dir = sessionsDir(); dir.mkdirs()
+            val fid = if (id.startsWith("agent:main:openai:")) id else "agent:main:openai:" + id
+            val f = File(dir, fid + ".jsonl")
+            if (!f.exists()) {
+                f.writeText(JSONObject().put("type", "session").put("version", 3)
+                    .put("id", fid).put("timestamp", nowIso()).put("cwd", File(root, "workspace").absolutePath).toString() + "\n")
+            }
+            // 幂等：同一条回复重复落盘会产生双份。若最后一条 assistant 正文一模一样，直接跳过。
+            val last = SessionParser.lastAssistant(f)
+            if (last.isNotBlank() && last.trim() == text.trim()) return
+            val lastId = SessionParser.lastId(f)
+            val content = JSONArray().put(JSONObject().put("type", "text").put("text", text))
+            val msg = JSONObject().put("role", "assistant")
+                .put("content", content)
+                .put("timestamp", System.currentTimeMillis())
+            val line = JSONObject().put("type", "message")
+                .put("id", UUID.randomUUID().toString().take(8))
+                .put("parentId", lastId)
+                .put("timestamp", nowIso())
+                .put("message", msg)
+            f.appendText(line.toString() + "\n")
+            // 记忆流水记一行摘要，保证「开新会话也记得上一轮」
+            try { Knowledge.appendDaily(ctx, "我：" + text.replace(Regex("\\s+"), " ").take(160)) } catch (_: Throwable) {}
+        } catch (t: Throwable) {
+            Boot.trace(ctx, "appendAssistantMessage 失败: " + t.message)
         }
     }
 
