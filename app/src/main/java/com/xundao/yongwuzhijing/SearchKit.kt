@@ -44,7 +44,7 @@ object SearchKit {
             "bing" -> listOf("bing")
             "baidu" -> listOf("baidu")
             "sogou" -> listOf("sogou")
-            else -> listOf("bing", "baidu", "sogou")
+            else -> listOf("bing", "baidu", "sogou") // sogou 实测会跳验证码，仅作最后兜底
         }
         val failures = StringBuilder()
         val all = ArrayList<Hit>()
@@ -178,17 +178,23 @@ object SearchKit {
     private fun tryBing(ctx: Context, q: String, n: Int): List<Hit> {
         val u = "https://cn.bing.com/search?q=" + enc(q) + "&ensearch=0&setlang=zh-CN"
         val html = fetch(ctx, u) ?: return emptyList()
-        // Bing 结果容器：<li class="b_algo"> ... <h2><a href="URL">TITLE</a></h2> ... <p>SNIPPET</p>
+        // 2026-12-03 实测必应已改结构：<a href=...><h2>TITLE</h2></a>，<a> 在 <h2> 外面。
+        // 旧正则 "<h2..><a..>TITLE</a>" 一条都匹配不到 → 必应永远“无结果”，
+        // 只剩百度兜底（而百度在国内基本只给跳转链接），于是搜索看起来像坏了。
+        // 现在两种结构都认：先试 h2 内，再试 h2 外；并补 snippet。
         val out = ArrayList<Hit>()
         val blocks = html.split("class=\"b_algo\"")
         for (b in blocks.drop(1)) {
             val href = firstMatch(b, "<h2[^>]*>\\s*<a[^>]*href=\"([^\"]+)\"")
-            val title = firstMatch(b, "<h2[^>]*>\\s*<a[^>]*>(.*?)</a>")
-            val snip = firstMatch(b, "<p[^>]*>(.*?)</p>") ?: ""
+                ?: firstMatch(b, "<a[^>]*href=\"(https?:[^\"]+)\"")
+            val title = firstMatch(b, "<h2[^>]*>([\\s\\S]*?)</h2>")
+                ?: firstMatch(b, "<h2[^>]*>\\s*<a[^>]*>([\\s\\S]*?)</a>")
+            val snip = firstMatch(b, "<p[^>]*>([\\s\\S]*?)</p>") ?: ""
             if (href.isNullOrBlank() || title.isNullOrBlank()) continue
-            val tu = unescape(title)
+            if (href.contains("bing.com/search") || href.contains("go.microsoft.com")) continue
+            val tu = unescape(stripTags(title)).replace(Regex("\\s+"), " ").trim()
             if (tu.isBlank()) continue
-            out.add(Hit(tu, unescape(href), unescape(stripTags(snip))))
+            out.add(Hit(tu, unescape(href), unescape(stripTags(snip)).replace(Regex("\\s+"), " ").trim()))
             if (out.size >= n) break
         }
         return out
@@ -198,14 +204,23 @@ object SearchKit {
         val u = "https://www.baidu.com/s?wd=" + enc(q) + "&rn=" + n
         val html = fetch(ctx, u) ?: return emptyList()
         val out = ArrayList<Hit>()
-        // 百度结果：<h3 class="t"> <a href="http://www.baidu.com/link?url=...">TITLE</a>
+        // 2026-12-03 实测：百度移动版结果里 9 个 <h3>，旧正则靠 ">(.*?)</a>" 只能抠出 3 条，
+        // 其余是新版卡片（<h3 class="cosc-title.."><span..>TITLE</span></h3>，没有 <a>）。
+        // 而且真正的目标链接被包在 rl-link-href（百度跳转）里，经常只有跳转没有原文链接。
+        // 现在：标题直接取 <h3> 内的全部文本；链接在 h3 后 3KB 窗口里找第一个「不是百度跳转」的
+        // http 链接，找不到就退回跳转链（至少标题可用，模型能据此回答）。
         val blocks = html.split("<h3").drop(1)
         for (b in blocks) {
-            val href = firstMatch(b, "href=\"([^\"]+)\"") ?: continue
-            val title = firstMatch(b, ">(.*?)</a>") ?: continue
-            val tu = unescape(stripTags(title)).trim()
+            val title = firstMatch(b, "^(?:[^>]*>)?([\\s\\S]*?)</h3>") ?: continue
+            val tu = unescape(stripTags(title)).replace(Regex("<!--.*?-->"), "").replace(Regex("\\s+"), " ").trim()
             if (tu.isBlank()) continue
-            out.add(Hit(tu, unescape(href), ""))
+            val win = b.take(3000)
+            val hrefs = Regex("href=\"([^\"]+)\"").findAll(win).map { it.groupValues[1] }.toList()
+            val real = hrefs.firstOrNull {
+                it.startsWith("http") && !Regex("^https?://(m\\.)?baidu\\.com/from=").containsMatchIn(it)
+            }
+            val link = real ?: hrefs.firstOrNull { it.startsWith("http") } ?: ""
+            out.add(Hit(tu, unescape(link), ""))
             if (out.size >= n) break
         }
         return out
@@ -214,6 +229,12 @@ object SearchKit {
     private fun trySogou(ctx: Context, q: String, n: Int): List<Hit> {
         val u = "https://www.sogou.com/web?query=" + enc(q)
         val html = fetch(ctx, u) ?: return emptyList()
+        // 2026-12-03 实测：sogou 现在直接 302 到 /captcha/（反爬验证码），页面里一个结果都没有。
+        // 以前拿不到结果只当「无结果」，静默跳过；现在明确记一条，免得以为是查询词的问题。
+        if (html.contains("/captcha") || html.contains("antip=")) {
+            Boot.trace(ctx, "sogou 触发验证码，跳过")
+            return emptyList()
+        }
         val out = ArrayList<Hit>()
         val blocks = html.split("<h3").drop(1)
         for (b in blocks) {
