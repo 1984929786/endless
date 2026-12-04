@@ -47,24 +47,12 @@ class MainActivity : AppCompatActivity() {
             } catch (t: Throwable) {
                 Boot.trace(applicationContext, "GatewayService 启动失败: " + t.message)
             }
-            Thread({
-                try {
-                    val t0 = System.currentTimeMillis()
-                    val ok = gw.start()
-                    val ms = System.currentTimeMillis() - t0
-                    Boot.trace(applicationContext, "内嵌网关启动结果=$ok 耗时=${ms}ms")
-                    if (ok) {
-                        // 配置里的 token 是 App 写进去的固定值，读回来只为确认一致
-                        val cfg = java.io.File(applicationContext.filesDir, "openclaw/home/openclaw.json")
-                        val gotToken = AgentClient.loadToken(cfg)
-                        Boot.trace(applicationContext, "网关 token 读取结果=" + gotToken + " | " + gw.diag())
-                    } else {
-                        Boot.trace(applicationContext, "网关启动失败: " + gw.lastError() + " | " + gw.diag())
-                    }
-                } catch (t: Throwable) {
-                    Boot.trace(applicationContext, "网关启动异常: ${t.javaClass.simpleName}: ${t.message}")
-                }
-            }, "gateway-boot").start()
+            // 2026-12-05（道友划定）：网关只跟 App 生命周期走，**不看模型状态**。
+            // 模型（LlamaEngine）加载与否、准备到哪一步，都不该影响网关是否在跑。
+            // 这里只做一件事：保证网关进程在（start() 内部幂等，已活则直接返回）。
+            // 注意不能阻塞主线程 —— 首次要释放 400MB assets；也绝不能因为任何
+            // 其他初始化失败而跳过这一段。
+            ensureGatewayRunning()
 
             Boot.trace(applicationContext, "创建 WebView")
 
@@ -139,6 +127,44 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         try { web.onResume() } catch (_: Throwable) {}
+        // 2026-12-05：回到前台就再确认一次网关在跑。
+        // 服务被系统连带杀掉、或用户手滑停过，这里会把它捡回来。
+        ensureGatewayRunning()
+    }
+
+    /**
+     * 保证网关进程在跑。与模型状态完全无关 —— 模型没准备好、加载失败、
+     * 甚至根本没用模型，网关都应该是开着的。
+     * 只做拉起 + 记录结果，不做任何阻塞主线程的事。
+     */
+    private fun ensureGatewayRunning() {
+        try {
+            GatewayService.start(this)
+        } catch (t: Throwable) {
+            Boot.trace(applicationContext, "GatewayService 补启动失败: " + t.message)
+        }
+        Thread({
+            try {
+                if (gw.procAlive()) {
+                    Boot.trace(applicationContext, "网关已在运行 pid=" + gw.pid())
+                    return@Thread
+                }
+                val t0 = System.currentTimeMillis()
+                val ok = gw.start()
+                val ms = System.currentTimeMillis() - t0
+                Boot.trace(applicationContext, "内嵌网关启动结果=$ok 耗时=${ms}ms")
+                if (ok) {
+                    // 配置里的 token 是 App 写进去的固定值，读回来只为确认一致
+                    val cfg = java.io.File(applicationContext.filesDir, "openclaw/home/openclaw.json")
+                    AgentClient.loadToken(cfg)
+                    Boot.trace(applicationContext, "网关已就绪 | " + gw.diag())
+                } else {
+                    Boot.trace(applicationContext, "网关启动失败: " + gw.lastError() + " | " + gw.diag())
+                }
+            } catch (t: Throwable) {
+                Boot.trace(applicationContext, "网关启动异常: ${t.javaClass.simpleName}: ${t.message}")
+            }
+        }, "gateway-boot").start()
     }
 
     override fun onBackPressed() {

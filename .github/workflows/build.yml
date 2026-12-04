@@ -52,7 +52,16 @@ jobs:
       - name: Place llama.cpp for CMake
         run: |
           set -e
-          DEST=$(realpath app/llama/src/main/cpp/../../../..)/llama.cpp
+          # 【2026-12-05】原来写的是 app/llama/src/main/cpp/../../../.. —— checkout 后路径里
+          # 没有 app/llama/src/main/cpp 这层（app/llama 下面直接是 build.gradle 和 src），
+          # realpath 对不存在的路径直接报 "No such file or directory" 并用 set -e 退出。
+          # 而且上溯 4 层得的是仓库根，不是 app/。目标必须是 app/llama.cpp。
+          # 改成不依赖 realpath 的写法：先建目录，再算。
+          mkdir -p app/llama/src/main/cpp
+          ROOT=$(cd app/llama/src/main/cpp && pwd -P)
+          APP=$(cd "$ROOT/../../../.." && pwd -P)
+          # CMakeLists 只认 app/llama.cpp（从 cpp 上溯 4 层 = app）
+          DEST="$APP/llama.cpp"
           echo "目标路径: $DEST"
           rm -rf "$DEST"
           cp -r /tmp/llama.cpp "$DEST"

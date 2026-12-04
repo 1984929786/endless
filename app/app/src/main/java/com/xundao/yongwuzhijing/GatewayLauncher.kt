@@ -818,7 +818,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     fun userContent(text: String, imgPath: String, imgMime: String): Any {
         if (imgPath.isBlank()) return text
         val f = File(imgPath)
-        if (!f.exists() || f.length() == 0L) { Boot.trace(ctx, "发图诊断: 文件不存在或空 path=" + imgPath); return text }
+        if (!f.exists() || !f.isFile) { Boot.trace(ctx, "发图诊断: 文件不存在或空 path=" + imgPath); return text }
         val raw = try { f.readBytes() } catch (t: Throwable) { Boot.trace(ctx, "发图诊断: 读文件失败 " + t.message); return text }
         val b64 = try { android.util.Base64.encodeToString(raw, android.util.Base64.NO_WRAP) } catch (t: Throwable) { "" }
         // 2026-12-01 追查发图失败：把真实字节头/长度/mime 记一笔，下次一发图就能定位
@@ -872,7 +872,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
                     .put("kind", "image").put("path", imgPath).put("mimeType", imgMime)
                     .put("name", File(imgPath).name))
             }
-            if (content.length() == 0) content.put(JSONObject().put("type", "text").put("text", ""))
+            if (content.length() == 0) content.put(JSONObject().put("type", "text").put("text", ""))   // JSONArray.length() 不是文件长度，允许
             val msg = JSONObject().put("role", "user")
                 .put("content", content)
                 .put("timestamp", System.currentTimeMillis())
