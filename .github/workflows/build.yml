@@ -337,7 +337,8 @@ jobs:
           # 第三方 token 拉不到日志正文。这里把编译器输出落成文件，再用
           # ::error:: workflow command 打成正儿八经的 annotation —— 不用登进网页就能取到。
           set +e
-          gradle :app:compileReleaseKotlin --no-daemon --stacktrace > /tmp/kt.log 2>&1
+          # 2026-12-05：Gradle 根目录在 app/ 下（settings.gradle 在 app/settings.gradle），不在仓库根。
+          ( cd app && gradle :app:compileReleaseKotlin --no-daemon --stacktrace ) > /tmp/kt.log 2>&1
           rc=$?
           set -e
           if [ $rc -ne 0 ]; then
@@ -356,12 +357,12 @@ jobs:
           VERSION_CODE: ${{ github.run_number }}
         run: |
           set -euo pipefail
-          # 仓库根就是 Gradle 根工程（settings.gradle / build.gradle 在根，模块在 app/）
-          ls -l settings.gradle build.gradle app/app/build.gradle
+          # 2026-12-05：Gradle 根在 app/ 下，不是仓库根。
+          ls -l app/settings.gradle app/build.gradle app/app/build.gradle
           SIGN_STORE_B64="$(base64 -w0 .sign/keystore.p12)" \
           SIGN_PASS="${{ vars.SIGN_PASS }}" \
           SIGN_ALIAS="${{ vars.SIGN_ALIAS }}" \
-          gradle assembleRelease --no-daemon --stacktrace
+          ( cd app && gradle assembleRelease --no-daemon --stacktrace )
           ls -l app/app/build/outputs/apk/release/
 
           # 2026-11-30 教训：构建成功 ≠ 能用。上次 11 个 .so 只进 5 个，
