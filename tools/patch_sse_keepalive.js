@@ -195,11 +195,15 @@ function verify(runtimeDir) {
   const problems = [];
 
   // 1) 语法必须能解析。
-  // 【CI 事实】acorn 只装在内嵌 runtime 的 node_modules 里（openclaw 自己的依赖），
-  // 本仓库根目录没有 node_modules —— 所以不能 require("acorn")，必须从 runtimeDir 找。
-  // 找不到时不静默跳过（那等于假绿），而是判 FAIL，并说清楚去哪个目录找。
+  // 【CI 事实 2026-12-05 修正】内嵌 runtime 的 node_modules 里 **没有** acorn：
+  // openclaw@2026.4.2 的 deps/devDeps 都不含它（已在 build.yml 注释里核实过）。
+  // 上一版把 runtimeDir/node_modules/acorn 当第一候选，加上 openclaw@ 没有 acorn、
+  // 手机本地路径在 CI 也不存在，于是 candidates 全落空 → 每次都在这一步判 FAIL，
+  // 构建直接挂。这是「修好了源码、校验器却硬要找不存在的东西」的典型假红。
+  // 正确做法：与 ununderscore/selfcheck 一致，用仓库自带的 tools/vendor_acorn.cjs（MIT，原样搬运）。
   let acorn = null;
   const acornCandidates = [
+    path.join(__dirname, "vendor_acorn.cjs"),
     path.join(runtimeDir, "node_modules", "acorn"),
     "/data/data/com.xundao.openclaw/files/runtime/openclaw/node_modules/acorn",
   ];
