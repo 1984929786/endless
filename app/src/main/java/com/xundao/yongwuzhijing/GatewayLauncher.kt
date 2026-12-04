@@ -86,6 +86,37 @@ class GatewayLauncher private constructor(private val ctx: Context) {
 
     // ================= 安装运行时 =================
 
+    /**
+     * 2026-12-05：网关 node 堆上限。
+     * 原来写死 320MB，**没有任何注释说明理由** —— 而 OpenClaw 项目自己的部署文档
+     * （docs/install/fly.md）推荐 1536MB。带工具循环的会话（每次对话最多 6 轮请求，
+     * 每轮带全量历史 + 工具 schema）在这个量级下很容易打满，表现为：
+     *   一发消息 → 网关崩 → 守夜拉起 → 灯变绿 → 再发再崩（就是道友看到的现象）。
+     * 现在按设备真实可用内存算：取 ActivityManager 的 memoryClass（Android 给本进程的 JVM 上限）
+     * 和系统 totalMem 的 1/4，取较小值，夹在 [512, 1024] 之间。
+     * 不再写死常数——写死就是错，设备各异。
+     */
+    private fun heapMb(): Int {
+        val fromAm: Int = try {
+            val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            am.memoryClass // 单位 MB，Android 给本应用进程的 JVM 堆上限
+        } catch (_: Throwable) { 0 }
+        val totalMb: Int = try {
+            val mi = android.app.ActivityManager.MemoryInfo()
+            (ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(mi)
+            (mi.totalMem / (1024L * 1024L)).toInt()
+        } catch (_: Throwable) { 0 }
+        val quarter = if (totalMb > 0) totalMb / 4 else 0
+        var mb = when {
+            fromAm > 0 && quarter > 0 -> minOf(fromAm, quarter)
+            fromAm > 0 -> fromAm
+            quarter > 0 -> quarter
+            else -> 512
+        }
+        mb = minOf(mb, 1024).coerceAtLeast(512)
+        return mb
+    }
+
     /** 解压 assets（幂等：版本标记一致就跳过） */
     fun ensureInstalled(): Boolean {
         if (installed == true) return true
@@ -226,9 +257,19 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         val t = Thread {
             var recent = ArrayList<Long>()
             while (guardOn) {
-                try { Thread.sleep(15000) } catch (_: Throwable) { break }
+                // 2026-12-05：这里原来是固定 15 秒。但 start() 自己最长会等 90 秒（等人握手），
+                // 于是：start() 还在跑（isStarting=true）时，守夜又进来了 → 并发启动 → 抢端口。
+                // 改成按状态退让：启动中就等比等它，跑完再看。
+                try {
+                    var slept = 0
+                    while (guardOn && isStarting && slept < 120000) { Thread.sleep(1000); slept += 1000 }
+                    if (slept >= 120000) { Thread.sleep(15000) }
+                    else if (!isStarting) { Thread.sleep(15000) }
+                } catch (_: Throwable) { break }
                 try {
                     if (!guardOn) break
+                    // 启动中就不要判“不在” —— 那是还没起来，不是死了。
+                    if (isStarting) continue
                     if (isRunning()) {
                         recent.clear()
                         continue
@@ -449,7 +490,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             env["OPENCLAW_STATE_DIR"] = homeDir.absolutePath
             env["HOME"] = root.absolutePath
             env["TMPDIR"] = File(root, "tmp").apply { mkdirs() }.absolutePath
-            env["NODE_OPTIONS"] = "--max-old-space-size=320"
+            env["NODE_OPTIONS"] = "--max-old-space-size=" + heapMb()
             // 2026-12-01（实机自检得出）：SELF_SIGNED_CERT_IN_CHAIN
             //   DNS 通、118 张根证书在，但 fetch 报 “证书链里含自签证书”。
             //   这是链路中间有人替换证书（代理/路由器/运营商拦截）。
@@ -1360,7 +1401,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             pb.directory(root)
             pb.environment()["OPENCLAW_STATE_DIR"] = homeDir.absolutePath
             pb.environment()["HOME"] = root.absolutePath
-            pb.environment()["NODE_OPTIONS"] = "--max-old-space-size=320"
+            pb.environment()["NODE_OPTIONS"] = "--max-old-space-size=" + heapMb()
             pb.redirectErrorStream(true)
             val p = pb.start()
             val r = p.inputStream.bufferedReader(Charsets.UTF_8)
