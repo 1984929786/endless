@@ -1,7 +1,5 @@
 package com.xundao.yongwuzhijing
 
-import android.content.Context
-import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -84,49 +82,21 @@ object Http {
 class StreamHandle(val id: String, val sessionId: String) {
     private val text = StringBuilder()
     private val reasoning = StringBuilder()
-    /** 2026-12-02：过程行 —— 让用户在界面上看到「它在干什么」（搜索/思考/工具）
-     *  而不是长时间空白然后整段蹦出。每条带时间戳，前端只按顺序显示。 */
-    private val steps = ArrayList<JSONObject>()
     @Volatile var done = false; private set
     @Volatile var started = false; private set
     @Volatile var error = ""; private set
-    /** 2026-12-03：本轮里是否有工具调用（前端据此显示"正在用工具"） */
-    @Volatile var usedTool = false; private set
-    @Synchronized fun markToolUsed() { usedTool = true }
     @Volatile var cancelled = false; private set
     @Volatile private var conn: HttpURLConnection? = null
 
     private var watchdog: java.util.Timer? = null
 
     @Synchronized fun markStarted() { started = true; kick() }
-
-    /** 记一步过程。done=true 表示这步已完成（前端开绿勾），err 表示这步失败。 */
-    @Synchronized fun step(msg: String, done: Boolean = false, err: Boolean = false) {
-        if (done && steps.isNotEmpty()) {
-            // 优先把最后一条同名/相邻的未完成步骤收尾，避免出现两条一样的
-            val last = steps[steps.size - 1]
-            if (!last.optBoolean("done") && msg.startsWith("搜到")) {
-                last.put("s", msg).put("done", true)
-                return
-            }
-        }
-        steps.add(JSONObject().put("s", msg).put("done", done).put("err", err).put("t", System.currentTimeMillis()))
-        if (steps.size > 40) steps.removeAt(0) // 防脏数据把快照撑大
-    }
     @Synchronized fun appendText(s: String) { text.append(s) }
     @Synchronized fun appendReasoning(s: String) { reasoning.append(s) }
     @Synchronized fun progress() { kick() }
     @Synchronized fun textOf(): String = text.toString()
     @Synchronized fun fail(msg: String) { if (!done) { error = msg; done = true }; watchdog?.cancel() }
-    // 2026-12-03：收工回调。模型说完话不代表落盘了 —— 以前回复只活在这个句柄里，
-    // 网关一重启就没了。NativeBridge 在这里把正文写进会话文件。
-    @Volatile var onFinish: ((String) -> Unit)? = null
-
-    @Synchronized fun markDone() {
-        if (!cancelled) done = true
-        watchdog?.cancel()
-        try { onFinish?.invoke(text.toString()) } catch (_: Throwable) {}
-    }
+    @Synchronized fun markDone() { if (!cancelled) done = true; watchdog?.cancel() }
 
     fun isCancelled() = cancelled
 
@@ -136,13 +106,7 @@ class StreamHandle(val id: String, val sessionId: String) {
         try { conn?.disconnect() } catch (_: Throwable) {}
     }
 
-    // 2026-12-03：原来的看门狗只有一个 60 秒预算，**首字节之前也算在内**。
-    // 网关跑工具（查配置、跑命令、搜网）时几十秒不发任何东西，于是被误判"无响应"。
-    // 现在分两档：
-    //   · 还没收到任何正文 → 给 300 秒（真在干活就别打断它）
-    //   · 已经开始吐字   → 回到 60 秒空闲（中途卡死仍旧要救）
-    // 网关侧的 `: keep-alive` 注释帧也会走 progress()，所以正常情况下根本不会触发。
-    private fun kick(idleMs: Long = if (text.isEmpty()) FIRST_BYTE_MS else IDLE_MS) {
+    private fun kick(idleMs: Long = 60000) {
         if (done || cancelled) return
         watchdog?.cancel()
         watchdog = java.util.Timer("wd", true)
@@ -150,18 +114,10 @@ class StreamHandle(val id: String, val sessionId: String) {
             override fun run() {
                 if (!done && !cancelled) {
                     try { conn?.disconnect() } catch (_: Throwable) {}
-                    val waited = if (text.isEmpty()) "等了 " + (idleMs / 1000) + " 秒还没开始回话" else "已经 " + (idleMs / 1000) + " 秒没有新内容"
-                    fail("超时（" + waited + "），已停止。可能是模型/网关那边卡住了，重发一次试试。")
+                    fail("超过 " + (idleMs / 1000) + " 秒无响应，已停止")
                 }
             }
         }, idleMs)
-    }
-
-    companion object {
-        /** 首字节预算：网关要先想、要调工具，慢是正常的。 */
-        const val FIRST_BYTE_MS = 300_000L
-        /** 开始吐字之后的空闲预算：卡死要能救。 */
-        const val IDLE_MS = 60_000L
     }
 
     @Synchronized fun snapshot(): JSONObject = JSONObject()
@@ -169,11 +125,9 @@ class StreamHandle(val id: String, val sessionId: String) {
         .put("sessionId", sessionId)
         .put("text", text.toString())
         .put("reasoning", reasoning.toString())
-        .put("steps", JSONArray().also { a -> steps.forEach { a.put(it) } })
         .put("done", done)
         .put("started", started)
         .put("error", error)
-        .put("tool", usedTool)
 }
 
 /** 直连提供商（OpenAI 兼容 SSE），带现场推理 */
@@ -181,19 +135,12 @@ object DirectClient {
     var sysSuffix: String = ""
 
 
-    fun stream(provider: JSONObject, model: String, history: JSONArray, h: StreamHandle,
-               tools: JSONArray? = null, streamOut: StringBuilder? = null,
-               callsOut: MutableList<JSONObject>? = null, round: Int = 0) {
+    fun stream(provider: JSONObject, model: String, history: JSONArray, h: StreamHandle) {
         val baseUrl = provider.optString("baseUrl").trimEnd('/')
         val key = provider.optString("key")
         val mid = model.ifBlank { provider.optJSONArray("models")?.optJSONObject(0)?.optString("id") ?: "" }
         if (baseUrl.isBlank() || mid.isBlank()) { h.fail("提供商地址或模型为空"); return }
         val body = JSONObject().put("model", mid).put("stream", true).put("messages", withSys(history))
-        // 2026-12-03：模型才能真正"动手" —— 只有提供了 tools 才允许它调用工具。
-        if (tools != null && tools.length() > 0) {
-            body.put("tools", tools)
-            body.put("tool_choice", "auto")
-        }
         try {
             h.markStarted()
             Http.streamSse(baseUrl + "/chat/completions", mapOf("Authorization" to "Bearer " + key),
@@ -208,21 +155,7 @@ object DirectClient {
                     val rsn = if (d.has("reasoning_content")) d.optString("reasoning_content") else d.optString("reasoning", "")
                     if (rsn.isNotEmpty()) h.appendReasoning(rsn)
                     val c = d.optString("content", "")
-                    if (c.isNotEmpty()) { h.appendText(c); streamOut?.append(c) }
-                    // 2026-12-03：累积工具调用分片（OpenAI 流式格式：id/name 在首片，arguments 逐片拼接）
-                    d.optJSONArray("tool_calls")?.let { tcs ->
-                        for (i in 0 until tcs.length()) {
-                            val tc = tcs.optJSONObject(i) ?: continue
-                            val idx = tc.optInt("index", i)
-                            while ((callsOut?.size ?: 0) <= idx) callsOut?.add(JSONObject().put("id", "").put("name", "").put("args", ""))
-                            val slot = callsOut?.getOrNull(idx) ?: continue
-                            val f = tc.optJSONObject("function") ?: JSONObject()
-                            if (tc.optString("id").isNotBlank()) slot.put("id", tc.optString("id"))
-                            if (f.optString("name").isNotBlank()) slot.put("name", slot.optString("name") + f.optString("name"))
-                            if (f.optString("arguments").isNotBlank()) slot.put("args", slot.optString("args") + f.optString("arguments"))
-                            h.markToolUsed()
-                        }
-                    }
+                    if (c.isNotEmpty()) h.appendText(c)
                     h.progress()
                 } catch (_: Throwable) {}
             }
@@ -248,46 +181,6 @@ fun withSys(history: JSONArray): JSONArray {
 
 /** 走网关 OpenAI 兼容接口（原生会话/工具/记忆；文本流式，无推理中间态）。必须带 x-openclaw-api-key。 */
 object GatewayClient {
-    /**
-     * 2026-12-04：网关这条路也要能调工具。
-     * 以前只有 direct 有 ToolLoop，走网关时模型是个哑巴 —— 明明能搜能写文件，却只能回答"我做不到"。
-     * 这里复用 direct 那套解析：带 tools 请求，收集 tool_calls，交给 ToolLoop.exec 执行。
-     */
-    fun streamWithTools(port: Int, token: String, model: String, msgs: JSONArray, h: StreamHandle,
-                        tools: JSONArray, textOut: StringBuilder, callsOut: ArrayList<JSONObject>, round: Int) {
-        val headers = HashMap<String, String>()
-        headers["Content-Type"] = "application/json"
-        headers["Authorization"] = "Bearer " + token
-        headers["x-openclaw-api-key"] = token
-        if (model.isNotBlank()) headers["x-openclaw-model"] = model
-        val body = JSONObject()
-            .put("model", "openclaw/default")
-            .put("stream", true)
-            .put("messages", msgs)
-        if (tools.length() > 0) body.put("tools", tools).put("tool_choice", "auto")
-        val acc = JSONObject()
-        var started = false
-        Http.streamSse("http://127.0.0.1:$port/v1/chat/completions", headers, body.toString(), 600000) { line ->
-            if (h.isCancelled()) throw InterruptedException("cancelled")
-            if (!line.startsWith("data:")) { h.progress(); return@streamSse }
-            val payload = line.removePrefix("data:").trim()
-            if (payload == "[DONE]") return@streamSse
-            try {
-                val d = JSONObject(payload).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")
-                    ?: return@streamSse
-                val c = d.optString("content", "")
-                if (c.isNotEmpty()) {
-                    textOut.append(c)
-                    if (round == 0 && !started) { h.markStarted(); started = true }
-                    h.appendText(c)
-                }
-                d.optJSONArray("tool_calls")?.let { ToolLoop.mergeCalls(acc, it) }
-                h.progress()
-            } catch (_: Throwable) {}
-        }
-        ToolLoop.collectCalls(acc, callsOut)
-    }
-
     fun stream(port: Int, token: String, model: String, history: JSONArray, h: StreamHandle) {
         try {
             streamOnce(port, token, model, history, h)
@@ -339,10 +232,7 @@ object GatewayClient {
         var gotAny = false
         Http.streamSse("http://127.0.0.1:$port/v1/chat/completions", headers, body.toString(), 600000) { line ->
             if (h.isCancelled()) throw InterruptedException("cancelled")
-            // 2026-12-03：网关每 10 秒发一条 `: keep-alive` 注释帧。
-            // 它不进正文，但**证明对面还活着** —— 必须刷新看门狗，
-            // 否则跑工具的几十秒里一个 data: 都没有，60 秒整直接被判"无响应"。
-            if (!line.startsWith("data:")) { h.progress(); return@streamSse }
+            if (!line.startsWith("data:")) return@streamSse
             val payload = line.removePrefix("data:").trim()
             if (payload == "[DONE]") { h.markDone(); return@streamSse }
             try {
@@ -358,135 +248,6 @@ object GatewayClient {
         // 之前就这种情况用户完全看不出发生了什么。
         if (!gotAny && h.textOf().isBlank() && !h.isCancelled()) {
             h.fail("网关返回了空回复（没收到任何正文）。可能是模型返回了空内容，或会话上下文异常。")
-        }
-    }
-}
-
-
-/**
- * ================= ToolLoop：让模型真的能动手 =================
- *
- * 起因（道友 2026-12-03）："增加一些开发项目的技能和工具，权限可以放开点，
- * 要不然开发编程无法展开。" —— 光有 tool 域（人能点）不够，模型自己得能调。
- *
- * 设计（照 OpenAI 标准 function calling，各家兼容接口都认）：
- *   1. 每轮请求都带上工具清单（tools）
- *   2. 模型返回 tool_calls → 本地执行 → 把结果当 role=tool 消息塞回历史
- *   3. 再请求，直到模型不再要工具（最多 MAX_ROUNDS 轮，防死循环）
- *
- * 权限边界（明确写在这里，不靠记性）：
- *   - 允许：读写 App 自己的项目目录 files/projects/、文件增删改查、检索、编译自检
- *   - 允许：联网搜索（只读）
- *   - 不允许：调网关启停/改配置（那是用户面板的事）、访问系统目录、执行任意 shell
- *   - 不执行 shell 是故意的：App 进程里 Shell 无沙箱，给了模型等于把手机交出去。
- *     要做真正的命令执行，走 GitHub CI（源码推送 → 云端编译 → 拉回产物）。
- */
-object ToolLoop {
-    const val MAX_ROUNDS = 6
-
-    /**
-     * 2026-12-04：流式 tool_calls 是"碎"的 —— id/name 在首片，arguments 逐片拼。
-     * direct 和 gateway 两条路都要这段，抽出来一份，别再复制粘贴（复制一次就是一处分叉的 bug）。
-     */
-    fun mergeCalls(acc: JSONObject, tcs: JSONArray) {
-        for (i in 0 until tcs.length()) {
-            val tc = tcs.optJSONObject(i) ?: continue
-            val idx = tc.optInt("index", i)
-            val key = idx.toString()
-            val slot = acc.optJSONObject(key) ?: JSONObject().put("id", "").put("name", "").put("args", "").also { acc.put(key, it) }
-            val f = tc.optJSONObject("function") ?: JSONObject()
-            if (tc.optString("id").isNotBlank()) slot.put("id", tc.optString("id"))
-            if (f.optString("name").isNotBlank()) slot.put("name", f.optString("name"))
-            if (f.optString("arguments").isNotBlank()) slot.put("args", slot.optString("args") + f.optString("arguments"))
-        }
-    }
-
-    /** 把累积器转成有序列表 */
-    fun collectCalls(acc: JSONObject, out: ArrayList<JSONObject>) {
-        val keys = acc.keys().asSequence().toList().sortedBy { it.toIntOrNull() ?: 0 }
-        for (k in keys) {
-            val o = acc.optJSONObject(k) ?: continue
-            if (o.optString("name").isNotBlank()) out.add(o)
-        }
-    }
-
-    /** 工具清单（JSON Schema），和 NativeBridge.tool 域的 id 一一对应 */
-    fun spec(): JSONArray {
-        val arr = JSONArray()
-        fun add(name: String, desc: String, props: JSONObject, required: JSONArray) {
-            arr.put(JSONObject()
-                .put("type", "function")
-                .put("function", JSONObject().put("name", name).put("description", desc)
-                    .put("parameters", JSONObject().put("type", "object").put("properties", props).put("required", required))))
-        }
-        val pArg = JSONObject().put("type", "string").put("description", "关键词或参数内容")
-        add("search_web", "联网搜索，返回标题+链接+摘要。需要最新事实时必须先调它。", JSONObject().put("q", pArg), JSONArray().put("q"))
-        add("recall_memory", "读取长期记忆与相关经验教训。回答『以前说过什么/我偏好什么』前先调它。", JSONObject().put("q", pArg), JSONArray().put("q"))
-        add("remember_fact", "把一条稳定的事实写进长期记忆（用户偏好、项目约定）。", JSONObject().put("text", pArg), JSONArray().put("text"))
-        add("record_lesson", "把这次踩的坑写成教训，下次自动生效。", JSONObject().put("text", pArg), JSONArray().put("text"))
-        add("search_docs", "在随身离线文档（OpenClaw 手册）里检索。", JSONObject().put("q", pArg), JSONArray().put("q"))
-        add("device_info", "设备型号/系统/屏幕/存储空间。", JSONObject(), JSONArray())
-        add("current_time", "手机本地当前时间。", JSONObject(), JSONArray())
-        add("file_list", "列出项目目录里的文件。", JSONObject().put("dir", pArg), JSONArray())
-        add("file_read", "读一个文件（相对项目根）。", JSONObject().put("path", pArg), JSONArray().put("path"))
-        add("file_write", "写/改一个文件（相对项目根，自动建目录）。写完请自己读回校验。",
-            JSONObject().put("path", pArg).put("content", JSONObject().put("type", "string").put("description", "完整文件内容")),
-            JSONArray().put("path").put("content"))
-        add("file_patch", "按精确文本替换改文件里的一处（比整篇重写安全）。",
-            JSONObject().put("path", pArg).put("find", JSONObject().put("type", "string")).put("replace", JSONObject().put("type", "string")),
-            JSONArray().put("path").put("find").put("replace"))
-        add("file_delete", "删除项目目录里的文件（软删，改名为 .del-时间戳）。", JSONObject().put("path", pArg), JSONArray().put("path"))
-        add("code_check", "对项目里的 JS/JSON 做语法自检，返回错误列表。改完代码必须调它。",
-            JSONObject().put("path", pArg), JSONArray().put("path"))
-        // 注意：这条不是"执行"，是"申请"。用户不点同意就永远不跑 —— 措辞上也要如实告诉模型
-        add("run_shell", "申请执行一条 shell 命令。你不会立刻拿到结果：命令会排队等用户在界面上点同意（或拒绝）。",
-            JSONObject().put("cmd", JSONObject().put("type", "string").put("description", "要执行的命令"))
-                .put("why", JSONObject().put("type", "string").put("description", "为什么需要这条命令")),
-            JSONArray().put("cmd").put("why"))
-        return arr
-    }
-
-    /** 归一化：不同提供商用 arguments 字符串，少数直接给 object */
-    private fun argString(tc: JSONObject): String {
-        val f = tc.optJSONObject("function") ?: JSONObject()
-        val a = f.opt("arguments")
-        return when (a) {
-            is String -> a.ifBlank { "{}" }
-            is JSONObject -> a.toString()
-            else -> "{}"
-        }
-    }
-
-    /** 执行一次工具调用，返回结果文本（永远不抛，错误也变成文本给模型看） */
-    fun exec(name: String, argsJson: String, ctx: Context, projRoot: File): String {
-        return try {
-            val a = if (argsJson.isBlank()) JSONObject() else JSONObject(argsJson)
-            when (name) {
-                "search_web" -> SearchKit.asContext(SearchKit.search(ctx, a.optString("q"), 6))
-                "recall_memory" -> Knowledge.memoryContext(ctx, a.optString("q"), 6000).ifBlank { "（没有相关记忆）" }
-                "remember_fact" -> if (Knowledge.rememberFact(ctx, a.optString("text"))) "已记住" else "没写进去（内容为空）"
-                "record_lesson" -> if (Knowledge.addLesson(ctx, a.optString("text"))) "已记下教训" else "没写进去（内容为空）"
-                "search_docs" -> {
-                    val arr = Knowledge.search(ctx, a.optString("q"), 5)
-                    if (arr.length() == 0) "没检索到相关文档" else arr.toString()
-                }
-                "device_info" -> android.os.Build.MODEL + " / Android " + android.os.Build.VERSION.RELEASE +
-                    " / 剩余 " + (android.os.StatFs(ctx.filesDir.absolutePath).availableBytes / 1024 / 1024) + "MB"
-                "current_time" -> java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.CHINA).format(java.util.Date())
-                "file_list" -> ProjectKit.list(projRoot, a.optString("dir"))
-                "file_read" -> ProjectKit.read(projRoot, a.optString("path"))
-                "file_write" -> ProjectKit.write(projRoot, a.optString("path"), a.optString("content"))
-                "file_patch" -> ProjectKit.patch(projRoot, a.optString("path"), a.optString("find"), a.optString("replace"))
-                "file_delete" -> ProjectKit.delete(projRoot, a.optString("path"))
-                "code_check" -> ProjectKit.check(ctx, projRoot, a.optString("path"))
-                "run_shell" -> {
-                    val r = ShellKit.request(ctx, a.optString("cmd"), a.optString("why"), "")
-                    "已提交待批（编号 " + r.optString("id") + "）。用户同意后才会执行，请不要假设它已经跑过。"
-                }
-                else -> "没有这个工具：" + name
-            }
-        } catch (t: Throwable) {
-            "工具执行出错：" + (t.message ?: t.javaClass.simpleName)
         }
     }
 }

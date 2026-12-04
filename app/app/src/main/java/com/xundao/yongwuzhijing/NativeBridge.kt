@@ -1,965 +1,595 @@
 package com.xundao.yongwuzhijing
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import android.webkit.JavascriptInterface
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.InputStream
-import java.lang.reflect.Modifier
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * WebView ↔ Kotlin 桥梁（v5）
- *
- * 职责：
- *  - 启动页入口
- *  - 网关控制 / 探活 / 诊断 / 日志
- *  - 提供商（"脑"）配置：增删改 + 生效（写 openclaw.json 并重启网关）
- *  - 会话：读 OpenClaw 原生会话（jsonl），聊天写入同一会话
- *  - 对话：同步 HTTP，流式通过轮询 streamRead 实现
- *
- * JS 侧一律用 YWZJ.bridge（JSON 字符串 + invoke 通道），本类的 @JavascriptInterface 只保留基础方法。
+ * 给 WebView 的 JS 桥。
+ * 所有可能崩溃的 native 调用都装在这里，Kotlin 异常不往外抛，native crash 靠状态锁避免。
  */
-class NativeBridge(private val context: Context) {
-
+class NativeBridge(
+    private val context: Context,
+    private val bridge: ModelBridge
+) {
     companion object {
-        private val cache = ConcurrentHashMap<String, Any?>()
-        private val pool = Executors.newCachedThreadPool()
-        const val VERSION = "5.0.0"
+        private const val TAG = "NativeBridge"
+        private val MAIN = Handler(Looper.getMainLooper())
     }
 
-    private val gw get() = GatewayLauncher.get(context)
-    private val store get() = BrainStore.get(context)
+    private val loading = AtomicBoolean(false)
+    private val busy = AtomicBoolean(false)
+    private val sessionsDir = File(context.filesDir, "sessions").apply { mkdirs() }
 
-    // ================= 启动 =================
+    // ---------------- 启动流程 ----------------
 
-    @JavascriptInterface fun enterMain(): String = "ok"
-    fun appVersion(): String = VERSION
+  /**
+     * 启动：立即返回，后台异步加载模型。JS 轮询 status() 拿进度。
+     * 不能阻塞 JS 线程，否则界面卡死。
+     */
+    @JavascriptInterface
+    fun bootstrap(): String {
+        if (bridge.modelReady) {
+            // 模型已就绪时也要确保 HTTP 服务在跑（onDone 只执行一次，
+            // 后续 App 重启进了这条分支就不会再触发 startServer）。startServer 内部幂等。
+            try { bridge.startServer() } catch (_: Throwable) {}
+            return "ready"
+        }
+        if (loading.get()) return "loading"
+        startLoadAsync()
+        return "loading"
+    }
 
-    // ================= 通用 invoke（JSON 进 JSON 出） =================
+    /** JS 轮询：返回 ready / loading:进度 / fail:原因 / staged:模型文件已就绪待加载 / idle */
+    @JavascriptInterface
+    fun status(): String {
+        // Agent 可用时，不需要本地模型也能聊天（工具全有）
+        if (AgentClient.enabled && AgentClient.probe()) return "agent"
+        // probe 失败时把原写进 stage 日志：不聊天也能看出网关连通性
+        if (AgentClient.enabled && AgentClient.lastProbeError.isNotBlank()) {
+            CrashCatcher.stage("启动探活失败: " + AgentClient.lastProbeError)
+        }
+        if (bridge.modelReady) return "ready"
+        val err = lastLoadError
+        if (err != null) return "fail:$err"
+        if (loading.get()) return "loading:" + (lastProgress ?: "正在加载模型…")
+        // 模型文件已经释放到私有目录了 —— 不是「还要释放」，只是需要加载进内存。
+        // 这个状态要持久化判断（看文件，不看进程内变量），冷启动也能认出来。
+        if (bridge.hasStagedModel()) return "staged"
+        return "idle"
+    }
+
+    /** 当前是谁在回答：agent（有工具）/ local（仅聊天）/ off */
+    @JavascriptInterface
+    fun mode(): String {
+        if (!AgentClient.enabled) return "off"
+        return if (AgentClient.probe()) "agent" else "local"
+    }
+
+    /** 开关 Agent（工具能力）。关掉后只用本地模型。 */
+    @JavascriptInterface
+    fun setAgentEnabled(on: Boolean): String {
+        AgentClient.enabled = on
+        CrashCatcher.stage("Agent 开关: $on")
+        return if (on) "on" else "off"
+    }
 
     @JavascriptInterface
-    fun invoke(domain: String, action: String, argsJson: String?): String {
-        val args = try {
-            if (argsJson.isNullOrBlank()) JSONObject() else JSONObject(argsJson)
-        } catch (t: Throwable) { JSONObject() }
-        val out = try {
-            when (domain) {
-                "gateway" -> gateway(action, args, context)
-                "brain" -> brain(action, args, context)
-                "chat" -> chat(action, args, context)
-                "gw" -> gw(action, args, context)
-                "session" -> session(action, args)
-                "diag" -> diag(action, args)
-                "ui" -> ui(action, args)
-                "skill" -> skill(action, args)
-                "wallet" -> wallet(action, args)
-                "retrieve" -> retrieve(action, args)
-                "kb" -> kb(action, args)
-                "search" -> search(action, args)
-                "launch" -> launch(action, args, context)
-                "mem" -> mem(action, args)
-                "tool" -> tool(action, args)
-                "proj" -> proj(action, args)
-                "shell" -> shell(action, args)
-                else -> err("未知域: " + domain)
-            }
-        } catch (t: Throwable) {
-            err(t.javaClass.simpleName + ": " + (t.message ?: ""))
-        }
-        return out
-    }
-
-    // ================= launch =================
-    //
-    // 2026-12-02（道友：“为什么你能做它做不到”）：
-    // 网关 agent 在 App 进程里跑，**没有能力拉起别的 App**（exec 被华为 ROM 拒，已记 F39）。
-    // 所以“播放某首歌”这类需求，模型再聪明也只能说“你手动打开”。
-    // 这里给前端一个直接的 intent 通道，UI 侧可以一键跳转。
-    //
-    // 注意：这是 **App 自己发 intent**，用的是 App 的 uid，不是网关子进程。
-    // 只开放"打开某个包"和"搜一个 query"两种，不做任意 intent —— 任意 intent 等于后门。
-    private fun launch(action: String, a: JSONObject, ctx: android.content.Context): String {
-        // 2026-12-02：CI 报 "Returns are not allowed for functions with expression body"。
-        // 块体内不能用 return 已经从 `= when {…}` 改成普通块体，
-        // 但里面仍有 return —— 一并改成 when 表达式直接返回值。
-        return when (action) {
-        "app" -> {
-            val pkg = a.optString("pkg").trim()
-            if (pkg.isBlank()) err("缺少 pkg")
-            else try {
-                val it = ctx.packageManager.getLaunchIntentForPackage(pkg)
-                if (it == null) err("未安装或无可启动入口: " + pkg)
-                else {
-                    it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                    if (a.optString("q").isNotBlank()) {
-                        // 部分播放器/浏览器认 ACTION_SEARCH
-                        it.action = android.content.Intent.ACTION_SEARCH
-                        it.putExtra(android.app.SearchManager.QUERY, a.optString("q"))
-                    }
-                    ctx.startActivity(it)
-                    ok(JSONObject().put("opened", pkg))
-                }
-            } catch (t: Throwable) {
-                err("拉起失败: " + t.javaClass.simpleName)
-            }
-        }
-        "installed" -> {
-            // 给模型/前端查“手机上到底装了什么播放器”
-            val want = a.optString("match")
-            val pm = ctx.packageManager
-            val list = JSONArray()
-            pm.getInstalledApplications(0).forEach { ai ->
-                val n = pm.getApplicationLabel(ai).toString()
-                if (want.isBlank() || ai.packageName.contains(want, true) || n.contains(want, true)) {
-                    list.put(JSONObject().put("pkg", ai.packageName).put("label", n))
-                }
-            }
-            ok(JSONObject().put("items", list))
-        }
-        else -> err("未知 launch 动作: " + action)
-        }
-    }
-
-    // ================= search =================
-
-    /**
-     * 本机搜索。不走网关的 web_search（它默认后端 DuckDuckGo 在国内直接不通），
-     * 走 SearchKit 的 bing → baidu → sogou 降级链。
-     *
-     * actions:
-     *   web   { q, count?, engine? }  → { ok, engine, items:[{title,url,snippet}] }
-     *   ctx   { q, count? }           → { ok, text }  （整理成给模型看的段落）
-     */
-    private fun search(action: String, a: JSONObject): String = when (action) {
-        "web" -> ok(SearchKit.search(
-            context,
-            a.optString("q"),
-            a.optInt("count", 8),
-            a.optString("engine", "auto")
-        ))
-        "ctx" -> {
-            val r = SearchKit.search(context, a.optString("q"), a.optInt("count", 6), a.optString("engine", "auto"))
-            ok(JSONObject().put("text", SearchKit.asContext(r)).put("raw", r))
-        }
-        else -> err("未知 search 动作: " + action)
-    }
-
-    // ================= gateway =================
-
-    private fun gateway(action: String, a: JSONObject, c: Context): String = when (action) {
-        "status" -> ok(JSONObject()
-            .put("running", gw.isRunning())
-            .put("starting", gw.isStarting)
-            .put("port", gw.port())
-            .put("procAlive", gw.procAlive())
-            .put("err", gw.lastError())
-            .put("pid", gw.pid()))
-        "start" -> ok(JSONObject().put("ok", gw.start()).put("err", gw.lastError()).put("ms", 0))
-        "stop" -> { gw.stop(); ok(JSONObject().put("ok", true)) }
-        "restart" -> ok(JSONObject().put("ok", gw.restart()).put("err", gw.lastError()))
-        "info" -> ok(gw.diagJson(context))
-        // 2026-12-01：网络自检 —— 用本 App 自己的 node 发一次真实请求，
-        // 把完整错误栈显示出来。日志里只有 “Connection error.” 这种一句话，
-        // 根本看不出是 DNS、TLS 还是超时。
-        "netcheck" -> ok(gw.netCheck(a.optString("url", "https://api.stepfun.com/v1/models")))
-        // 2026-12-01：链路中间有人替证书（SELF_SIGNED_CERT_IN_CHAIN）。
-        // 默认只拼信任库（安全）；实在拼不上时允许手动放宽，重启后生效。
-        "setTls" -> {
-            val on = a.optBoolean("on", false)
-            context.getSharedPreferences("gw", Context.MODE_PRIVATE).edit().putBoolean("tlsRelaxed", on).apply()
-            ok(JSONObject().put("ok", true).put("tlsRelaxed", on))
-        }
-        "getTls" -> ok(JSONObject().put("tlsRelaxed",
-            context.getSharedPreferences("gw", Context.MODE_PRIVATE).getBoolean("tlsRelaxed", false)))
-        "log" -> {
-            val n = a.optInt("lines", 200)
-            ok(JSONObject().put("text", Tail.read(gw.logFile(), n)))
-        }
-        "clearLog" -> { gw.logFile().writeText(""); ok(JSONObject()) }
-        else -> err("未知 gateway 动作")
-    }
-
-    // ================= brain =================
-
-    private fun brain(action: String, a: JSONObject, c: Context): String = when (action) {
-        "list" -> ok(JSONObject()
-            .put("providers", store.listProviders())
-            .put("active", store.active()))
-        "addProvider" -> ok(JSONObject().put("ok", store.addProvider(a))) // 不直接生效，等 apply
-        "updateProvider" -> ok(JSONObject().put("ok", store.updateProvider(a)))
-        "removeProvider" -> ok(JSONObject().put("ok", store.removeProvider(a.optString("id"))))
-        "apply" -> {
-            val id = a.optString("id")
-            val model = a.optString("model")
-            val okApply = store.apply(id, model)
-            if (okApply) {
-                // 2026-12-01：以前这里同步 gw.restart()（停进程 + sleep 1.2s + 起进程 + 等端口），
-                // 整段跑在 WebView 的 JS 调用线程上 → 界面卡死，点完什么都点不动。
-                // 现在配置写完立刻返回，重启丢后台；前端轮询 gateway.status 看结果。
-                pool.execute {
-                    try { gw.restart() } catch (t: Throwable) {
-                        Boot.trace(context, "apply 后台重启失败: " + t.message)
-                    }
-                }
-                ok(JSONObject().put("ok", true).put("restarted", true).put("async", true).put("err", ""))
-            } else err("应用失败: 提供商不存在或缺少地址/模型")
-        }
-        "preset" -> {
-            val pid = a.optString("id")
-            val p = BrainStore.presetById(pid)
-            if (p == null) err("没有这个预设: " + pid)
-            else ok(JSONObject().put("provider", p))
-        }
-        "presets" -> ok(JSONObject().put("items", BrainStore.presets()))
-        "scanLocal" -> {
-            val hs = ArrayList<String>()
-            a.optJSONArray("hosts")?.let { for (i in 0 until it.length()) hs.add(it.optString(i)) }
-            // 默认再探一下本机网关所在网卡的常见局域网地址（.1 和自身 IP）
-            ok(store.scanLocal(hs))
-        }
-        "probe" -> ok(store.probe(a.optString("id"), a.optString("model")))
-        "models" -> ok(store.fetchModels(a.optString("id")))
-        "importEnv" -> ok(JSONObject().put("providers", store.importEnv()))
-        else -> err("未知 brain 动作")
-    }
-
-    // ================= chat =================
-
-    private fun chat(action: String, a: JSONObject, c: Context): String = when (action) {
-        // 2026-12-01：聊天发图。图片以 base64 传进来（WebView 读文件受限于 FileProvider，
-        // 用系统选择器 + JS 读 base64 最稳），存到 files/attachments/ 下，返回绝对路径给 send 引用。
-        "attach" -> {
-            try {
-                val b64 = a.optString("data").substringAfter(",")
-                val mime = a.optString("mime", "image/jpeg")
-                if (b64.isBlank()) {
-                    err("图片数据为空")
-                } else {
-                    val ext = when {
-                        mime.contains("png") -> "png"
-                        mime.contains("webp") -> "webp"
-                        mime.contains("gif") -> "gif"
-                        else -> "jpg"
-                    }
-                    val dir = File(gw.root, "attachments").apply { mkdirs() }
-                    val f = File(dir, "img-" + System.currentTimeMillis() + "-" + (1000..9999).random() + "." + ext)
-                    f.writeBytes(android.util.Base64.decode(b64, android.util.Base64.NO_WRAP))
-                    ok(JSONObject().put("path", f.absolutePath).put("size", f.length())
-                        .put("data", "data:" + mime + ";base64," + android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP))
-                        .put("mime", mime))
-                }
-            } catch (t: Throwable) { err("写入附件失败: " + t.message) }
-        }
-        // 2026-12-02：视频抽帧。模型没有原生的视频输入（能收视频的只有 Gemini/GPT 原生接口，
-        // 而我们走的是通用 chat/completions），所以把视频拆成几帧静态图送给模型。
-        // 帧数：首/1/4/1/2/3/4/尾，最多 5 帧；时长超过 3 分钟只取前 3 分钟。
-        // 抽帧失败必须明确报错，不许「假装成功返回空」——那是和当年静默丢图一样的坑。
-        "attachVideo" -> {
-            try {
-                val b64 = a.optString("data").substringAfter(",")
-                if (b64.isBlank()) {
-                    err("视频数据为空")
-                } else {
-                    val dir = File(gw.root, "attachments").apply { mkdirs() }
-                    val src = File(dir, "vid-" + System.currentTimeMillis() + "-" + (1000..9999).random() + ".mp4")
-                    src.writeBytes(android.util.Base64.decode(b64, android.util.Base64.NO_WRAP))
-                    val frames = extractVideoFrames(src, 5)
-                    src.delete() // 原始视频不留（几十 MB，没意义）
-                    if (frames.isEmpty()) {
-                        err("无法从视频里取到画面（格式不支持或文件损坏）")
-                    } else {
-                        val arr = JSONArray()
-                        for (f in frames) {
-                            arr.put(JSONObject()
-                                .put("path", f.absolutePath)
-                                .put("data", "data:image/jpeg;base64," + android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP))
-                                .put("mime", "image/jpeg"))
-                        }
-                        ok(JSONObject().put("frames", arr).put("count", arr.length()))
-                    }
-                }
-            } catch (t: Throwable) { err("视频处理失败: " + (t.message ?: t.javaClass.simpleName)) }
-        }
-        "send" -> ok(beginChat(a))
-        // 2026-12-02 卡顿根因：以前 "send" 里同步跑 beginChat，其中包含搜索
-        // （bing→百度→sogou，每个都要联网，最坏 3~5 秒）和 gateway.status 等。
-        // 这些都跑在 WebView 的 JS 调用线程上 → 点发送后界面直接冻住。
-        // 改成：先把句柄建好、立刻返回 id，搜索+发起请求全丢到后台线程。
-        // 界面拿到 id 就能上屏气泡、开始轮询，不会卡死。
-        "sendAsync" -> {
-            val hid = "s" + System.nanoTime().toString(36)
-            val h = StreamHandle(hid, a.optString("sessionId").ifBlank { gw.newSessionId() })
-            cache["stream:" + hid] = h
-            val args = JSONObject(a.toString())
-            pool.execute {
-                try {
-                    beginChat(args, h)
-                } catch (t: Throwable) {
-                    h.fail("发送失败: " + (t.message ?: t.javaClass.simpleName))
-                }
-            }
-            ok(JSONObject().put("ok", true).put("id", hid).put("sessionId", h.sessionId))
-        }
-        "streamRead" -> {
-            val id = a.optString("id")
-            val h = cache["stream:" + id] as? StreamHandle
-            if (h == null) err("流不存在") else ok(h.snapshot())
-        }
-        "streamStop" -> {
-            val h = cache.remove("stream:" + a.optString("id")) as? StreamHandle
-            h?.cancel()
-            ok(JSONObject().put("ok", true))
-        }
-        "abort" -> {
-            for (k in cache.keys.toList()) {
-                if (k.startsWith("stream:")) (cache.remove(k) as? StreamHandle)?.cancel()
-            }
-            ok(JSONObject().put("ok", true))
-        }
-        else -> err("未知 chat 动作")
-    }
-
-    /**
-     * 三档策略：
-     *  - direct：直连提供商（OpenAI 兼容 SSE，带现场推理）
-     *  - gateway_stream：网关 /v1/chat/completions（会话原生，无推理中间态）
-     *  - gateway_cli：SDK 型提供商（Anthropic/GLM/混元…），走 openclaw agent，轮询 jsonl
-     */
-    /**
-     * 2026-12-02：beginChat 重构成「可先建句柄、后填内容」。
-     * 无 h 参数时保持老行为（自建句柄），供其他地方直接调。
-     */
-    private fun beginChat(a: JSONObject): JSONObject {
-        val sessionId = a.optString("sessionId").ifBlank { gw.newSessionId() }
-        return beginChat(a, StreamHandle("s" + System.nanoTime().toString(36), sessionId))
-    }
-
-    /**
-     * h 由调用方预先建好并已放进 cache（sendAsync 就是这么做的），
-     * 这样界面能先拿到 id 上屏，搜索/联网在后台跑，不阻塞 UI 线程。
-     */
-    private fun beginChat(a: JSONObject, h: StreamHandle): JSONObject {
-        val sessionId = h.sessionId
-        val text = a.optString("text").trim()
-        // 2026-12-01：本轮图片（本地绝对路径）。有图时文本可为空。
-        val imgPath = a.optString("image").trim()
-        val imgMime = a.optString("mime", "image/jpeg")
-        // 2026-12-02：视频抽帧后，第一帧在 image，其余在 images[] 里
-        val imgPaths = ArrayList<String>()
-        if (imgPath.isNotBlank()) imgPaths.add(imgPath)
-        a.optJSONArray("images")?.let { for (i in 0 until it.length()) { val x = it.optString(i).trim(); if (x.isNotBlank()) imgPaths.add(x) } }
-        val mode = a.optString("mode", "auto")
-        // 2026-12-02：联网搜索开关。
-        // 为什么放在这里而不是让模型自己调 web_search：网关默认后端 DuckDuckGo 在国内
-        // DNS 直接被拒（实测 ECONNREFUSED），模型调 web_search 必然失败，然后它会
-        // 拿「搜索失败」当结论继续编。改成：开关打开时先在本地搜一遍，
-        // 把结果作为事实依据直接塞进本轮上下文——用户看到的就是「它真的查了」。
-        val userText = text
-        // 2026-12-02 道友点破：不能发什么都搜一遍。
-        // 现在两道门：① web 开关（默认开）② Knowledge.needSearch 判断这句话该不该查。
-        // 闲聊/算数/操作指令/写代码 → 一次网络请求都不发；查了还搜不对 → 明说没查到。
-        // 2026-12-04 道友定：不再用「关键词表猜要不要搜」。
-        // 那是笨办法 —— 猜错就把整句丢给必应，猜对也只会搜不会想。
-        // 寻道从来没干过这件事：它把完整历史发给模型，搜索做成工具，
-        // 由模型自己判断「这句话在问什么、要不要查、查什么词」。
-        // 这里保留 web 开关：关掉时沿用旧行为（不预先搜），
-        // 开的时候也不再预先搜 —— 一律交给 ToolLoop 里的 search_web。
-        // 2026-12-02：句柄由 sendAsync 预先建好（已入 cache），这里不再重复创建
-        val hid = h.id
-        // 2026-12-03：把本轮用户发言落进当天流水（memory/YYYY-MM-DD.md）。
-        // 天道/寻道的连续性就靠这个；App 以前连「昨天聊了什么」都留不下。
-        // 只记用户侧，助手回复由会话 jsonl 保底，避免记忆文件被长回复灌满。
-        if (text.isNotBlank()) {
-            try { Knowledge.appendDaily(context, "用户：" + text.replace(Regex("\\s+"), " ").take(200)) } catch (_: Throwable) {}
-        }
-        val strategy: String
-        when (mode) {
-            "direct" -> {
-                strategy = "direct"
-                gw.appendUserMessage(sessionId, text, imgPath, imgMime)
-                val hist = gw.directHistoryMulti(sessionId, userText, imgPaths, imgMime)
-                val model = a.optString("model")
-                val ref = Knowledge.contextFor(context, text, 2600)
-                // 2026-12-02：身份/能力/事实/行为四条纪律统一走 Knowledge.sysPrompt
-                DirectClient.sysSuffix = Knowledge.sysPrompt(context, ref, Knowledge.memoryContext(context, text, 4000))
-                // 2026-12-03：带工具的循环版 —— 模型能真的查/读/写，而不是"我做不到"
-                h.onFinish = { done -> gw.appendAssistantMessage(sessionId, done) }
-                pool.execute { agentStream(store.currentProvider(), model, hist, h) }
-            }
-            "gateway_cli" -> {
-                strategy = "gateway_cli"
-                // 2026-12-01：CLI 模式由 openclaw agent 自己写会话文件，
-                // 以前这里先 appendUserMessage 会写出一条孤立的用户消息，读回时对不上。
-                // CLI 模式网关自己写会话文件，这里只在它没写成功时兜底（幂等检查在同名最后一条）
-                h.onFinish = { done -> gw.appendAssistantMessage(sessionId, done) }
-                pool.execute { gw.runAgentTurn(sessionId, userText, h) }
-            }
-            else -> {
-                strategy = "gateway_stream"
-                // 2026-12-01：/v1 是无状态接口，网关不会替这次请求写会话。
-                // 不写 → 历史里没有本轮用户消息，模型看不到上下文，重开会话也看不到用户说过什么。
-                gw.appendUserMessage(sessionId, text, imgPath, imgMime)
-                val hist = gw.openaiHistoryMulti(sessionId, userText, imgPaths, imgMime)
-                val port = gw.port(); val tok = gw.token(); val model = a.optString("model")
-                // 2026-12-02：默认走的就是这条，但以前根本没有 system ——
-                // 模型不知道自己是「无极」、不知道手机能干什么，一遇事就答「我做不到」。
-                DirectClient.sysSuffix = Knowledge.sysPrompt(context, Knowledge.contextFor(context, text, 2000), Knowledge.memoryContext(context, text, 4000))
-                h.onFinish = { done -> gw.appendAssistantMessage(sessionId, done) }
-                pool.execute { agentGwStream(port, tok, model, withSys(hist), h) }
-            }
-        }
-        val ret = JSONObject().put("ok", true).put("id", hid).put("sessionId", sessionId).put("strategy", strategy)
-        return ret
-    }
-
-    // ================= session =================
-
-    // ================= 工具循环（2026-12-03） =================
-    //
-    // 道友："增加一些开发项目的技能和工具，权限可以放开点，要不然开发编程无法展开。"
-    // 真正的"放开"不是给个开关，而是让模型自己能把事做完：
-    //   想查 → search_web；要记 → remember_fact；要写代码 → file_write → code_check → 自己修。
-    // 这一层就是那个闭环。上限 6 轮，防止它在两个工具之间打转。
-    private fun agentStream(provider: JSONObject, model: String, history: JSONArray, h: StreamHandle) {
-        val projRoot = ProjectKit.root(context)
-        val tools = try { ToolLoop.spec() } catch (t: Throwable) { JSONArray() }
-        val msgs = JSONArray()
-        for (i in 0 until history.length()) msgs.put(history.getJSONObject(i))
-        try {
-            for (round in 0 until ToolLoop.MAX_ROUNDS) {
-                val textBuf = StringBuilder()
-                val calls = ArrayList<JSONObject>()
-                DirectClient.stream(provider, model, msgs, h, tools, textBuf, calls, round)
-                if (h.isCancelled()) return
-                if (calls.isEmpty()) return // 模型不再需要工具 → 结束
-                // 助手这一轮的 tool_calls 必须原样进历史，否则下一轮接口会 400
-                val tc = JSONArray()
-                for (c in calls) tc.put(JSONObject().put("id", c.optString("id")).put("type", "function")
-                    .put("function", JSONObject().put("name", c.optString("name")).put("arguments", c.optString("args"))))
-                msgs.put(JSONObject().put("role", "assistant")
-                    .put("content", textBuf.toString()).put("tool_calls", tc))
-                for (c in calls) {
-                    val name = c.optString("name")
-                    h.step("用工具：" + name)
-                    val out = ToolLoop.exec(name, c.optString("args"), context, projRoot)
-                    h.step("完成：" + name, done = true)
-                    msgs.put(JSONObject().put("role", "tool").put("tool_call_id", c.optString("id"))
-                        .put("content", out.take(8000)))
-                }
-            }
-            // 到上限还没收敛：说清楚，而不是无限循环
-            h.step("工具调用达到上限（" + ToolLoop.MAX_ROUNDS + " 轮）", done = true)
-        } catch (t: Throwable) {
-            h.fail("工具循环失败：" + (t.message ?: t.javaClass.simpleName))
-        }
-    }
-
-    /**
-     * 2026-12-04：网关这条路的工具循环。
-     * 和 agentStream 同一套逻辑，只是底层换成 /v1（网关自带会话与记忆）。
-     * 道友要的"参考寻道的方式"就是这一条：**历史给全 + 工具给模型自己调**，
-     * 而不是我在前面用关键词表猜"这句话要不要搜"。
-     */
-    private fun agentGwStream(port: Int, tok: String, model: String, history: JSONArray, h: StreamHandle) {
-        val projRoot = ProjectKit.root(context)
-        val tools = try { ToolLoop.spec() } catch (t: Throwable) { JSONArray() }
-        val msgs = JSONArray()
-        for (i in 0 until history.length()) msgs.put(history.getJSONObject(i))
-        try {
-            for (round in 0 until ToolLoop.MAX_ROUNDS) {
-                val textBuf = StringBuilder()
-                val calls = ArrayList<JSONObject>()
-                GatewayClient.streamWithTools(port, tok, model, msgs, h, tools, textBuf, calls, round)
-                if (h.isCancelled()) return
-                if (calls.isEmpty()) return
-                val tc = JSONArray()
-                for (c in calls) tc.put(JSONObject().put("id", c.optString("id")).put("type", "function")
-                    .put("function", JSONObject().put("name", c.optString("name")).put("arguments", c.optString("args"))))
-                msgs.put(JSONObject().put("role", "assistant").put("content", textBuf.toString()).put("tool_calls", tc))
-                for (c in calls) {
-                    val name = c.optString("name")
-                    h.step("用工具：" + name)
-                    val out = ToolLoop.exec(name, c.optString("args"), context, projRoot)
-                    h.step("完成：" + name, done = true)
-                    msgs.put(JSONObject().put("role", "tool").put("tool_call_id", c.optString("id")).put("content", out.take(8000)))
-                }
-            }
-            h.step("工具调用达到上限（" + ToolLoop.MAX_ROUNDS + " 轮）", done = true)
-        } catch (t: Throwable) {
-            h.fail("工具循环失败：" + (t.message ?: t.javaClass.simpleName))
-        }
-    }
-
-    // gw：网关自检（界面据此说明"为什么没起来"）
-    private fun gw(action: String, a: JSONObject, c: Context): String = when (action) {
-        "diag" -> ok(gw.diagJson(c))
-        "start" -> ok(JSONObject().put("ok", gw.start()))
-        "clearCrash" -> { CrashCatcher.clear(c); Boot.clearCrash(c); ok(JSONObject().put("ok", true)) }
-        else -> err("未知 gw 动作")
-    }
-
-    // ================= mem：长期记忆（2026-12-03） =================
-    // 以前 App 里没有任何「记住」的通道，用户说过的话只活在当前会话文件里，
-    // 开新会话就全没了。现在：读记忆 / 追加当天流水 / 记长期事实 / 记教训。
-    private fun mem(action: String, a: JSONObject): String = when (action) {
-        "context" -> ok(JSONObject().put("text", Knowledge.memoryContext(context, a.optString("q"))))
-        "daily" -> ok(JSONObject().put("ok", Knowledge.appendDaily(context, a.optString("text"))))
-        "lesson" -> ok(JSONObject().put("ok", Knowledge.addLesson(context, a.optString("text"))))
-        "remember" -> ok(JSONObject().put("ok", Knowledge.rememberFact(context, a.optString("text"))))
-        "files" -> {
-            val o = JSONObject()
-            for (n in listOf("MEMORY.md", "LESSONS.md")) {
-                val f = Knowledge.memoryFile(context, n)
-                o.put(n, if (f.exists()) f.length() else 0L)
-            }
-            ok(o)
-        }
-        "read" -> {
-            val f = Knowledge.memoryFile(context, a.optString("name", "MEMORY.md"))
-            ok(JSONObject().put("text", if (f.exists()) (try { f.readText().take(20000) } catch (e: Throwable) { "" }) else ""))
-        }
-        else -> err("未知 mem 动作")
-    }
-
-    private fun session(action: String, a: JSONObject): String = when (action) {
-        "list" -> ok(JSONObject().put("items", gw.sessionMeta()))
-        "load" -> ok(JSONObject().put("id", a.optString("id")).put("messages", gw.sessionMessagesWithImages(a.optString("id"))))
-        "new" -> ok(JSONObject().put("id", gw.createSession()))
-        "id" -> ok(JSONObject().put("id", a.optString("id").ifBlank { "main" }))
-        // 2026-12-03：以前这里一律报「会话存档由网关持有」，导致会话右侧的 × 永远点不动。
-        // 现在 delete 真能删（改名 .deleted 可恢复）；clear 等于新建一条空会话。
-        "delete" -> if (gw.deleteSession(a.optString("id"))) ok(JSONObject().put("ok", true))
-                    else err("这条会话删不掉（可能不存在，或它是主会话）")
-        "clear" -> ok(JSONObject().put("id", gw.createSession()))
-        "rename" -> err("改名还没做")
-        else -> err("未知 session 动作")
-    }
-
-    // ================= diag =================
-
-    private fun diag(action: String, a: JSONObject): String = when (action) {
-        "summary" -> ok(gw.diagJson(context))
-        "crash" -> ok(JSONObject().put("text", CrashCatcher.read(context)))
-        "exportLog" -> {
-            val f = File(context.getExternalFilesDir(null), "gateway-" + System.currentTimeMillis() + ".log")
-            try { f.writeText(Tail.read(gw.logFile(), 5000)); ok(JSONObject().put("path", f.absolutePath)) }
-            catch (t: Throwable) { err("导出失败: " + t.message) }
-        }
-        "exportCrash" -> {
-            val txt = CrashCatcher.read(context)
-            if (txt.isBlank()) err("没有崩溃记录") else {
-                val f = File(context.getExternalFilesDir(null), "crash-" + System.currentTimeMillis() + ".txt")
-                try { f.writeText(txt); ok(JSONObject().put("path", f.absolutePath)) }
-                catch (t: Throwable) { err("导出失败: " + t.message) }
-            }
-        }
-        "appLog" -> {
-            val dir = File(context.filesDir, "yongwuzhijing")
-            val f = File(dir, Boot.todayFile())
-            ok(JSONObject().put("text", Tail.read(f, 300)))
-        }
-        else -> err("未知 diag 动作")
-    }
-
-    // ================= ui =================
-
-    private fun ui(action: String, a: JSONObject): String = when (action) {
-        "iconList" -> ok(IconSwitcher.info().put("current", IconSwitcher.current(context))
-            .put("keys", org.json.JSONArray().apply { IconSwitcher.list().forEach { put(it.second) } }))
-        "iconSet" -> {
-            val key = a.optString("key").let { if (it.isBlank()) a.optString("alias") else it }
-            if (key.isBlank()) err("缺 key")
-            else { IconSwitcher.set(context, key); ok(JSONObject().put("current", IconSwitcher.current(context))) }
-        }
-        "setWallpaper" -> {
-            IconSwitcher.openWallpaperPicker(context)
-            ok(JSONObject().put("opened", true))
-        }
-        "battery" -> {
-            val pm = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
-            ok(JSONObject().put("ignoring", pm.isIgnoringBatteryOptimizations(context.packageName)))
-        }
-        "requestBattery" -> {
-            try {
-                val i = android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-                    .setData(android.net.Uri.parse("package:" + context.packageName))
-                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(i)
-                ok(JSONObject().put("ok", true))
-            } catch (t: Throwable) { err(t.message ?: "") }
-        }
-        "info" -> ok(JSONObject()
-            // 2026-11-30 修：原来 VERSION 是硬编码常量 "5.0.0"，改名升级后仍显示 5.0.0，
-            // 等于假数据。现在读真实包版本（versionName + versionCode）。
-            .put("version", appVersionName())
-            .put("sdk", android.os.Build.VERSION.SDK_INT)
-            .put("device", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
-            .put("mem", memInfo(context)))
-        else -> err("未知 ui 动作")
-    }
-
-    // ================= 技能 / 钱包 / 检索（持久化在 files/yongwuzhijing） =================
-
-    private fun store(name: String): JSONObject = try {
-        JSONObject(File(context.filesDir, "yongwuzhijing/" + name).readText())
-    } catch (t: Throwable) { JSONObject() }
-
-    private fun saveEnt(name: String, o: JSONObject) {
-        File(context.filesDir, "yongwuzhijing/").mkdirs()
-        File(context.filesDir, "yongwuzhijing/" + name).writeText(o.toString(2))
-    }
-
-    /**
-     * 2026-12-03：技能面板以前是个空壳 —— 注册表从未写过内容，永远是空数组。
-     * 现在明确列出「真的能调」的技能及其调用方式，toggle 仍保留（关掉会从清单消失）。
-     */
-    private fun skillsCatalog(): JSONArray {
-        val off = try { store("skills.json").optJSONArray("items") } catch (e: Throwable) { null }
-        fun enabled(id: String): Boolean {
-            if (off == null) return true
-            for (i in 0 until off.length()) {
-                val o = off.optJSONObject(i) ?: continue
-                if (o.optString("id") == id && !o.optBoolean("on", true)) return false
-            }
-            return true
-        }
-        val arr = JSONArray()
-        fun add(id: String, name: String, desc: String, call: String) {
-            if (!enabled(id)) return
-            arr.put(JSONObject().put("id", id).put("name", name).put("desc", desc).put("call", call))
-        }
-        add("search", "联网搜索", "必应+百度，返回标题/链接/摘要", "tool.run(id=search, arg=关键词)")
-        add("kb", "随身文档", "本机打包的 OpenClaw 文档检索", "tool.run(id=kb, arg=关键词)")
-        add("memory", "长期记忆", "读/写 MEMORY.md 与 LESSONS.md", "tool.run(id=mem|remember|lesson)")
-        add("image", "看图", "发图直接识别（多模态）", "直接在对话里附图")
-        add("video", "看视频", "抽 5 帧理解画面", "直接附图/视频")
-        add("launch", "拉起 App", "打开指定包名或搜索", "launch.open(pkg) / launch.search(q)")
-        add("gateway", "网关面板", "启停/状态/日志/网络诊断", "面板操作（需用户点）")
-        add("evolution", "改自己", "读写 GitHub 源码→CI 编译→发布", "需用户确认后推送")
-        return arr
-    }
-
-    private fun skill(action: String, a: JSONObject): String {
-        val o = store("skills.json")
-        val arr = o.optJSONArray("items") ?: JSONArray().also { o.put("items", it) }
-        when (action) {
-            "list" -> return ok(JSONObject().put("items", arr))
-            "toggle" -> {
-                val id = a.optString("id")
-                for (i in 0 until arr.length()) {
-                    val s = arr.getJSONObject(i)
-                    if (s.optString("id") == id) { s.put("on", a.optBoolean("on", true)); saveEnt("skills.json", o); return ok(JSONObject()) }
-                }
-                return err("技能不存在")
-            }
-            else -> return err("未知 skill 动作")
-        }
-    }
-
-    private fun wallet(action: String, a: JSONObject): String {
-        val o = store("wallet.json")
-        val arr = o.optJSONArray("items") ?: JSONArray().also { o.put("items", it) }
-        when (action) {
-            "list" -> return ok(JSONObject().put("items", arr))
-            "add" -> {
-                val name = a.optString("name").trim()
-                val key = a.optString("key").trim()
-                if (name.isBlank() || key.isBlank()) return err("名称和密钥都要填")
-                for (i in 0 until arr.length()) if (arr.getJSONObject(i).optString("name") == name) return err("已存在同名密钥")
-                arr.put(JSONObject().put("name", name).put("key", key).put("ts", System.currentTimeMillis()))
-                saveEnt("wallet.json", o); return ok(JSONObject())
-            }
-            "remove" -> {
-                val name = a.optString("name")
-                val kept = JSONArray()
-                for (i in 0 until arr.length()) if (arr.getJSONObject(i).optString("name") != name) kept.put(arr.getJSONObject(i))
-                o.put("items", kept); saveEnt("wallet.json", o); return ok(JSONObject())
-            }
-            else -> return err("未知 wallet 动作")
-        }
-    }
-
-    private fun retrieve(action: String, a: JSONObject): String = when (action) {
-        "info" -> ok(JSONObject()
-            .put("dir", File(context.filesDir, "yongwuzhijing/kb").apply { mkdirs() }.absolutePath)
-            .put("files", File(context.filesDir, "yongwuzhijing/kb").list()?.size ?: 0)
-            .put("embed", "keyword（本地关键词召回）")
-            .put("vec", Knowledge.vecInfo().put("docs", Knowledge.count(context))))
-        else -> err("未知 retrieve 动作")
-    }
-
-    private fun kb(action: String, a: JSONObject): String = when (action) {
-        "search" -> ok(JSONObject().put("items", Knowledge.search(context, a.optString("q"), a.optInt("top", 6))))
-        "count" -> ok(JSONObject().put("n", Knowledge.count(context)).put("vec", Knowledge.vecInfo()))
-        "read" -> {
-            val path = a.optString("path")
-            val txt = Knowledge.read(context, path)
-            if (txt.isBlank()) err("没找到这篇文档") else ok(JSONObject().put("text", txt.takeLast(20000)))
-        }
-        else -> err("未知 kb 动作")
-    }
-
-    // ================= tool：App 侧真实能做的事（2026-12-03） =================
-    //
-    // 起因（道友）："工具方面呢？有没有完善优化，调动方面呢？权限方面呢？技能方面呢？"
-    // 查下来：检索里搜不到技能/命令；技能面板是个空壳；模型说"我做不到"时没有一条
-    // 真正能执行的通道。这里补：这些能力真实存在，且**通过对话就能调动**。
-    //
-    // 边界（不动安全线）：只列只读/写 App 自己目录的动作；重启网关、改配置这类
-    // 破坏性动作仍然只让用户在面板上点，不给模型调。
-
-    private fun tool(action: String, a: JSONObject): String = when (action) {
-        "list" -> ok(JSONObject().put("items", toolList()))
-        // 统一入口：模型/用户说"执行 X"，这里真跑一次，返回输出
-        "run" -> {
-            val id = a.optString("id")
-            val arg = a.optString("arg")
-            when (id) {
-                "time" -> ok(JSONObject().put("text", java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.CHINA).format(java.util.Date())))
-                "sysinfo" -> ok(toolSysInfo())
-                "storage" -> ok(toolStorage())
-                "mem" -> ok(JSONObject().put("text", Knowledge.memoryContext(context, arg, 6000)))
-                "kb" -> ok(JSONObject().put("items", Knowledge.search(context, arg, 6)))
-                "search" -> ok(JSONObject().put("items", SearchKit.search(context, arg, 6)))
-                "lesson" -> ok(JSONObject().put("ok", Knowledge.addLesson(context, arg)))
-                "remember" -> ok(JSONObject().put("ok", Knowledge.rememberFact(context, arg)))
-                "daily" -> ok(JSONObject().put("ok", Knowledge.appendDaily(context, arg)))
-                "files" -> ok(JSONObject().put("items", toolFiles()))
-                "skills" -> ok(JSONObject().put("items", skillsCatalog()))
-                // 2026-12-03：写代码/编译链路 —— 模型能在这里真的建项目、改文件、自检
-                "proj-list" -> ok(JSONObject().put("text", ProjectKit.list(ProjectKit.root(context), arg)))
-                "proj-read" -> ok(JSONObject().put("text", ProjectKit.read(ProjectKit.root(context), arg)))
-                "proj-check" -> ok(JSONObject().put("text", ProjectKit.check(context, ProjectKit.root(context), arg)))
-                "open-app" -> launch("app", JSONObject().put("pkg", arg), context)
-                "installed-apps" -> launch("installed", JSONObject().put("match", arg), context)
-                // 工具侧也只能"申请"，执行权在用户手上
-                "shell" -> ok(JSONObject().put("req", ShellKit.request(context, arg, "模型发起", "")).put("note", "已提交待批，需要你点同意后才会执行"))
-                else -> err("没有这个工具：" + id)
-            }
-        }
-        else -> err("未知 tool 动作")
-    }
-
-    /**
-     * 2026-12-03：项目域 —— 开发编程的落地通道（面板也能直接调）。
-     * 与 ToolLoop 用的是同一个沙箱（files/projects），一处改两边都变。
-     */
-    private fun proj(action: String, a: JSONObject): String {
-        val root = ProjectKit.root(context)
-        return when (action) {
-            "list" -> ok(JSONObject().put("text", ProjectKit.list(root, a.optString("dir"))))
-            "read" -> ok(JSONObject().put("text", ProjectKit.read(root, a.optString("path"))))
-            "write" -> ok(JSONObject().put("text", ProjectKit.write(root, a.optString("path"), a.optString("content"))))
-            "patch" -> ok(JSONObject().put("text", ProjectKit.patch(root, a.optString("path"), a.optString("find"), a.optString("replace"))))
-            "delete" -> ok(JSONObject().put("text", ProjectKit.delete(root, a.optString("path"))))
-            "check" -> ok(JSONObject().put("text", ProjectKit.check(context, root, a.optString("path"))))
-            "root" -> ok(JSONObject().put("path", root.absolutePath))
-            else -> err("未知 proj 动作")
-        }
-    }
-
-    /**
-     * shell 域（2026-12-03 道友定）：模型能申请执行命令，但**必须用户点同意**。
-     * 这一层是 UI 的入口；模型侧只能走 request，拿不到 approve。
-     */
-    private fun shell(action: String, a: JSONObject): String = when (action) {
-        "request" -> {
-            val cmd = a.optString("cmd").trim()
-            if (cmd.isBlank()) err("命令为空")
-            else ok(JSONObject().put("req", ShellKit.request(context, cmd, a.optString("why"), a.optString("cwd"))))
-        }
-        "list" -> ok(JSONObject().put("items", ShellKit.list(context)))
-        "approve" -> ok(ShellKit.approve(context, a.optString("id"), a.optInt("timeout", 60)))
-        "deny" -> ok(ShellKit.deny(context, a.optString("id")))
-        else -> err("未知 shell 动作")
-    }
-
-    /** 工具清单：给面板展示，也给模型当"我能做什么"的事实依据 */
-    private fun toolList(): JSONArray {
-        val arr = JSONArray()
-        fun add(id: String, name: String, desc: String, needs: String) {
-            arr.put(JSONObject().put("id", id).put("name", name).put("desc", desc).put("arg", needs))
-        }
-        add("time", "当前时间", "手机本地时间", "")
-        add("sysinfo", "设备信息", "型号/系统/剩余空间", "")
-        add("storage", "存储占用", "App 数据与缓存大小", "")
-        add("mem", "查记忆", "读长期记忆与相关教训（可带关键词）", "关键词(可空)")
-        add("kb", "查随身文档", "在打包的 OpenClaw 文档里检索", "关键词")
-        add("search", "联网搜索", "必应/百度，返回标题+链接+摘要", "关键词")
-        add("lesson", "记教训", "把这次的坑写进 LESSONS.md", "一段话")
-        add("remember", "记事实", "写进长期记忆 MEMORY.md", "一段话")
-        add("daily", "记流水", "追加到当天记录", "一段话")
-        add("files", "工作区文件", "列出 workspace 下的文件", "")
-        add("skills", "技能清单", "内置技能及其能否调用", "")
-        add("proj-list", "项目文件", "列出 App 项目目录（模型可读写）", "子目录(可空)")
-        add("proj-read", "读项目文件", "读一个源码文件", "相对路径")
-        add("proj-check", "检查代码", "JS/JSON 语法自检", "相对路径")
-        add("open-app", "打开 App", "按包名拉起手机上已装的应用", "包名")
-        add("installed-apps", "已装应用", "列出本机应用（可模糊匹配）", "关键词(可空)")
-        add("shell", "执行命令", "申请执行 shell（需你点同意后才跑）", "命令")
-        return arr
-    }
-
-    private fun toolSysInfo(): JSONObject {
-        val dm = android.util.DisplayMetrics()
-        @Suppress("DEPRECATION")
-        val wm = context.getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager
-        wm.defaultDisplay.getMetrics(dm)
-        val st = android.os.StatFs(context.filesDir.absolutePath)
-        val freeMb = st.availableBytes / 1024 / 1024
-        val totalMb = st.totalBytes / 1024 / 1024
-        return JSONObject()
-            .put("model", android.os.Build.MODEL)
-            .put("brand", android.os.Build.BRAND)
-            .put("android", android.os.Build.VERSION.RELEASE + " (API " + android.os.Build.VERSION.SDK_INT + ")")
-            .put("screen", dm.widthPixels.toString() + "x" + dm.heightPixels)
-            .put("freeMb", freeMb).put("totalMb", totalMb)
-    }
-
-    private fun toolStorage(): JSONObject {
-        fun size(f: File): Long {
-            if (!f.exists()) return 0
-            if (f.isFile) return f.length()
-            var n = 0L
-            f.listFiles()?.forEach { n += size(it) }
-            return n
-        }
-        val files = size(File(context.filesDir.absolutePath))
-        val cache = size(context.cacheDir)
-        return JSONObject()
-            .put("filesMb", files / 1024 / 1024)
-            .put("cacheMb", cache / 1024 / 1024)
-            .put("path", context.filesDir.absolutePath)
-    }
-
-    /** 工作区文件列表（只在 App 自己的 files/workspace 里，不出这个目录） */
-    private fun toolFiles(): JSONArray {
-        val arr = JSONArray()
-        val root = File(File(context.filesDir, "workspace"), "memory")
-        root.mkdirs()
-        root.listFiles()?.sortedByDescending { it.name }?.take(50)?.forEach {
-            arr.put(JSONObject().put("name", it.name).put("size", it.length())
-                .put("mtime", it.lastModified()))
-        }
-        return arr
-    }
-
-    // ================= 小工具 =================
-
-    private fun ok(o: JSONObject): String {
-        // 2026-12-01 修假绿：以前无条件 put("ok", true)，把内层已经写好的
-        // ok:false（probe/models 失败）覆盖成成功 → 前端永远看到“✓ 连通”，
-        // 只是 ms/text 缺失显示成 undefinedms /（空回复）。
-        // 现在：内层已经明确给过 ok 就尊重它。
-        if (!o.has("ok")) o.put("ok", true)
+    fun gwInfo(): String {
+        val o = JSONObject()
+        val gw = GatewayLauncher.get(context)
+        o.put("port", GatewayLauncher.PORT)
+        o.put("proc", GatewayLauncher.procAlive())
+        o.put("probe", AgentClient.probe())
+        o.put("health", AgentClient.healthLine())
+        o.put("tokenHint", if (AgentClient.token.isEmpty()) "(空)" else AgentClient.token.take(8) + "…" + AgentClient.token.length + "位")
+        o.put("home", java.io.File(context.filesDir, "openclaw/home").absolutePath)
+        o.put("lastNote", AgentClient.lastChatNote)
+        o.put("err", AgentClient.lastProbeError)
+        o.put("steps", gw.diag())
+        o.put("lastExit", gw.lastExitText())
+        o.put("serviceLaunched", GatewayService.launched)
+        // 端点开没开：直接看配置文件，不猜
+        val cfg = java.io.File(context.filesDir, "openclaw/home/openclaw.json")
+        val txt = try { if (cfg.exists()) cfg.readText() else "" } catch (e: Throwable) { "" }
+        o.put("chatEndpoint", txt.contains("chatCompletions"))
+        o.put("hasConfig", cfg.exists())
+        // 运行时有没有被释放出来
+        o.put("extracted", java.io.File(context.filesDir, "openclaw/runtime/openclaw.mjs").exists())
+        o.put("runtimeFiles", countFiles(java.io.File(context.filesDir, "openclaw/runtime")))
+        // 网关日志尾部：排障时不用拔手机
+        o.put("logTail", tail(java.io.File(context.filesDir, "openclaw/gateway.log"), 40))
         return o.toString()
     }
 
-    /**
-     * 从视频里均匀抽 n 帧，转成 JPEG 文件。
-     *
-     * MediaMetadataRetriever 是系统 API，不需要任何第三方库或 ffmpeg。
-     * 注意两点：
-     *  - 必须 try/catch：损坏文件会让 getFrameAtTime 抛异常，不能让它冒到界面上变成 ANR
-     *  - 抽完必须 release()，否则句柄泄漏，抽第二个视频就失败
-     */
-    private fun extractVideoFrames(video: File, n: Int): List<File> {
-        val r = android.media.MediaMetadataRetriever()
-        val out = ArrayList<File>()
-        try {
-            r.setDataSource(video.absolutePath)
-            val durMs = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-            if (durMs <= 0L) return out
-            // 最多取前 180 秒：短视频通常是重点，长视频后面的帧大概率是空白结尾
-            val span = minOf(durMs, 180_000L)
-            val dir = File(gw.root, "attachments").apply { mkdirs() }
-            val pts = if (n <= 1) listOf(span / 2) else (0 until n).map { i -> span * i / (n - 1).toLong() }.distinct()
-            for (i in pts.indices) {
-                val bmp = try {
-                    r.getFrameAtTime(pts[i] * 1000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                } catch (t: Throwable) { null }
-                if (bmp == null) continue
-                val f = File(dir, "frame-" + System.currentTimeMillis() + "-" + i + ".jpg")
-                try {
-                    f.outputStream().use { os ->
-                        bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, os)
-                    }
-                    if (f.length() > 0) out.add(f) else f.delete()
-                } catch (t: Throwable) {
-                    f.delete()
-                } finally {
-                    bmp.recycle()
-                }
-            }
-            return out
-        } catch (t: Throwable) {
-            Boot.trace(context, "视频抽帧失败: " + (t.message ?: t.javaClass.simpleName))
-            return out
-        } finally {
-            try { r.release() } catch (_: Throwable) {}
-        }
-    }
-
-
-    private fun err(msg: String): String = JSONObject().put("ok", false).put("err", msg).toString()
-
-    /** 真实包版本（versionName + versionCode），不再用硬编码常量冒充 */
-    private fun appVersionName(): String = try {
-        val pi = context.packageManager.getPackageInfo(context.packageName, 0)
-        val vn = pi.versionName ?: "?"
-        val vc = if (android.os.Build.VERSION.SDK_INT >= 28) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
-        vn + " (" + vc + ")"
-    } catch (t: Throwable) { VERSION }
-
-    private fun memInfo(ctx: Context): String = try {
-        val rt = Runtime.getRuntime()
-        val am = ctx.getSystemService(android.app.ActivityManager::class.java)
-        val mi = android.app.ActivityManager.MemoryInfo()
-        am.getMemoryInfo(mi)
-        "堆 " + (rt.totalMemory() - rt.freeMemory()) / 1048576 + "/" + rt.maxMemory() / 1048576 + "MB · 系统可用 " + mi.availMem / 1048576 + "MB"
-    } catch (t: Throwable) { "未知" }
-}
-
-/** 读文件尾部若干行（避免整文件进内存） */
-object Tail {
-    fun read(f: File, n: Int): String = try {
-        if (!f.exists()) "(无)" else run {
-            val len = f.length()
-            if (len <= 512 * 1024L) {
-                val lines = f.readLines()
-                lines.takeLast(n).joinToString("\n")
+    /** 手动拉起网关（等释放+启动完才返回結果，可能要几十秒） */
+    @JavascriptInterface
+    fun gwStart(): String {
+        val t0 = System.currentTimeMillis()
+        return try {
+            val gw = GatewayLauncher.get(context)
+            val ok = gw.start()
+            val ms = System.currentTimeMillis() - t0
+            if (ok) {
+                AgentClient.loadToken(java.io.File(context.filesDir, "openclaw/home/openclaw.json"))
+                "已启动 ${ms}ms | " + gw.diag()
             } else {
-                java.io.RandomAccessFile(f, "r").use { raf ->
-                    val start = maxOf(0L, len - 256 * 1024L)
-                    raf.seek(start)
-                    val buf = ByteArray((len - start).toInt())
-                    raf.readFully(buf)
-                    String(buf, Charsets.UTF_8).split('\n').takeLast(n).joinToString("\n")
-                }
+                "启动失败 ${ms}ms | " + gw.diag()
             }
+        } catch (t: Throwable) {
+            "异常: ${t.javaClass.simpleName}: ${t.message}"
         }
-    } catch (t: Throwable) { "(读取失败: " + t.message + ")" }
-}
-
-/** 读 InputStream 到字符串（在 IO 线程调用） */
-object Io {
-    fun readAll(input: InputStream, max: Int = 4 * 1024 * 1024): String {
-        val out = ByteArrayOutputStream()
-        val b = ByteArray(8192)
-        var total = 0
-        while (true) {
-            val r = input.read(b)
-            if (r < 0) break
-            total += r
-            if (total > max) break
-            out.write(b, 0, r)
-        }
-        return String(out.toByteArray(), Charsets.UTF_8)
     }
+
+    /** 真的发一句话给网关。返回可读结果，界面直接显示。 */
+    @JavascriptInterface
+    fun gwTest(): String {
+        val t0 = System.currentTimeMillis()
+        val r = AgentClient.chat(listOf(Triple("user", "只回答两个字：在线", "")), "ywzj-diag")
+        val ms = System.currentTimeMillis() - t0
+        if (r.ok) return "成功 ${ms}ms: " + r.text.take(60)
+
+        // 【2026-11-24】失败时不能只说「返回 500」。网关把真因写进 logWarn，
+        // 界面拿不到 → 每次排障都要从零开始（TOOLS.md F27 同一个坑，又犯了一次）。
+        // 这里直接把网关日志尾部的关键行带出来。
+        val hint = try {
+            val log = java.io.File(context.filesDir, "openclaw/gateway.log")
+            val lines = tail(log, 120).split('\n')
+            // 优先带「有信息量」的行：错误 / 警告 / 模型 / provider
+            val key = lines.filter { l ->
+                val s = l.lowercase()
+                (s.contains("error") || s.contains("warn") || s.contains("fail") ||
+                 s.contains("model") || s.contains("provider") || s.contains("agent")) &&
+                !s.contains("model-pricing")   // 联网拉价格失败是噪音，人人都有
+            }.takeLast(3).joinToString(" ⏎ ").trim()
+            if (key.isNotEmpty()) " | 网关日志: " + key.take(300) else ""
+        } catch (e: Throwable) { "" }
+
+        return "失败 ${ms}ms: " + r.error + " | " + AgentClient.lastChatNote + hint
+    }
+
+    /** Agent 开关当前值 */
+    @JavascriptInterface
+    fun agentEnabled(): Boolean = AgentClient.enabled
+
+    /** 读 API key（设置页显示用，只回前6+后4，不泄露全串） */
+    @JavascriptInterface
+    fun getApiKeyMasked(): String {
+        val k = GatewayLauncher.apiKey()
+        return if (k.isBlank()) "" else k.take(6) + "…" + k.takeLast(4)
+    }
+
+    /** 写 API key。写入后下次启动网关生效（配置重写 + 重启进程）。 */
+    @JavascriptInterface
+    fun setApiKey(key: String): String {
+        val k = key.trim()
+        if (k.length < 20) return "key 太短"
+        GatewayLauncher.setApiKey(k)
+        // 立即重写配置，这样不需重启 App 就生效（进程需用户点重启网关）
+        GatewayLauncher.get(context).rewriteConfig()
+        return "已保存"
+    }
+
+    /** 当前用的是不是云端模型 */
+    @JavascriptInterface
+    fun getUseCloud(): Boolean = GatewayLauncher.currentModel() == GatewayLauncher.CLOUD_MODEL
+
+    /** 切换 本地/云端。云端必须已存 key，否则拒绝。 */
+    @JavascriptInterface
+    fun setUseCloud(on: Boolean): String {
+        if (on && GatewayLauncher.apiKey().isBlank()) return "先用上方的框填 API key"
+        context.getSharedPreferences("ywzj_prefs", Context.MODE_PRIVATE)
+            .edit().putBoolean("use_cloud", on).apply()
+        GatewayLauncher.get(context).rewriteConfig()
+        return if (on) "已切到云端（重启网关后生效）" else "已切回本地"
+    }
+
+    private fun countFiles(dir: java.io.File): Int {
+        var n = 0
+        try {
+            dir.walkTopDown().forEach { if (it.isFile) n++ }
+        } catch (_: Throwable) {
+        }
+        return n
+    }
+
+    private fun tail(f: java.io.File, n: Int): String {
+        return try {
+            if (!f.exists()) return "(无 gateway.log)"
+            f.readLines().takeLast(n).joinToString("\n")
+        } catch (e: Throwable) {
+            "(读日志失败: ${e.message})"
+        }
+    }
+
+    /** 诊断摘要：上次完整调用卡在哪一环。装机不用翻日志。
+     *  注意：这里**不再调 probe()**，只用缓存值。
+     *  diag 是从 JS 异步拿的，再探一次会把结果拖后 3 秒甚至卡死。 */
+    @JavascriptInterface
+    fun diag(): String = "src=" + lastSource + " " + diagDetail()
+
+    /** 裸 Socket 自检：分别测 ipv4/ipv6/localhost，看是哪一层被拦。 */
+    @JavascriptInterface
+    fun netTest(): String = AgentClient.selfTest()
+
+    /** 上一轮回答的链路：gateway / local / none。最硬的事实，不靠措辞猜。 */
+    @Volatile private var lastSource: String = "none"
+
+    private fun diagDetail(): String {
+        val sb = StringBuilder()
+        sb.append("enabled=").append(AgentClient.enabled)
+        sb.append(" probe=").append(if (AgentClient.lastProbeOk()) "OK" else "FAIL")
+        if (AgentClient.lastProbeError.isNotBlank()) {
+            sb.append(" err=").append(AgentClient.lastProbeError)
+        }
+        sb.append(" last=").append(AgentClient.lastChatNote.ifBlank { "(未调用过)" })
+        sb.append(" model=").append(if (bridge.modelReady) "ready" else "not-ready")
+        // 网关不通时直接带上裸 Socket 自检，省得来回几轮。
+        // 只在 probe 失败时测，成功时不做无用的网络动作。
+        if (!AgentClient.lastProbeOk()) sb.append(" net=").append(AgentClient.selfTest())
+        return sb.toString()
+    }
+
+    /** 读崩溃日志（给用户看 / 发给我） */
+    @JavascriptInterface
+    fun crashLog(): String = CrashCatcher.read(context)
+
+    /**
+     * 【2026-11-25】导出完整网关日志到 Download。
+     * 返回 "Download/xxx.log" 或 "ERR: ..."。
+     * 不依赖模型会工具 —— Kotlin 直接读文件，绕开 1.7B 模型不会用工具的问题。
+     */
+    @JavascriptInterface
+    fun exportLog(): String = GatewayLauncher.get(context).exportLog()
+
+    @JavascriptInterface
+    fun lastStage(): String = CrashCatcher.lastStageText(context)
+
+    /** 内存状况，排查 OOM */
+    @JavascriptInterface
+    fun memInfo(): String {
+        return try {
+            val act = Runtime.getRuntime()
+            val sb = StringBuilder()
+            sb.append("heap").append(" ").append((act.totalMemory() - act.freeMemory()) / 1048576).append("MB/")
+                .append(act.maxMemory() / 1048576).append("MB")
+            val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE)
+                    as android.app.ActivityManager
+            val mi = android.app.ActivityManager.MemoryInfo()
+            am.getMemoryInfo(mi)
+            sb.append(" | 系统可用 ").append(mi.availMem / 1048576).append("MB")
+            sb.append(" | 低内存=").append(mi.lowMemory)
+            sb.toString()
+        } catch (t: Throwable) {
+            "未知"
+        }
+    }
+
+    /** 把崩溃日志导出到应用外部可读的地方 */
+    @JavascriptInterface
+    fun exportCrash(): String {
+        return try {
+            val txt = "stage: " + CrashCatcher.lastStageText(context) + "\n\n" + CrashCatcher.read(context)
+            if (txt.isBlank()) return "没有崩溃记录"
+            val f = File(context.getExternalFilesDir(null), "crash-${System.currentTimeMillis()}.txt")
+            f.writeText(txt)
+            f.absolutePath
+        } catch (t: Throwable) {
+            "导出失败: ${t.message}"
+        }
+    }
+
+    @Volatile private var lastProgress: String? = null
+    @Volatile private var lastLoadError: String? = null
+
+    /**
+     * 整个进程只允许调用一次 nativeInit。
+     *
+     * 根因（官方 issue #130，维护者原话）：
+     *   "stale per-prefix engine state" —— v1.14 引擎在重复 init 时会恢复
+     *   陈旧的 KV/decode 状态，没恢复全 → SIGSEGV（无 Java 堆栈）。
+     * 修复只在 main 分支（v4.x），v1.14 没有。
+     *
+     * 所以：init 只能成功一次。失败也不再重试（重试 = 第二次 init = 必崩），
+     * 而是告诉用户重启应用。
+     */
+    @Volatile private var initAttempted = false
+
+    private fun startLoadAsync() {
+        if (initAttempted) {
+            // 已经试过了。若模型已就绪就正常；否则明确告知必须重启
+            if (bridge.modelReady) {
+                lastProgress = "就绪"
+                lastLoadError = null
+            } else {
+                lastLoadError = "引擎初始化失败，请完全退出应用（从最近任务划掉）后重新打开"
+            }
+            return
+        }
+        if (!loading.compareAndSet(false, true)) return
+        initAttempted = true
+        lastLoadError = null
+        lastProgress = "正在释放内置模型…"
+        CrashCatcher.stage("开始异步加载模型")
+        Thread {
+            try {
+                bridge.loadModelAsync(
+                    onProgress = { msg ->
+                        lastProgress = msg
+                        CrashCatcher.stage(msg)
+                        Log.i(TAG, msg)
+                    },
+                    onDone = { ok, msg ->
+                        loading.set(false)
+                        if (ok) {
+                            lastProgress = "就绪"
+                            lastLoadError = null
+                            CrashCatcher.stage("模型加载成功")
+                            // 【2026-11-25 根因】网关配置里的 provider 指向 http://127.0.0.1:18790/v1，
+                            // 但 ModelBridge.startServer() 全项目没有任何调用点 —— 18790 从来没有监听。
+                            // 于是网关每次转发请求都 ECONNREFUSED → 回 500 internal error。
+                            // 聊天之所以能通，是因为它走的是直连 JNI（native.chat），不经过 HTTP。
+                            // 模型加载成功就把 HTTP 服务拉起来，网关才真正「接上模型」。
+                            try {
+                                bridge.startServer()
+                                CrashCatcher.stage("本地模型 HTTP 服务已启动 127.0.0.1:18790")
+                            } catch (t: Throwable) {
+                                CrashCatcher.stage("startServer 失败: " + t.message)
+                            }
+                            // 模型就绪后把工具引擎也点名（共用同一份 native g_model/g_context）
+                            val toolsOk = LlamaToolEngine.ensureLoaded(context)
+                            CrashCatcher.stage("工具引擎: " + if (toolsOk) "ok" else LlamaToolEngine.error)
+                        } else {
+                            lastLoadError = msg
+                            CrashCatcher.stage("模型加载失败: $msg")
+                        }
+                    }
+                )
+            } catch (t: Throwable) {
+                loading.set(false)
+                lastLoadError = t.message ?: "未知错误"
+                Log.e(TAG, "loadModel throw", t)
+            }
+        }.start()
+    }
+
+    @JavascriptInterface
+    fun loadModel(): String {
+        startLoadAsync()
+        return status()
+    }
+
+    // ---------------- 推理 ----------------
+
+    /**
+     * 推理。同步返回结果字符串，JS 在独立线程调用。
+     * 不能用「JS 线程 join 后台线程」——JS 线程持着锁 join 会造成 stalling。
+     * 直接在调用线程里跑 native（WebView 的 JS 调用本来就跑在非 UI 线程）。
+     */
+    @JavascriptInterface
+    fun complete(payloadJson: String): String {
+        CrashCatcher.stage("complete 进入")
+
+        // 解析消息（本地模型和 Agent 都要用）
+        val messages: List<Triple<String, String, String>>
+        try {
+            val payload = JSONObject(payloadJson)
+            val arr = payload.optJSONArray("messages") ?: JSONArray()
+            val list = ArrayList<Triple<String, String, String>>(arr.length())
+            for (i in 0 until arr.length()) {
+                val m = arr.getJSONObject(i)
+                list.add(Triple(m.optString("role", "user"), m.optString("content", ""), ""))
+            }
+            messages = list
+        } catch (t: Throwable) {
+            Log.e(TAG, "payload 解析失败", t)
+            return ""
+        }
+
+        // ① 先问 OpenClaw（有手：文件/命令/浏览器/定时）
+        //    规格书：本地模型是脑，OpenClaw 是手。只靠 0.6B 是哑巴。
+        CrashCatcher.stage("Agent 尝试: enabled=${AgentClient.enabled} 消息${messages.size}条")
+        if (AgentClient.enabled) {
+            AgentClient.resetProbe()
+            val r = AgentClient.chat(messages)
+            if (r.ok) {
+                lastSource = "gateway"
+                CrashCatcher.stage("Agent 回复成功: ${AgentClient.lastChatNote}")
+                return r.text
+            }
+            lastSource = "local"
+            Log.i(TAG, "Agent 不可用，回退本地模型: ${r.error}")
+            CrashCatcher.stage("Agent 回退: ${r.error} | ${AgentClient.lastChatNote}")
+        } else {
+            lastSource = "local"
+        }
+
+        // ② 回退：本地模型（断网/网关没起时仍然能对话）
+        if (!bridge.modelReady) return ""
+        if (!busy.compareAndSet(false, true)) return ""
+
+        CrashCatcher.stage("本地推理开始")
+        try {
+            val msgs = JSONArray()
+            for (msg in messages) {
+                msgs.put(
+                    JSONObject()
+                        .put("role", msg.first)
+                        .put("content", msg.second)
+                )
+            }
+
+            val raw = try {
+                // llama.cpp 已开 Jinja 聊天模板（ai_chat.cpp use_jinja=true），
+                // 模板会自动套 <|im_start|>user … <|im_start|>assistant。
+                // 这里千万不能再手写「用户：」「助手：」——双重包装会让模型只看得到噪音，
+                // 于是它自说自话（道友 2026-11-21 截图：思考内容外泄、后续不生成）。
+                var sys: String? = null
+                val history = StringBuilder()
+                var lastUser = ""
+                for (i in 0 until msgs.length()) {
+                    val m = msgs.getJSONObject(i)
+                    val role = m.optString("role", "user")
+                    val content = m.optString("content", "")
+                    when (role) {
+                        "system" -> sys = if (sys.isNullOrBlank()) content else "$sys\n$content"
+                        "assistant" -> history.append("A: ").append(content).append("\n")
+                        else -> {
+                            history.append("Q: ").append(content).append("\n")
+                            lastUser = content
+                        }
+                    }
+                }
+                // 只有一轮对话：直接把原话交给模板
+                val prompt = if (history.lines().count { it.isNotBlank() } <= 1) {
+                    lastUser
+                } else {
+                    history.toString().trim()
+                }
+                // 思考开关已在原生层用 enable_thinking=false 关掉（ai_chat.cpp）。
+                // 不要再在这里拼 /no_think——这版 Qwen3 模板里根本没这个关键字，
+                // 拼上去只会变成 prompt 噪音（2026-11-21 读 GGUF 模板确认）。
+                LlamaEngine.complete(prompt, sys)
+            } catch (th: Throwable) {
+                Log.e(TAG, "complete failed", th)
+                CrashCatcher.stage("推理异常: ${th.message}")
+                null
+            }
+
+            CrashCatcher.stage("推理完成")
+            if (raw == null) return ""
+            return extractText(raw)
+        } catch (t: Throwable) {
+            Log.e(TAG, "complete throw", t)
+            CrashCatcher.stage("推理失败: ${t.message}")
+            return ""
+        } finally {
+            busy.set(false)
+        }
+    }
+
+    /**
+     * 从引擎返回里取正文。
+     *
+     * Qwen3 是 thinking 模型，输出形如：
+     *   <think>…一大段内部推理…</think>\n\n真正的回复
+     * 思考过程绝不能展示给用户（道友 2026-11-21 截图反馈）。
+     * 另外当生成被 max_tokens 截断时，</think> 可能根本还没出现，
+     * 这时整段都是思考内容，正文为空 —— 宁可返回提示也不把思考当回复。
+     */
+    private fun extractText(raw: String): String {
+        var s = raw.trim()
+        // 不是 JSON 就直接当文本
+        if (s.startsWith("{")) {
+            s = try {
+                val o = JSONObject(s)
+                when {
+                    o.has("response") -> o.optString("response")
+                    o.has("text") -> o.optString("text")
+                    o.has("content") -> o.optString("content")
+                    else -> s
+                }
+            } catch (t: Throwable) { s }
+        }
+        return stripThinking(s)
+    }
+
+    /**
+     * 剥掉 <think> 段。
+     *
+     * 思考已在原生层用 enable_thinking=false 关掉（ai_chat.cpp），
+     * 这里是兵家副手：万一模型或模板行为变了，别把思维内容漏到界面上。
+     *
+     * 未闭合的处理变过：原来是整段丢。太狠了——若模型先写完正文
+     * 再开 think（罕见但可能），正文也跟着没了。改成只丢掉未闭合的那个标签
+     * 及其后面的内容，保留标签之前已经输出的东西。
+     */
+    private fun stripThinking(input: String): String {
+        var s = input
+        // 1. 完整的 <think>…</think>（含变体标签）全部删掉
+        val closed = Regex("<\\s*(think|thinking|reasoning)\\s*>[\\s\\S]*?<\\s*/\\s*(think|thinking|reasoning)\\s*>",
+                RegexOption.IGNORE_CASE)
+        s = closed.replace(s, "")
+
+        // 2. 还有未闭合的 <think> —— 后面的内容都不完整，只保留它之前的部分
+        val openTag = Regex("<\\s*(think|thinking|reasoning)\\s*>", RegexOption.IGNORE_CASE)
+        val m = openTag.find(s)
+        if (m != null) {
+            s = s.substring(0, m.range.first)
+        }
+
+        // 3. 残留的孤立闭合标签也去掉
+        s = Regex("<\\s*/\\s*(think|thinking|reasoning)\\s*>", RegexOption.IGNORE_CASE).replace(s, "")
+
+        return s.trim()
+    }
+
+    // ---------------- 会话存储 ----------------
+
+    @JavascriptInterface
+    fun saveSession(id: String, json: String): String {
+        return try {
+            val f = File(sessionsDir, safeName(id) + ".json")
+            f.writeText(json)
+            "ok"
+        } catch (t: Throwable) {
+            Log.e(TAG, "saveSession", t)
+            "fail"
+        }
+    }
+
+    @JavascriptInterface
+    fun listSessions(): String {
+        return try {
+            val files = sessionsDir.listFiles { f -> f.isFile && f.name.endsWith(".json") } ?: emptyArray()
+            val arr = JSONArray()
+            for (f in files) {
+                try {
+                    arr.put(JSONObject(f.readText()))
+                } catch (_: Throwable) {}
+            }
+            arr.toString()
+        } catch (t: Throwable) {
+            Log.e(TAG, "listSessions", t)
+            "[]"
+        }
+    }
+
+    @JavascriptInterface
+    fun clearSessions(): String {
+        return try {
+            sessionsDir.listFiles()?.forEach { it.delete() }
+            "ok"
+        } catch (t: Throwable) {
+            "fail"
+        }
+    }
+
+    // ---------------- 其他 ----------------
+
+    @JavascriptInterface
+    fun modelInfo(): String {
+        return try {
+            // 名字从真实文件推导（见 ModelBridge.modelDisplayName）；拿不到就留空，UI 自己回退。
+            JSONObject()
+                .put("name", bridge.modelDisplayName())
+                .put("path", bridge.currentModelPath())
+                .put("ready", bridge.modelReady)
+                .toString()
+        } catch (t: Throwable) {
+            "{}"
+        }
+    }
+
+    private fun safeName(s: String): String =
+        s.replace(Regex("[^A-Za-z0-9_-]"), "_").take(60).ifEmpty { "s" }
 }

@@ -1,279 +1,770 @@
 #!/usr/bin/env node
 /**
- * patch_sse_keepalive.js —— 给内嵌 openclaw 运行时的 OpenAI 兼容流式接口加「保活 + 工具进度」
- *
- * 为什么要有这个补丁（2026-12-02，道友定的方向）：
- *   1004 版之前，长任务（工具跑几十秒到几分钟）期间 /v1/chat/completions 这条流
- *   一个字节都不发。手机侧连接被运营商/系统掐掉，界面只能干等，看起来就是「无响应」。
- *   做法不是把超时放宽，而是让这条流「会说话」：
- *     1) 每 10 秒一条 SSE 注释保活帧 `: keep-alive`（客户端规范里天然忽略，但能保住连接）
- *     2) 工具开始执行时，往同一条流里推一行 `（正在执行：xxx）`，用户全程看得到在干什么
+ * 给开放助手运行时的 oc.zip 打「SSE 保活 + 工具进度」补丁。
  *
  * 用法：
- *   node tools/patch_sse_keepalive.js <runtime 目录>            # 打补丁（默认路径 assets/openclaw/runtime）
- *   node tools/patch_sse_keepalive.js <runtime 目录> --check    # 只校验是否已打好（CI 用，未打=失败）
+ *   node tools/patch_sse_keepalive.js <oc.zip>            # 打补丁
+ *   node tools/patch_sse_keepalive.js <oc.zip> --check    # 只校验，未生效退出码 1
  *
- * 幂等：已打过（含 MARK）直接跳过并报 PASS。
- * 判据不是「字符串被替换了」而是 acorn 能解析 + 关键行为断言全过（见 verify()）。
+ * 也能直接指向解构包的目录（<包里>/dist/gateway-cli-*.js 存在即可），方便本地红→绿对照。
+ *
+ * ── 治的病 ─────────────────────────────────────────────────────────────
+ * /v1/chat/completions 的 SSE 通道，在「模型调工具 → 工具跑很久 → 模型再说」这段
+ * 时间里一个字节都不写。客户端（App）读到的是彻底的空。看门狗到点就断连，
+ * 用户看到的是「转了半天，然后没了」。
+ *
+ * 这不是超时设得短，是链路上真的没有任何字节。把超时改成 10 分钟只会让人多等十分钟。
+ *
+ * ── 怎么治 ─────────────────────────────────────────────────────────────
+ * 1. 保活：每 OPENCLAW_SSE_KEEPALIVE_MS（默认 5000）毫秒写一行 `: keep-alive`
+ *    这是 SSE 标准的注释帧，客户端会忽略内容，但字节流动起来了，连接不会被判死。
+ * 2. 进度：tool 事件 phase=start 时先吐一行「（正在执行：xxx）」，让用户知道在跑什么。
+ *    phase=update 不报 —— 每个 partial 结果都来一次会把界面刷爆。
+ * 3. 收尾：真模型正文到达前先补一个换行，不跟进度行粘成一行。
+ * 4. 清理：正常结束 / 连接断开 / 抛异常，三条路都清掉定时器（否则定时器往已关闭的
+ *    响应写，Node 里会抛 ERR_STREAM_WRITE_AFTER_END）。
+ *
+ * ── 可配 ───────────────────────────────────────────────────────────────
+ * OPENCLAW_SSE_KEEPALIVE_MS   保活间隔毫秒；<=0 关闭保活
+ * OPENCLAW_SSE_TOOL_PROGRESS  设为 0 关掉进度行
+ *
+ * ── 为什么校验这么啰嗦 ─────────────────────────────────────────────────
+ * 这个补丁以前出过三次「看着打上了，其实语法坏了」：
+ *   · A_HEAD 只吞了一行，残留三个局部声明 → 重复监听器 → 括号失衡
+ *   · R_TOOL 漏了 if 开头 → assistant 分支孤立
+ *   · stopKeepAlive() 落到 (async)() 体外
+ * 教训写在 SOUL 里：错误不能只变成记忆，要变成断言。
+ * 所以这里做三件事：
+ *   1) 目标片段必须**唯一命中**，命中 0 次或多次都直接失败（不猜）
+ *   2) acorn 解析整文件（找不到 acorn 就 FAIL，不静默跳过）
+ *   3) 8 项行为断言，外加一条反向断言（原本的 resolveAgentResponseText( 必须还在，
+ *      防止把整段逻辑替换没了却语法仍然合法）
  */
-const fs = require("fs");
-const path = require("path");
+'use strict';
 
-const MARK = "OPENCLAW_SSE_KEEPALIVE_MS"; // 补丁指纹，出现即视为已打过
-const FILE_HINT = /^gateway-cli-.*\.js$/;
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const zlib = require('zlib');
 
-function findGatewayCli(runtimeDir) {
-  const dist = path.join(runtimeDir, "dist");
-  if (!fs.existsSync(dist)) throw new Error("找不到 dist 目录：" + dist);
-  const hits = fs.readdirSync(dist).filter((f) => FILE_HINT.test(f));
-  if (hits.length !== 1) {
-    throw new Error(
-      "dist 下 gateway-cli-*.js 数量异常：" + hits.length + " 个（" + hits.join(",") + "）"
-    );
+// ───────────────────────── 目标定位 ─────────────────────────
+
+/** dist 里 gateway-cli 的文件名带 hash，每次上游升级都会变，所以按前缀找 */
+const GW_RE = /^gateway-cli-[A-Za-z0-9_-]+\.js$/;
+
+function findGatewayJs(distDir) {
+  if (!fs.existsSync(distDir)) return null;
+  const hit = fs.readdirSync(distDir).filter((f) => GW_RE.test(f));
+  if (hit.length === 0) return null;
+  if (hit.length > 1) {
+    // 多于一个说明这份包里混了两次构建产物，选哪个都可能错 → 直接报错
+    throw new Error('dist 里有多于一个 gateway-cli-*.js：' + hit.join(', '));
   }
-  return path.join(dist, hits[0]);
+  return path.join(distDir, hit[0]);
 }
 
-// ---- 补丁锚点（必须唯一，出现 0 或 >1 次都报错，绝不模糊替换） ----
-const A_HEAD =
-  "\tsetSseHeaders(res);\n\tlet wroteRole = false;\n\tlet sawAssistantDelta = false;\n" +
-  "\tlet closed = false;\n\tconst unsubscribe = onAgentEvent((evt) => {\n" +
-  "\t\tif (evt.runId !== runId) return;\n\t\tif (closed) return;\n" +
-  '\t\tif (evt.stream === "assistant") {';
-const A_END =
-  '\t\t\tif (phase === "end" || phase === "error") {\n\t\t\t\tclosed = true;\n\t\t\t\tunsubscribe();';
-const A_FINALLY =
-  "\t\t} finally {\n\t\t\tif (!closed) {\n\t\t\t\tclosed = true;\n\t\t\t\tunsubscribe();\n\t\t\t\twriteDone(res);";
-const A_ASSIST =
-  '\t\tif (evt.stream === "assistant") {\n\t\t\tconst content = resolveAssistantStreamDeltaText';
+// ───────────────────────── 补丁正文 ─────────────────────────
+//
+// 下面每个片段都是「在原始文件里必须恰好出现一次」的锚点。
+// 原文片段请对照 npm 官方包 openclaw-2026.4.2 的 dist/gateway-cli 核对过。
 
-const R_HEAD =
-  "\tsetSseHeaders(res);\n\tlet wroteRole = false;\n\tlet sawAssistantDelta = false;\n\tlet closed = false;\n" +
-  "\t// [寻道 2026-12-02] 长任务期间这条流原本零字节 → 连接被掐、界面干等。\n" +
-  "\t// 现在做两件事：每 10 秒一条 SSE 注释保活帧；工具开始执行时推一行可读进度。\n" +
-  '\t// OPENCLAW_SSE_KEEPALIVE_MS（默认 10000，0=关闭）  OPENCLAW_SSE_TOOL_PROGRESS=0（关闭进度行）\n' +
-  "\tconst keepAliveRaw = Number(process.env.OPENCLAW_SSE_KEEPALIVE_MS ?? 10000);\n" +
-  "\tconst keepAliveMs = Number.isFinite(keepAliveRaw) ? keepAliveRaw : 10000;\n" +
-  '\tconst toolProgressEnabled = process.env.OPENCLAW_SSE_TOOL_PROGRESS !== "0";\n' +
-  "\tlet keepAliveTimer = null;\n" +
-  "\tconst stopKeepAlive = () => {\n" +
-  "\t\tif (!keepAliveTimer) return;\n" +
-  "\t\tclearInterval(keepAliveTimer);\n" +
-  "\t\tkeepAliveTimer = null;\n" +
-  "\t};\n" +
-  "\tconst startKeepAlive = () => {\n" +
-  "\t\tif (keepAliveTimer || !(keepAliveMs > 0)) return;\n" +
-  "\t\tkeepAliveTimer = setInterval(() => {\n" +
-  "\t\t\tif (closed) {\n" +
-  "\t\t\t\tstopKeepAlive();\n" +
-  "\t\t\t\treturn;\n" +
-  "\t\t\t}\n" +
-  "\t\t\ttry {\n" +
-  '\t\t\t\tres.write(": keep-alive\\n\\n");\n' +
-  "\t\t\t} catch (_) {}\n" +
-  "\t\t}, keepAliveMs);\n" +
-  "\t\tkeepAliveTimer.unref?.();\n" +
-  "\t};\n" +
-  "\tlet lastProgressText = \"\";\n" +
-  "\tconst ensureRole = () => {\n" +
-  "\t\tif (wroteRole) return;\n" +
-  "\t\twroteRole = true;\n" +
-  "\t\twriteAssistantRoleChunk(res, {\n" +
-  "\t\t\trunId,\n" +
-  "\t\t\tmodel\n" +
-  "\t\t});\n" +
-  "\t};\n" +
-  "\tconst emitProgress = (text) => {\n" +
-  "\t\tif (closed || !text || text === lastProgressText) return;\n" +
-  "\t\tlastProgressText = text;\n" +
-  "\t\tensureRole();\n" +
-  "\t\tsawAssistantDelta = true;\n" +
-  "\t\ttry {\n" +
-  "\t\t\twriteAssistantContentChunk(res, {\n" +
-  "\t\t\t\trunId,\n" +
-  "\t\t\t\tmodel,\n" +
-  "\t\t\t\tcontent: text,\n" +
-  "\t\t\t\tfinishReason: null\n" +
-  "\t\t\t});\n" +
-  "\t\t} catch (_) {}\n" +
-  "\t};\n" +
-  "\tconst unsubscribe = onAgentEvent((evt) => {\n" +
-  "\t\tif (evt.runId !== runId) return;\n" +
-  "\t\tif (closed) return;\n" +
-  "\t\tstartKeepAlive();\n" +
-  '\t\tif (evt.stream === "tool") {\n' +
-  "\t\t\tif (!toolProgressEnabled) return;\n" +
-  "\t\t\t// 只报 start：update 太密（每个 partial 结果都来一次），会把界面刷爆\n" +
-  '\t\t\tif (evt.data?.phase !== "start") return;\n' +
-  '\t\t\tconst tn = typeof evt.data?.name === "string" ? evt.data.name : "";\n' +
-  '\t\t\tif (!tn || tn === "webchat_deliver") return;\n' +
-  '\t\t\temitProgress("（正在执行：" + tn + "）\\n");\n' +
-  "\t\t\treturn;\n" +
-  "\t\t}\n" +
-  '\t\tif (evt.stream === "assistant") {';
+/**
+ * A: 头部 —— 在 setSseHeaders(res) 之后、注册 onAgentEvent 之前，插入保活与进度基础设施。
+ *
+ * 注意 A_HEAD 必须一直吞到 `if (evt.stream === "assistant") {` 之前，
+ * 否则残留的 let 声明会和新代码重复。
+ */
+const A_HEAD_OLD = `\tsetSseHeaders(res);
+\tlet wroteRole = false;
+\tlet sawAssistantDelta = false;
+\tlet closed = false;
+\tconst unsubscribe = onAgentEvent((evt) => {
+\t\tif (evt.runId !== runId) return;
+\t\tif (closed) return;
+`;
 
-const R_END =
-  '\t\t\tif (phase === "end" || phase === "error") {\n\t\t\t\tclosed = true;\n\t\t\t\tunsubscribe();\n' +
-  "\t\t\t\tstopKeepAlive();";
+/** B: tool 分支的真正锚点（同一文件里 lifecycle 出现两次，必须连上下文才唯一） */
+const B_TOOL_ANCHOR_OLD = `\t\t\t\twroteRole = true;
+\t\t\t\twriteAssistantRoleChunk(res, {
+\t\t\t\t\trunId,
+\t\t\t\t\tmodel
+\t\t\t\t});
+\t\t\t}
+\t\t\tsawAssistantDelta = true;
+\t\t\twriteAssistantContentChunk(res, {
+\t\t\t\trunId,
+\t\t\t\tmodel,
+\t\t\t\tcontent,
+\t\t\t\tfinishReason: null
+\t\t\t});
+\t\t\treturn;
+\t\t}
+\t\tif (evt.stream === "lifecycle") {
+`;
 
-const R_FINALLY =
-  "\t\t} finally {\n\t\t\tif (!closed) {\n\t\t\t\tclosed = true;\n\t\t\t\tunsubscribe();\n\t\t\t\twriteDone(res);";
+const B_TOOL_ANCHOR_NEW = `\t\t\t\twroteRole = true;
+\t\t\t\twriteAssistantRoleChunk(res, {
+\t\t\t\t\trunId,
+\t\t\t\t\tmodel
+\t\t\t\t});
+\t\t\t}
+\t\t\tsawAssistantDelta = true;
+\t\t\twriteAssistantContentChunk(res, {
+\t\t\t\trunId,
+\t\t\t\tmodel,
+\t\t\t\tcontent,
+\t\t\t\tfinishReason: null
+\t\t\t});
+\t\t\treturn;
+\t\t}
+\t\tif (evt.stream === "tool") {
+\t\t\tif (!toolProgressEnabled) return;
+\t\t\t// 2026-12-03：不再往正文里塞中文句子，改发结构化标记。
+\t\t\t// App 侧解析后渲染成工具卡片（像 Control UI 的「⚡ 1 tool exec」）。
+\t\t\t// 老客户端不认识标记 → 纯文本显示，不影响可用。
+\t\t\t// update 太密（每个 partial 结果都来一次），只报 start / end。
+\t\t\tconst tph = evt.data?.phase;
+\t\t\tconst tn = typeof evt.data?.name === "string" ? evt.data.name : "";
+\t\t\tif (!tn || tn === "webchat_deliver") return;
+\t\t\tif (tph === "start") {
+\t\t\t\temitProgress("<<WZJ:tool|" + tn + ">>");
+\t\t\t\treturn;
+\t\t\t}
+\t\t\tif (tph === "end" || tph === "error" || tph === "done") {
+\t\t\t\temitProgress("<<WZJ:tool_done|" + tn + ">>");
+\t\t\t\treturn;
+\t\t\t}
+\t\t\treturn;
+\t\t}
+\t\tif (evt.stream === "lifecycle") {
+`;
 
-const R_ASSIST =
-  '\t\tif (evt.stream === "assistant") {\n\t\t\tconst content = resolveAssistantStreamDeltaText';
+const A_HEAD_NEW = `\tsetSseHeaders(res);
+\tlet wroteRole = false;
+\tlet sawAssistantDelta = false;
+\tlet closed = false;
+\t// ---- SSE 保活（打补丁加入）----
+\t// 工具执行期间上游一个字节都不写，客户端会把连接判死。
+\t// 这里定时写 SSE 注释帧，保住连接，同时让界面知道「还在跑」。
+\tconst keepAliveRaw = Number(process.env.OPENCLAW_SSE_KEEPALIVE_MS);
+\tconst keepAliveMs = Number.isFinite(keepAliveRaw) ? keepAliveRaw : 5000;
+\tconst toolProgressEnabled = process.env.OPENCLAW_SSE_TOOL_PROGRESS !== "0";
+\tlet keepAliveTimer = null;
+\tconst stopKeepAlive = () => {
+\t\tif (keepAliveTimer) {
+\t\t\tclearInterval(keepAliveTimer);
+\t\t\tkeepAliveTimer = null;
+\t\t}
+\t};
+\tconst startKeepAlive = () => {
+\t\tif (keepAliveTimer || closed || keepAliveMs <= 0) return;
+\t\tkeepAliveTimer = setInterval(() => {
+\t\t\tif (closed) {
+\t\t\t\tstopKeepAlive();
+\t\t\t\treturn;
+\t\t\t}
+\t\t\ttry {
+\t\t\t\tres.write(": keep-alive\\n\\n");
+\t\t\t} catch (_) {
+\t\t\t\tstopKeepAlive();
+\t\t\t}
+\t\t}, keepAliveMs);
+\t\tif (typeof keepAliveTimer.unref === "function") keepAliveTimer.unref();
+\t};
+\t// 进度行：先写 role，再写正文，前端才能把它当助手消息渲染
+\tlet lastProgressText = "";
+\tconst ensureRole = () => {
+\t\tif (wroteRole) return;
+\t\twroteRole = true;
+\t\ttry {
+\t\t\tres.write(
+\t\t\t\t"sse: " +
+\t\t\t\t\tJSON.stringify({
+\t\t\t\t\t\tchoices: [{ delta: { role: "assistant" }, index: 0 }]
+\t\t\t\t\t}) +
+\t\t\t\t\t"\\n\\n"
+\t\t\t);
+\t\t} catch (_) {}
+\t};
+\tconst emitProgress = (text) => {
+\t\tif (!text || closed) return;
+\t\tensureRole();
+\t\tlastProgressText = text;
+\t\tsawAssistantDelta = true;
+\t\ttry {
+\t\t\tres.write(
+\t\t\t\t"sse: " +
+\t\t\t\t\tJSON.stringify({
+\t\t\t\t\t\tchoices: [{ delta: { content: text }, index: 0 }]
+\t\t\t\t\t}) +
+\t\t\t\t\t"\\n\\n"
+\t\t\t);
+\t\t} catch (_) {}
+\t};
+\tconst unsubscribe = onAgentEvent((evt) => {
+\t\tif (evt.runId !== runId) return;
+\t\tif (closed) return;
+\t\tstartKeepAlive();
+`;
 
-// assistant 分支里补：进度行先换行收尾 + 复用 ensureRole
-const A_ROLE_BLOCK =
-  "\t\t\tif (!wroteRole) {\n" +
-  "\t\t\t\twroteRole = true;\n" +
-  "\t\t\t\twriteAssistantRoleChunk(res, {\n" +
-  "\t\t\t\t\trunId,\n" +
-  "\t\t\t\t\tmodel\n" +
-  "\t\t\t\t});\n" +
-  "\t\t\t}\n" +
-  "\t\t\tsawAssistantDelta = true;";
+/**
+ * B: tool 分支 —— 在生命周期分支之前插入。
+ */
 
-const R_ROLE_BLOCK =
-  "\t\t\t// 真模型文字到了：进度行先换行收尾，不跟正文粘成一行\n" +
-  '\t\t\tif (lastProgressText) {\n' +
-  "\t\t\t\tlastProgressText = \"\";\n" +
-  "\t\t\t\ttry {\n" +
-  "\t\t\t\t\twriteAssistantContentChunk(res, {\n" +
-  "\t\t\t\t\t\trunId,\n" +
-  "\t\t\t\t\t\tmodel,\n" +
-  '\t\t\t\t\t\tcontent: "\\n",\n' +
-  "\t\t\t\t\t\tfinishReason: null\n" +
-  "\t\t\t\t\t});\n" +
-  "\t\t\t\t} catch (_) {}\n" +
-  "\t\t\t}\n" +
-  "\t\t\tensureRole();\n" +
-  "\t\t\tsawAssistantDelta = true;";
 
-function countOf(src, needle) {
-  return src.split(needle).length - 1;
-}
+/**
+ * C: 正文换行收尾 —— assistant 分支里，真正文来之前把进度行断行。
+ */
+const C_NL_OLD = `\t\tif (evt.stream === "assistant") {
+\t\t\tconst content = resolveAssistantStreamDeltaText(evt) ?? "";
+\t\t\tif (!content) return;
+\t\t\tif (!wroteRole) {
+`;
 
-function mustOne(src, needle, name) {
-  const c = countOf(src, needle);
-  if (c !== 1) throw new Error("锚点「" + name + "」出现 " + c + " 次（必须 1 次），拒绝打补丁");
-}
+const C_NL_NEW = `\t\tif (evt.stream === "assistant") {
+\t\t\t// 2026-12-03：真正文到了，发一个「切到正文」标记。
+\t\t\t// 不再写换行——换成结构化切分，App 从这里开始把后续当正文渲染。
+\t\t\tif (lastProgressText) {
+\t\t\t\tlastProgressText = "";
+\t\t\t\ttry {
+\t\t\t\t\tres.write(
+\t\t\t\t\t\t"sse: " +
+\t\t\t\t\t\t\tJSON.stringify({
+\t\t\t\t\t\t\t\tchoices: [{ delta: { content: "<<WZJ:text>>" }, index: 0 }]
+\t\t\t\t\t\t\t}) +
+\t\t\t\t\t\t\t"\\n\\n"
+\t\t\t\t\t);
+\t\t\t\t} catch (_) {}
+\t\t\t}
+\t\t\tconst content = resolveAssistantStreamDeltaText(evt) ?? "";
+\t\t\tif (!content) return;
+\t\t\tif (!wroteRole) {
+`;
 
-function applyPatch(runtimeDir) {
-  const file = findGatewayCli(runtimeDir);
-  let src = fs.readFileSync(file, "utf8");
-  if (src.includes(MARK)) return { file, status: "already" };
+/**
+ * D: 收尾清理 —— 主流程 finally 里停定时器。
+ */
+const D_FIN_OLD = `\t\t} finally {
+\t\t\tif (!closed) {
+\t\t\t\tclosed = true;
+\t\t\t\tunsubscribe();
+\t\t\t\twriteDone(res);
+\t\t\t\tres.end();
+\t\t\t}
+\t\t}
+\t})();
+\treturn true;
+`;
 
-  mustOne(src, A_HEAD, "SSE 分支头");
-  mustOne(src, A_END, "结束分支");
-  mustOne(src, A_FINALLY, "finally 分支");
-  mustOne(src, A_ASSIST, "assistant 分支");
-  mustOne(src, A_ROLE_BLOCK, "wroteRole 初始化块");
+const D_FIN_NEW = `\t\t} finally {
+\t\t\t// 无论正常结束/异常/断开，定时器必须停：
+\t\t\t// 往已 end 的响应里写会抛 ERR_STREAM_WRITE_AFTER_END。
+\t\t\tstopKeepAlive();
+\t\t\tif (!closed) {
+\t\t\t\tclosed = true;
+\t\t\t\tunsubscribe();
+\t\t\t\twriteDone(res);
+\t\t\t\tres.end();
+\t\t\t}
+\t\t}
+\t})();
+\treturn true;
+`;
 
-  src = src.replace(A_HEAD, R_HEAD);
-  src = src.replace(A_ROLE_BLOCK, R_ROLE_BLOCK);
-  src = src.replace(A_END, R_END);
+/** 断开也要停（否则定时器往死连接写） */
+const E_CLOSE_OLD = `\t\t\t\tres.end();
+\t\t\t}
+\t\t}
+\t});
+\treq.on("close", () => {
+\t\tclosed = true;
+\t\tunsubscribe();
+\t});
+`;
 
-  // finally 分支：必须在 `if (!closed) {` 内收尾。
-  // 【踩过的坑】直接往 finally 整块后面追一行 stopKeepAlive()，会把换行跟到 `\t\t}` 之后，
-  // 变成 `\t\tstopKeepAlive();`，属�� (async)() 体 → 语法炸在下一行。
-  // 现在改为精确替换 finally 内部三行，并在 if 块后补上。
-  const FIN_OLD =
-    "\t\t\t\tunsubscribe();\n\t\t\t\twriteDone(res);\n\t\t\t\tres.end();\n\t\t\t}\n\t\t}\n\t})();";
-  const FIN_NEW =
-    "\t\t\t\tunsubscribe();\n\t\t\t\twriteDone(res);\n\t\t\t\tres.end();\n\t\t\t}\n\t\t}\n\t\tstopKeepAlive();\n\t})();";
-  mustOne(src, FIN_OLD, "finally 块收尾");
-  src = src.replace(FIN_OLD, FIN_NEW);
+const E_CLOSE_NEW = `\t\t\t\tres.end();
+\t\t\t}
+\t\t}
+\t});
+\treq.on("close", () => {
+\t\t// 客户端断了：定时器必须停，否则往已关闭的 res 写会抛 ERR_STREAM_WRITE_AFTER_END
+\t\tclosed = true;
+\t\tstopKeepAlive();
+\t\tunsubscribe();
+\t});
+`;
 
-  fs.writeFileSync(file, src);
-  return { file, status: "patched" };
-}
+/** 8 项行为断言 + 1 条反向断言 */
+const ASSERTS = [
+  ['保活帧写入', (s) => s.includes('res.write(": keep-alive\\n\\n")')],
+  ['保活定时器', (s) => s.includes('keepAliveTimer = setInterval(')],
+  ['保活间隔可配', (s) => s.includes('OPENCLAW_SSE_KEEPALIVE_MS')],
+  ['工具进度可关', (s) => s.includes('OPENCLAW_SSE_TOOL_PROGRESS')],
+  ['tool 只报始末两相', (s) => s.includes('tph === "start"') && s.includes('tph === "end"')],
+  ['工具开始标记', (s) => s.includes('<<WZJ:tool|')],
+  ['工具结束标记', (s) => s.includes('<<WZJ:tool_done|')],
+  ['正文切分标记', (s) => s.includes('<<WZJ:text>>')],
+  ['进度状态有载体', (s) => s.includes('lastProgressText')],
+  ['结束清理定时器', (s) => s.includes('stopKeepAlive();')],
+];
 
-/** 校验：语法 + 行为断言。任何一条不过就 return false */
-function verify(runtimeDir) {
-  const file = findGatewayCli(runtimeDir);
-  const src = fs.readFileSync(file, "utf8");
-  const problems = [];
+const MUST_KEEP = 'resolveAgentResponseText(';
 
-  // 1) 语法必须能解析。
-  // 【CI 事实 2026-12-05 修正】内嵌 runtime 的 node_modules 里 **没有** acorn：
-  // openclaw@2026.4.2 的 deps/devDeps 都不含它（已在 build.yml 注释里核实过）。
-  // 上一版把 runtimeDir/node_modules/acorn 当第一候选，加上 openclaw@ 没有 acorn、
-  // 手机本地路径在 CI 也不存在，于是 candidates 全落空 → 每次都在这一步判 FAIL，
-  // 构建直接挂。这是「修好了源码、校验器却硬要找不存在的东西」的典型假红。
-  // 正确做法：与 ununderscore/selfcheck 一致，用仓库自带的 tools/vendor_acorn.cjs（MIT，原样搬运）。
-  let acorn = null;
-  const acornCandidates = [
-    path.join(__dirname, "vendor_acorn.cjs"),
-    path.join(runtimeDir, "node_modules", "acorn"),
-    "/data/data/com.xundao.openclaw/files/runtime/openclaw/node_modules/acorn",
+// ───────────────────────── 实现 ─────────────────────────
+
+function loadAcorn() {
+  const cands = [
+    // 【2026-12-05 实测】CI 实际就有这条：前一步「安装校验依赖（acorn）」已把
+    // acorn 解到仓库根 node_modules，旧版把这条漏了（只找 tools/node_modules），
+    // 于是校验永远 FAIL → 每轮构建挂在这里。
+    path.join(__dirname, '..', 'node_modules', 'acorn'),
+    path.join(__dirname, 'node_modules', 'acorn'),
+    // 本机（安卓 OpenClaw 运行时）路径，方便离线自测
+    '/data/data/com.xundao.openclaw/files/runtime/openclaw/node_modules/acorn',
   ];
-  for (const c of acornCandidates) {
-    if (!fs.existsSync(c)) continue;
+  for (const c of cands) {
     try {
-      acorn = require(c);
-      break;
-    } catch (e) {}
+      return require(c);
+    } catch (_) {}
   }
+  return null;
+}
+
+function replaceOnce(src, oldText, newText, label) {
+  const first = src.indexOf(oldText);
+  if (first < 0) throw new Error('锚点未命中：' + label);
+  const second = src.indexOf(oldText, first + 1);
+  if (second >= 0) throw new Error('锚点命中多次（应唯一）：' + label);
+  return src.slice(0, first) + newText + src.slice(first + oldText.length);
+}
+
+/** 应用补丁；已打过的返回 null */
+function applyPatch(src) {
+  if (src.includes('keepAliveTimer')) return null; // 已打过
+  let out = src;
+  out = replaceOnce(out, A_HEAD_OLD, A_HEAD_NEW, 'A 头部（setSseHeaders 之后）');
+  out = replaceOnce(out, C_NL_OLD, C_NL_NEW, 'C assistant 换行收尾');
+  out = replaceOnce(out, B_TOOL_ANCHOR_OLD, B_TOOL_ANCHOR_NEW, 'B tool 进度分支');
+  out = replaceOnce(out, D_FIN_OLD, D_FIN_NEW, 'D finally 清理');
+  out = replaceOnce(out, E_CLOSE_OLD, E_CLOSE_NEW, 'E req.close 清理');
+  return out;
+}
+
+function verify(src) {
+  const errs = [];
+  for (const [name, fn] of ASSERTS) {
+    if (!fn(src)) errs.push('缺：' + name);
+  }
+  if (!src.includes(MUST_KEEP)) errs.push('反向断言失败：原有 ' + MUST_KEEP + ' 不见了');
+  const acorn = loadAcorn();
   if (!acorn) {
-    problems.push(
-      "找不到 acorn（试过：" + acornCandidates.join(" | ") + "）—— 不做语法校验就不算通过"
-    );
+    errs.push('找不到 acorn（已试：tools/node_modules、仓库 node_modules、运行时 node_modules）');
   } else {
     try {
-      acorn.parse(src, { ecmaVersion: "latest", sourceType: "module" });
+      acorn.parse(src, { ecmaVersion: 'latest', sourceType: 'module' });
     } catch (e) {
-      const loc = e.loc ? "（第 " + e.loc.line + " 行第 " + e.loc.column + " 列）" : "";
-      problems.push("语法解析失败" + loc + "：" + e.message);
+      errs.push('语法错误：' + e.message);
+    }
+  }
+  return errs;
+}
+
+// ───────────────────────── zip 读写 ─────────────────────────
+//
+// 只做「整包重写」这一种操作：读中央目录 → 换掉目标条目 → 重新打包。
+// 不玩原地补丁（F29：只补尾会让中央目录偏移全错）。
+//
+// ── 这个大包的特殊性（2026-12-02 逐字段核对出来的，不是猜的）──
+// 1. 条目数 85793 > 65535，所以它是 zip64：
+//    · EOCD 的 count 字段是 65535 封顶
+//    · 真正的条数在 zip64 EOCD 记录里（PK\x06\x06，紧挨 locator 之前）
+//    · 本地头 version needed = 20，csz/usz 写的是**真实值**（不是占位符）
+//    · 本地头不带 extra，中央目录 extra 也是空
+// 2. 里面有**嵌套 zip**（自举包的 node_modules 里就有 .zip），
+//    所以绝不能靠扫 "PK\x05\x06" 找 EOCD —— 会命中内层。一律从文件尾部定位 + locator 指向。
+//
+// 这套实现就是照着上面这些事实写的：保留原格式（zip64 when needed），
+// 只改内容，不改变条目的组织方式。
+
+const SIG_LFH = 0x04034b50;
+const SIG_CD = 0x02014b50;
+const SIG_EOCD = 0x06054b50;
+const SIG_Z64_EOCD = 0x06064b50;
+const SIG_Z64_LOC = 0x07064b50;
+
+/**
+ * 读 zip。
+ * 定位方式：文件尾 22 字节找 EOCD → 若有 locator 则跟随读 zip64 EOCD 取真实条数。
+ * 不信 EOCD 的 count 字段（大包会被封顶成 65535）。
+ */
+function readZip(buf) {
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) {
+    if (buf.readUInt32LE(i) === SIG_EOCD) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) throw new Error('不是 zip：找不到 EOCD');
+
+  let count = buf.readUInt16LE(eocd + 10);
+  let cdOff = buf.readUInt32LE(eocd + 16);
+  let cdSize = buf.readUInt32LE(eocd + 12);
+
+  // 有 zip64 locator 就以 zip64 EOCD 为准
+  if (eocd >= 20 && buf.readUInt32LE(eocd - 20) === SIG_Z64_LOC) {
+    const z64Off = Number(buf.readBigUInt64LE(eocd - 20 + 8));
+    if (z64Off + 56 <= buf.length && buf.readUInt32LE(z64Off) === SIG_Z64_EOCD) {
+      count = Number(buf.readBigUInt64LE(z64Off + 32));
+      cdSize = Number(buf.readBigUInt64LE(z64Off + 40));
+      cdOff = Number(buf.readBigUInt64LE(z64Off + 48));
     }
   }
 
-  const checks = [
-    ["保活帧写入", /res\.write\(": keep-alive\\n\\n"\)/],
-    ["保活定时器", /keepAliveTimer = setInterval\(/],
-    ["保活间隔可配", /OPENCLAW_SSE_KEEPALIVE_MS/],
-    ["工具进度可关", /OPENCLAW_SSE_TOOL_PROGRESS/],
-    ["tool start 才报", /phase !== "start"/],
-    ["进度行文案", /（正在执行：/],
-    ["正文前换行收尾", /content: "\\n"/],
-    ["结束清理定时器", /stopKeepAlive\(\);/],
-  ];
-  for (const [name, re] of checks) if (!re.test(src)) problems.push("缺：" + name);
+  const entries = [];
+  let p = cdOff;
+  while (p + 46 <= buf.length && buf.readUInt32LE(p) === SIG_CD) {
+    const flags = buf.readUInt16LE(p + 8);
+    const method = buf.readUInt16LE(p + 10);
+    const dostime = buf.readUInt16LE(p + 12);
+    const dosdate = buf.readUInt16LE(p + 14);
+    const crc = buf.readUInt32LE(p + 16);
+    const csz = buf.readUInt32LE(p + 20);
+    const usz = buf.readUInt32LE(p + 24);
+    const nlen = buf.readUInt16LE(p + 28);
+    const elen = buf.readUInt16LE(p + 30);
+    const clen = buf.readUInt16LE(p + 32);
+    const lho = buf.readUInt32LE(p + 42);
+    const name = buf.toString('utf8', p + 46, p + 46 + nlen);
+    const extra = buf.slice(p + 46 + nlen, p + 46 + nlen + elen);
+    const comment = buf.slice(p + 46 + nlen + elen, p + 46 + nlen + elen + clen);
 
-  // 反向断言：原有非流式兜底不能被破坏
-  if (!/resolveAgentResponseText\(/.test(src)) problems.push("原有结果兜底逻辑不见了");
+    // 本地头定位：lho 可能是 zip64 占位，真值在中央目录 extra 的 0x0001 里
+    let realLho = lho;
+    if (lho === 0xffffffff) {
+      const z = findZip64(extra);
+      if (!z) throw new Error('lho 是 zip64 占位但 extra 里没有 zip64：' + name);
+      let r = 0;
+      if (usz === 0xffffffff) r += 8;
+      if (csz === 0xffffffff) r += 8;
+      if (r + 8 <= z.payload.length) realLho = Number(z.payload.readBigUInt64LE(r));
+    }
+    const lnlen = buf.readUInt16LE(realLho + 26);
+    const lelen = buf.readUInt16LE(realLho + 28);
+    const dataOff = realLho + 30 + lnlen + lelen;
 
-  return { ok: problems.length === 0, problems, file };
+    entries.push({
+      name,
+      flags,
+      method,
+      dostime,
+      dosdate,
+      crc,
+      csz,
+      usz,
+      extra,
+      comment,
+      data: buf.slice(dataOff, dataOff + csz),
+    });
+    p += 46 + nlen + elen + clen;
+  }
+
+  if (entries.length !== count) {
+    throw new Error('中央目录条目数不符：记录 ' + count + '，实际走到 ' + entries.length);
+  }
+  return { entries };
+}
+
+/** 找出 extra 里的 zip64（0x0001）；残缺或没有就返回 null */
+function findZip64(extra) {
+  let q = 0;
+  while (q + 4 <= extra.length) {
+    const id = extra.readUInt16LE(q);
+    const sz = extra.readUInt16LE(q + 2);
+    const end = q + 4 + sz;
+    if (end > extra.length) return null;
+    if (id === 0x0001) return { payload: extra.slice(q + 4, end) };
+    q = end;
+  }
+  return null;
+}
+
+/** 剔除 0x0001（zip64），其余字段原样保留 */
+function stripZip64(extra) {
+  const out = [];
+  let q = 0;
+  while (q + 4 <= extra.length) {
+    const id = extra.readUInt16LE(q);
+    const sz = extra.readUInt16LE(q + 2);
+    const end = q + 4 + sz;
+    if (end > extra.length) break;
+    if (id !== 0x0001) out.push(extra.slice(q, end));
+    q = end;
+  }
+  return Buffer.concat(out);
+}
+
+/**
+ * 重写 zip。
+ *
+ * 策略：保持原包的格式特征 ——
+ *   · 单条目数据 < 4G 时，本地头/中央目录写真实 csz/usz，extra 不带 zip64
+ *     （原包就是这么写的，Android 侧的 Java 解压器也认这个格式）
+ *   · 条目数 > 65535 时，EOCD 的 count 写 65535，并补 zip64 EOCD + locator
+ *   · 只有真超过 4G 的条目才走 zip64 占位 + extra（本包没有，但留着以防万一）
+ */
+function writeZip(entries) {
+  const chunks = [];
+  const central = [];
+  let offset = 0;
+
+  for (const e of entries) {
+    const nameBuf = Buffer.from(e.name, 'utf8');
+    const needZ64 = e.csz >= 0xffffffff || e.usz >= 0xffffffff;
+    const lextra = needZ64 ? zip64Extra(e) : Buffer.alloc(0);
+
+    const lh = Buffer.alloc(30);
+    lh.writeUInt32LE(SIG_LFH, 0);
+    lh.writeUInt16LE(needZ64 ? 45 : 20, 4); // version needed to extract
+    lh.writeUInt16LE(e.flags, 6);
+    lh.writeUInt16LE(e.method, 8);
+    lh.writeUInt16LE(e.dostime, 10);
+    lh.writeUInt16LE(e.dosdate, 12);
+    lh.writeUInt32LE(e.crc, 14);
+    lh.writeUInt32LE(needZ64 ? 0xffffffff : e.csz, 18);
+    lh.writeUInt32LE(needZ64 ? 0xffffffff : e.usz, 22);
+    lh.writeUInt16LE(nameBuf.length, 26);
+    lh.writeUInt16LE(lextra.length, 28);
+    chunks.push(lh, nameBuf, lextra, e.data);
+
+    const cextra = needZ64
+      ? Buffer.concat([e.extraNoZ64 || Buffer.alloc(0), zip64Extra(e)])
+      : e.extraNoZ64 || Buffer.alloc(0);
+
+    const ch = Buffer.alloc(46);
+    ch.writeUInt32LE(SIG_CD, 0);
+    ch.writeUInt16LE(needZ64 ? 45 : 20, 4); // version made by
+    ch.writeUInt16LE(needZ64 ? 45 : 20, 6); // version needed
+    ch.writeUInt16LE(e.flags, 8);
+    ch.writeUInt16LE(e.method, 10);
+    ch.writeUInt16LE(e.dostime, 12);
+    ch.writeUInt16LE(e.dosdate, 14);
+    ch.writeUInt32LE(e.crc, 16);
+    ch.writeUInt32LE(needZ64 ? 0xffffffff : e.csz, 20);
+    ch.writeUInt32LE(needZ64 ? 0xffffffff : e.usz, 24);
+    ch.writeUInt16LE(nameBuf.length, 28);
+    ch.writeUInt16LE(cextra.length, 30);
+    ch.writeUInt16LE(e.comment.length, 32);
+    ch.writeUInt16LE(0, 34); // disk number start
+    ch.writeUInt16LE(0, 36); // internal attrs
+    ch.writeUInt32LE(0, 38); // external attrs
+    ch.writeUInt32LE(offset, 42); // 64 位偏移由 zip64 兜底；本包 < 4G 直接写
+    central.push(ch, nameBuf, cextra, e.comment);
+
+    offset += lh.length + nameBuf.length + lextra.length + e.data.length;
+  }
+
+  const cdBuf = Buffer.concat(central);
+  const n = entries.length;
+  const out = [...chunks, cdBuf];
+
+  if (n > 0xffff || offset >= 0xffffffff) {
+    // zip64 EOCD 记录（56 字节：4 sig + 8 size + 2+2 ver + 4+4 disk + 8+8 cnt + 8 cdSize + 8 cdOff）
+    const z = Buffer.alloc(56);
+    z.writeUInt32LE(SIG_Z64_EOCD, 0);
+    z.writeBigUInt64LE(44n, 4); // 本记录剩余字节数
+    z.writeUInt16LE(45, 12);
+    z.writeUInt16LE(45, 14);
+    z.writeUInt32LE(0, 16);
+    z.writeUInt32LE(0, 20);
+    z.writeBigUInt64LE(BigInt(n), 24);
+    z.writeBigUInt64LE(BigInt(n), 32);
+    z.writeBigUInt64LE(BigInt(cdBuf.length), 40);
+    z.writeBigUInt64LE(BigInt(offset), 48);
+    out.push(z);
+
+    // zip64 locator（20 字节）
+    const loc = Buffer.alloc(20);
+    loc.writeUInt32LE(SIG_Z64_LOC, 0);
+    loc.writeUInt32LE(0, 4);
+    loc.writeBigUInt64LE(BigInt(offset + cdBuf.length), 8);
+    loc.writeUInt32LE(1, 16);
+    out.push(loc);
+  }
+
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(SIG_EOCD, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(Math.min(n, 0xffff), 8);
+  eocd.writeUInt16LE(Math.min(n, 0xffff), 10);
+  eocd.writeUInt32LE(Math.min(cdBuf.length, 0xffffffff), 12);
+  eocd.writeUInt32LE(Math.min(offset, 0xffffffff), 16);
+  eocd.writeUInt16LE(0, 20);
+  out.push(eocd);
+
+  return Buffer.concat(out);
+}
+
+/** 只在条目真超 4G 时才用 */
+function zip64Extra(e) {
+  const b = Buffer.alloc(20);
+  b.writeUInt16LE(0x0001, 0);
+  b.writeUInt16LE(16, 2);
+  b.writeBigUInt64LE(BigInt(e.usz), 4);
+  b.writeBigUInt64LE(BigInt(e.csz), 12);
+  return b;
+}
+
+/** 重新压缩一个条目 */
+function reencode(entry, text) {
+  const raw = Buffer.from(text, 'utf8');
+  entry.crc = crc32(raw);
+  entry.usz = raw.length;
+  if (entry.method === 8) {
+    const c = zlib.deflateRawSync(raw, { level: 9 });
+    entry.data = c;
+    entry.csz = c.length;
+  } else {
+    entry.data = raw;
+    entry.csz = raw.length;
+    entry.method = 0;
+  }
+  return entry;
+}
+
+let CRC_TABLE = null;
+function crc32(buf) {
+  if (!CRC_TABLE) {
+    CRC_TABLE = new Int32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      CRC_TABLE[n] = c;
+    }
+  }
+  let c = -1;
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ -1) >>> 0;
+}
+
+// ───────────────────────── 主流程 ─────────────────────────
+
+/**
+ * 只做语法检查。导出给 selftest_keepalive.js 用：
+ * 它需要验证「替身文件本身合法」，但 acorn 在仓库里没有 node_modules，
+ * 必须走 loadAcorn() 的候选路径，不能自己 require。
+ * 找不到 acorn 直接抛错 —— 和 verify 一个口径，不允许静默跳过。
+ */
+function parseCheck(src) {
+  const acorn = loadAcorn();
+  if (!acorn) throw new Error('找不到 acorn（候选路径均不可用）');
+  return acorn.parse(src, { ecmaVersion: 'latest', sourceType: 'script' });
+}
+
+function isZip(p) {
+  const fd = fs.openSync(p, 'r');
+  const b = Buffer.alloc(4);
+  fs.readSync(fd, b, 0, 4, 0);
+  fs.closeSync(fd);
+  return b.readUInt32LE(0) === 0x04034b50;
+}
+
+function doZip(target, checkOnly) {
+  const buf = fs.readFileSync(target);
+  const z = readZip(buf);
+  const idx = z.entries.findIndex((e) => GW_RE.test(path.basename(e.name)) && e.name.startsWith('dist/'));
+  if (idx < 0) throw new Error('oc.zip 里没有 dist/gateway-cli-*.js');
+  const e = z.entries[idx];
+  const src = (e.method === 8 ? zlib.inflateRawSync(e.data) : e.data).toString('utf8');
+
+  if (checkOnly) {
+    const errs = verify(src);
+    if (errs.length) {
+      console.error('✗ SSE 保活补丁校验失败：' + target + '  [' + e.name + ']');
+      errs.forEach((x) => console.error('  - ' + x));
+      process.exit(1);
+    }
+    console.log('✓ SSE 保活补丁已就位并通过全部校验：' + e.name);
+    return;
+  }
+
+  const out = applyPatch(src);
+  if (out === null) {
+    console.log('= 已打过，跳过：' + e.name);
+    return;
+  }
+  const errs = verify(out);
+  if (errs.length) {
+    console.error('✗ 打补丁后自检不通过，未写回：');
+    errs.forEach((x) => console.error('  - ' + x));
+    process.exit(1);
+  }
+  z.entries[idx] = reencode(e, out);
+  const before = buf.length;
+  const nb = writeZip(z.entries);
+  // 回读校验：条目数一致、目标条目内容可读且含新代码
+  const back = readZip(nb);
+  if (back.entries.length !== z.entries.length) throw new Error('回读条目数不一致');
+  const be = back.entries.find((x) => x.name === e.name);
+  const bsrc = (be.method === 8 ? zlib.inflateRawSync(be.data) : be.data).toString('utf8');
+  if (!bsrc.includes('keepAliveTimer')) throw new Error('回读内容不含补丁');
+  fs.writeFileSync(target + '.tmp', nb);
+  fs.renameSync(target + '.tmp', target);
+  console.log('✓ 已打补丁：' + target + '  [' + e.name + ']');
+  console.log('  zip ' + before + ' → ' + nb.length + ' 字节，条目 ' + back.entries.length);
 }
 
 function main() {
   const args = process.argv.slice(2);
-  const checkOnly = args.includes("--check");
-  const dirArg = args.filter((a) => !a.startsWith("--"))[0];
-  const runtimeDir = path.resolve(
-    dirArg || path.join(__dirname, "..", "app", "app", "src", "main", "assets", "openclaw", "runtime")
-  );
-
-  if (checkOnly) {
-    const r = verify(runtimeDir);
-    if (!r.ok) {
-      console.log("✗ SSE 保活补丁校验失败：" + r.file);
-      r.problems.forEach((p) => console.log("  - " + p));
-      process.exit(1);
-    }
-    console.log("✓ SSE 保活补丁已就位并通过全部校验：" + path.basename(r.file));
-    return;
+  const checkOnly = args.includes('--check');
+  const target = args.find((a) => !a.startsWith('--'));
+  if (!target) {
+    console.error('用法：node tools/patch_sse_keepalive.js <oc.zip|包目录> [--check]');
+    process.exit(2);
   }
-
-  const res = applyPatch(runtimeDir);
-  console.log((res.status === "already" ? "= 已打过，跳过" : "✓ 已打补丁") + "：" + res.file);
-  const v = verify(runtimeDir);
-  if (!v.ok) {
-    console.log("✗ 打完后校验失败：");
-    v.problems.forEach((p) => console.log("  - " + p));
+  if (!fs.existsSync(target)) {
+    console.error('目标不存在：' + target);
+    process.exit(2);
+  }
+  try {
+    if (fs.statSync(target).isDirectory()) {
+      const gw = findGatewayJs(path.join(target, 'dist'));
+      if (!gw) throw new Error(target + '/dist 里没有 gateway-cli-*.js');
+      const src = fs.readFileSync(gw, 'utf8');
+      if (checkOnly) {
+        const errs = verify(src);
+        if (errs.length) {
+          console.error('✗ SSE 保活补丁校验失败：' + gw);
+          errs.forEach((x) => console.error('  - ' + x));
+          process.exit(1);
+        }
+        console.log('✓ SSE 保活补丁已就位并通过全部校验：' + path.basename(gw));
+        return;
+      }
+      const out = applyPatch(src);
+      if (out === null) {
+        console.log('= 已打过，跳过：' + path.basename(gw));
+        return;
+      }
+      const errs = verify(out);
+      if (errs.length) {
+        console.error('✗ 打补丁后自检不通过，未写回：');
+        errs.forEach((x) => console.error('  - ' + x));
+        process.exit(1);
+      }
+      fs.writeFileSync(gw, out);
+      console.log('✓ 已打补丁：' + gw);
+    } else if (isZip(target)) {
+      doZip(target, checkOnly);
+    } else {
+      throw new Error('既不是 zip 也不是目录：' + target);
+    }
+  } catch (e) {
+    console.error('✗ ' + e.message);
     process.exit(1);
   }
-  console.log("✓ 校验通过（语法 + " + "8 项行为断言）");
 }
 
 if (require.main === module) main();
-module.exports = { applyPatch, verify, findGatewayCli };
+module.exports = { applyPatch, verify, parseCheck, readZip, writeZip, findGatewayJs };

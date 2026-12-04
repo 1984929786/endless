@@ -4,6 +4,12 @@ pluginManagement {
         mavenCentral()
         gradlePluginPortal()
     }
+    // 【2026-12-05】1656 那版是这样写的：插件版本在 settings 里声明。
+    // 根 build.gradle 的 plugins 块对 include 进来的子工程不生效，写在根会解析不到。
+    plugins {
+        id 'com.android.application' version '8.5.2'
+        id 'org.jetbrains.kotlin.android' version '1.9.24'
+    }
 }
 
 dependencyResolutionManagement {
