@@ -397,9 +397,19 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             val freshInstall = !stamped.exists() || stamped.readText().trim() != ver
             val changed = writeConfigIfNeeded()
             if (changed) {
-                Boot.trace(ctx, "配置已更新，重启网关使其生效")
-                stop()
-                Thread.sleep(1200)
+                // 2026-12-05 修「加模型后网关反复起停」：
+                // restart() 已经先 stop() 过了，这里再无条件 stop() 就是**第二次 stop**：
+                // 第一次 destroy 已经把进程收了，第二次 destroy 打的是死对象，后面还去 kill 旧 pid。
+                // 端口的 TIME_WAIT 没过完 → 新进程 EADDRINUSE → 启动失败 → 守夜 15s 后
+                // 又走同一串 → 外人看到的就是网关灯和 HTTP 灯一红一灰来回跳。
+                // 判据：进程本来就不在，就没什么可停的，重写配置后直接走后面的启动逻辑。
+                if (procAlive()) {
+                    Boot.trace(ctx, "配置已更新，重启网关使其生效")
+                    stop()
+                    Thread.sleep(1200)
+                } else {
+                    Boot.trace(ctx, "配置已更新（网关未运行，无需先停）")
+                }
             } else if (freshInstall && procAlive()) {
                 Boot.trace(ctx, "检测到新版本 $ver，重启网关以加载新配置")
                 stop()
@@ -509,6 +519,14 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             }
             proc = null
             try { pidFile.delete() } catch (_: Throwable) {}
+            // 2026-12-05：收尾后等端口真的释放再返回。
+            //   Linux 上进程退出到端口可绑之间有窗口（监听套接字 TIME_WAIT），
+            //   立即重试会再次 EADDRINUSE，于是就“反复起停”。
+            //   最多等 5 秒，放不出来就算了（不阻断返回，只减少无效重试）。
+            for (i in 0 until 10) {
+                if (!probePort(p)) break
+                Thread.sleep(500)
+            }
             return false
         } catch (t: Throwable) {
             lastErr = "启动异常: " + (t.message ?: t.javaClass.simpleName)
