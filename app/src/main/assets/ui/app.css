@@ -255,3 +255,7 @@ input,textarea{font:inherit;color:var(--text)}
 .pill.off{color:#ef4444;background:rgba(239,68,68,.12)}
 .pill.off>i{opacity:1}
 @keyframes pillPulse{0%,100%{opacity:1}50%{opacity:.35}}
+/* idle = 未知（网关没起来，模型/HTTP 无法判定）。灰色、无动画，
+   不能用橙色 —— 橙色是 busy「正在启动」，会被误读成「马上就绪」。 */
+.pill.idle{color:#6b7280;background:rgba(107,114,128,.12)}
+.pill.idle>i{opacity:.45}

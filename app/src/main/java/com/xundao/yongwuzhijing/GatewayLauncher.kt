@@ -426,7 +426,12 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             // 若仍 EACCES，退回「/system/bin/sh + 重定向可执行位」的包装层（见 catch 分支）。
             val cmd = listOf(
                 nodeFile.absolutePath, ocMain.absolutePath,
-                "gateway", "run", "--port", p.toString(), "--bind", "loopback"
+                "gateway", "run", "--port", p.toString(), "--bind", "loopback",
+                // 2026-12-05：网关必须与模型解耦。
+                // 实测：没添加模型时网关直接报 “Missing config. Run `openclaw setup`
+                // or set gateway.mode=local (or pass --allow-unconfigured)” 然后退出。
+                // 网关是本地服务，没模型也该常开（只回 HTTP 和状态），不是启动前置条件。
+                "--allow-unconfigured"
             )
             val pb = ProcessBuilder(cmd)
             pb.directory(root)

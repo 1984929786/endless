@@ -577,7 +577,7 @@
     // 三盏灯的实现只在 app.js（最后加载）。调不到就安静退出，不报错。
     if (typeof Y.refreshPills !== 'function') return;
     if (!r.ok) {
-      ['pillGw', 'pillModel', 'pillHttp'].forEach(function (id) { Y.setPill(id, 'off'); });
+      ['pillGw', 'pillModel', 'pillHttp'].forEach(function (id) { Y.setPill(id, 'idle'); });
       return;
     }
     S.gw = r;

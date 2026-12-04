@@ -38,11 +38,12 @@
     setTimeout(pollGw, (S.gw && S.gw.starting) ? 1200 : 3000);
   }
 
-  /** 灯状态只有三种：on / busy / off。用 classList 增删，不重写 className（会冲掉 .pill 基样式） */
+  /** 灯状态只有四种：on / busy / idle / off。
+   *  idle = 未知（网关没起来，根本无法判定）。不能用 busy，busy 会被读成「正在启动」。 */
   function setPill(id, state) {
     var el = C.$('#' + id);
     if (!el) return;
-    el.classList.remove('on', 'busy', 'off');
+    el.classList.remove('on', 'busy', 'idle', 'off');
     el.classList.add(state);
   }
   // 2026-12-05：pages.js 里也有一套状态刷新（refreshStatus），它只能调到这里。
@@ -57,10 +58,11 @@
    */
   function refreshPills(r) {
     setPill('pillGw', r.running ? 'on' : (r.starting ? 'busy' : 'off'));
+    // 模型：选了才绿；网关活着却没选 → 红（真问题）；网关死了 → 灰（无法判定，不是错）
     var hasBrain = !!(S.brain && S.brain.id);
-    setPill('pillModel', hasBrain ? 'on' : (r.running ? 'off' : 'busy'));
-    // HTTP：网关未运行时无法判定，显示 busy（不谎报 off）
-    if (!r.running) setPill('pillHttp', 'busy');
+    setPill('pillModel', hasBrain ? 'on' : (r.running ? 'off' : 'idle'));
+    // HTTP：网关活者才能探。网关没起来时是灰（未知），不能冒充橙（启动中）。
+    if (!r.running) setPill('pillHttp', 'idle');
     else setPill('pillHttp', r.http === false ? 'off' : 'on');
   }
   Y.refreshPills = refreshPills;
