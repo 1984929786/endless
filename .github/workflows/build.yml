@@ -293,7 +293,7 @@ jobs:
           # 上一版直接 find 全量，aapt 又按 ignoreAssetsPattern 丢掉一部分，
           # 两边永远对不上 → App 释放后校验失��。现在生成时就用同一套规则过滤，
           # 清单 = 包里应该有的文件，一一对应。
-          node tools/make_manifest.js "$DEST" app/src/main/assets/openclaw/manifest.txt app/build.gradle
+          node tools/make_manifest.js "$DEST" app/src/main/assets/openclaw/manifest.txt app/app/build.gradle
           MANI=$(wc -l < app/src/main/assets/openclaw/manifest.txt)
           echo "清单条数：$MANI"
           # 【2026-11-23】阈值从 50000 降到 30000：剔除非运行时产物后
