@@ -570,31 +570,18 @@
   }
 
   // ---------- 状态条 ----------
+  // 2026-12-05：顶栏改成三盏灯后，这里不再重复一套文案（原来和 app.js 的 pollGw 打架，
+  // 两处各自写 statusText，状态条一会儿一个说法）。现在只把结果交给 refreshPills。
   function refreshStatus() {
     var r = C.call('gateway', 'status', {});
-    var dot = C.$('#dot'), txt = C.$('#statusText');
-    if (!r.ok) { dot.className = 'dot off'; txt.textContent = '原生桥异常'; return; }
-    S.gw = r;
-    if (r.running) {
-      if (!S.gw.runningSeen) { S.gw.runningSeen = true; }
-      dot.className = 'dot on';
-
-      // 状态条分两段：左 = 网关进程，右 = 模型/大脑。
-      // 2026-12-01：以前两者挤在一行只显示「就绪 · 模型」，
-      // 用户没法分辨到底是网关没起还是模型没选。
-      txt.textContent = '网关就绪';
-      if (S.brain && S.brain.id) {
-        txt.textContent += ' · 模型 ' + S.brain.model;
-      } else {
-        txt.textContent += ' · 未选模型';
-      }
-    } else if (r.starting) {
-      dot.className = 'dot wait';
-      txt.textContent = '网关启动中';
-    } else {
-      dot.className = 'dot off';
-      txt.textContent = '网关未运行';
+    // 三盏灯的实现只在 app.js（最后加载）。调不到就安静退出，不报错。
+    if (typeof Y.refreshPills !== 'function') return;
+    if (!r.ok) {
+      ['pillGw', 'pillModel', 'pillHttp'].forEach(function (id) { Y.setPill(id, 'off'); });
+      return;
     }
+    S.gw = r;
+    Y.refreshPills(r);
   }
 
   Y.pages = {

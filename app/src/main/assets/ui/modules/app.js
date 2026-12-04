@@ -27,26 +27,43 @@
     var r = C.call('gateway', 'status', {});
     if (r.ok) {
       S.gw = r;
-      var txt = C.$('#statusText'), dot = C.$('#dot');
-      // 2026-12-01：以前这里是另一套文案（「就绪」，不算模型），
-      // 和 pages.refreshStatus 的「网关就绪 · 模型」互相打架，状态条一会儿一个说法。
-      // 现在统一：网关状态 + 大脑状态，两段分开写。
-      if (r.running) {
-        dot.className = 'dot on';
-        txt.textContent = '网关就绪 · ' + (S.brain.id ? ('模型 ' + S.brain.model) : '未选模型');
-      } else if (r.starting) {
-        dot.className = 'dot wait';
-        txt.textContent = '网关启动中';
-      } else {
-        dot.className = 'dot off';
-        txt.textContent = '网关未运行';
-      }
+      // 2026-12-05：顶栏改成三盏灯（网关 / 模型 / HTTP）。
+      // 三件事互不重叠：网关=进程在不在；模型=大脑选了没；HTTP=本机端口真能通。
+      refreshPills(r);
     } else {
-      C.$('#dot').className = 'dot off';
-      C.$('#statusText').textContent = '桥异常';
+      setPill('pillGw', 'off');
+      setPill('pillModel', 'off');
+      setPill('pillHttp', 'off');
     }
-    setTimeout(pollGw, (S.gw.starting) ? 1200 : 3000);
+    setTimeout(pollGw, (S.gw && S.gw.starting) ? 1200 : 3000);
   }
+
+  /** 灯状态只有三种：on / busy / off。用 classList 增删，不重写 className（会冲掉 .pill 基样式） */
+  function setPill(id, state) {
+    var el = C.$('#' + id);
+    if (!el) return;
+    el.classList.remove('on', 'busy', 'off');
+    el.classList.add(state);
+  }
+  // 2026-12-05：pages.js 里也有一套状态刷新（refreshStatus），它只能调到这里。
+  // 不挂到 Y 上的话，pages.js 里的调用是 undefined —— 运行时报错，但静态检查看不出来。
+  Y.setPill = setPill;
+
+  /**
+   * 刷新三盏灯。判据分开，不合并：
+   *  网关 → r.running / r.starting（原生侧只查进程活不活，不问模型）
+   *  模型 → S.brain.id 有没有值（网关活着但没选模型时，这盏该红）
+   *  HTTP → r.http。网关进程在但端口不应答时，只有这盏红，能直接指向“运行时挂了”而不是“没开网关”
+   */
+  function refreshPills(r) {
+    setPill('pillGw', r.running ? 'on' : (r.starting ? 'busy' : 'off'));
+    var hasBrain = !!(S.brain && S.brain.id);
+    setPill('pillModel', hasBrain ? 'on' : (r.running ? 'off' : 'busy'));
+    // HTTP：网关未运行时无法判定，显示 busy（不谎报 off）
+    if (!r.running) setPill('pillHttp', 'busy');
+    else setPill('pillHttp', r.http === false ? 'off' : 'on');
+  }
+  Y.refreshPills = refreshPills;
 
   /** 全局异常面板：任何 JS 错误直接显示到屏幕上，白屏/点不动时能看到原因 */
   function showFatal(msg) {
@@ -79,8 +96,9 @@
     var bridgeOK = C.hasNative();
     if (!bridgeOK) {
       C.toast('原生桥不可用：无法启动网关', 6000);
-      C.$('#statusText').textContent = '原生桥缺失';
-      C.$('#dot').className = 'dot off';
+      setPill('pillGw', 'off');
+      setPill('pillModel', 'off');
+      setPill('pillHttp', 'off');
       showFatal('[INIT] window.Native 缺失，桥未注入。按钮/悬浮球不可用。');
     }
     // 记住上次会话

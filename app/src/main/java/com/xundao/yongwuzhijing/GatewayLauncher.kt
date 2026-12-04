@@ -256,6 +256,12 @@ class GatewayLauncher private constructor(private val ctx: Context) {
 
     fun stopGuard() { guardOn = false; try { guardThread?.interrupt() } catch (_: Throwable) {} }
 
+    /** 2026-12-05：UI 要区分「正在起」和「已经通了」。
+     *  进程在、但端口还没应答 = 正在起（三盏灯里显示橙色）。 */
+    fun isStarting(): Boolean = try {
+        proc?.isAlive == true && !probePort(port())
+    } catch (t: Throwable) { false }
+
     fun isRunning(): Boolean {
         return try {
             val p = port()

@@ -58,8 +58,13 @@
   <div class="view" id="viewChat">
     <div class="hdr">
       <button class="icon" id="btnMenu" aria-label="会话">☰</button>
-      <h1>永无止境</h1>
-      <div class="status"><span class="dot" id="dot"></span><span id="statusText">连接中</span></div>
+      <!-- 2026-12-05：标题「永无止境」拿掉，顶栏只用来报三个状态。
+           三盏灯各查各的，不复用同一个 ok 字段 —— 否则三个灯同亮同灭，等于没有诊断价值。 -->
+      <div class="pills" id="pills">
+        <span class="pill off" id="pillGw"><i></i>网关</span>
+        <span class="pill off" id="pillModel"><i></i>模型</span>
+        <span class="pill off" id="pillHttp"><i></i>HTTP</span>
+      </div>
       <button class="icon" id="btnBrain" aria-label="脑">◎</button>
       <button class="icon" id="btnSet" aria-label="设置">⚙</button>
     </div>

@@ -11,14 +11,15 @@ on:
     branches: [main]
     paths:
       - 'app/src/main/java/**'
-      - 'app/src/main/assets/ui/**'
+      - 'app/src/main/assets/**'
       - 'app/src/main/res/**'
       - 'app/src/main/AndroidManifest.xml'
-      - 'app/build.gradle'
       - 'app/build.gradle'
       - 'app/settings.gradle'
       - 'app/gradle.properties'
       - '.github/workflows/build.yml'
+      - 'ci/**'
+      - 'tools/**'
 
 concurrency:
   # 以前是 cancel-in-progress: true，push 后立刻又被自己取消 → 每次提交产生

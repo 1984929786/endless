@@ -155,9 +155,12 @@ class NativeBridge(private val context: Context) {
     private fun gateway(action: String, a: JSONObject, c: Context): String = when (action) {
         "status" -> ok(JSONObject()
             .put("running", gw.isRunning())
-            .put("starting", gw.isStarting)
+            .put("starting", gw.isStarting())
             .put("port", gw.port())
             .put("procAlive", gw.procAlive())
+            // 2026-12-05：三盏灯的 HTTP 那一盏。网关进程在、但端口不应答 → false。
+            // 未运行时返回 null（UI 显示 busy，不谎报 off）。
+            .put("http", if (gw.isRunning()) gw.probePort(gw.port()) else JSONObject.NULL)
             .put("err", gw.lastError())
             .put("pid", gw.pid()))
         "start" -> ok(JSONObject().put("ok", gw.start()).put("err", gw.lastError()).put("ms", 0))

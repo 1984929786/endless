@@ -81,6 +81,19 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- 2026-12-05：开机自启。权限早就申请了，但一直没有接收器用它 →
+             手机重启后网关永远不起来。这是「重启就掉」的根因之一。 -->
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true"
+            android:directBootAware="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".OrbWallpaper"
             android:exported="true"

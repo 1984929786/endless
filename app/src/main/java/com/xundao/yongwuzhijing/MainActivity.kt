@@ -50,6 +50,27 @@ class MainActivity : Activity() {
         requestBatteryExemptionOnce()
     }
 
+    /**
+     * 2026-12-05：原来没有 onResume → App 从后台切回来不会看一眼网关还在不在。
+     * 服务被系统回收后，用户回到界面看到的是死界面，却没有任何重拉动作。
+     *
+     * 注意两件事：
+     * 1. 只查「进程活不活」，不问模型状态 —— 网关与模型解耦（道友 12-05 要求）。
+     * 2. 不在这里启动 AgentClient，不碰 brain，避免把「模型未就绪」误判为「网关没起来」。
+     */
+    override fun onResume() {
+        super.onResume()
+        try {
+            val gw = GatewayLauncher.get(this)
+            if (!gw.procAlive() && !gw.isRunning()) {
+                Boot.trace(this, "onResume：网关不在了，重新拉起")
+                GatewayService.start(this)
+            }
+        } catch (t: Throwable) {
+            Boot.trace(this, "onResume 检查网关失败: " + t.message)
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun newWebView(): WebView {
         val w = WebView(this)

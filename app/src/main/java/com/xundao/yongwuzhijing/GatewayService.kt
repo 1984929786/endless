@@ -100,6 +100,22 @@ class GatewayService : Service() {
         } catch (_: Throwable) {}
     }
 
+    /**
+     * 2026-12-05：用户从最近任务里划掉 App 时，系统会顺手杀掉服务。
+     * 原来没有任何回调 → 服务死了，看门狗线程也跟着死（它们在同一条命里），
+     * 网关断了就再没东西把它拉起来。这里重新拉一次服务，靠 START_STICKY 兜底。
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        try {
+            Boot.trace(this, "任务被划掉 → 重新拉起网关服务")
+            val i = Intent(this, GatewayService::class.java).setAction(ACTION_START)
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+        } catch (t: Throwable) {
+            Boot.trace(this, "划掉后重拉失败: " + t.message)
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     private fun acquireWake() {
         if (wake == null) {
             val pm = getSystemService(POWER_SERVICE) as PowerManager
