@@ -14,11 +14,10 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { src } = require('./_paths');
 
 const ROOT = path.join(__dirname, '..');
-const knowledge = fs.readFileSync(src('main/java/com/xundao/yongwuzhijing/Knowledge.kt'), 'utf8');
-const searchkit = fs.readFileSync(src('main/java/com/xundao/yongwuzhijing/SearchKit.kt'), 'utf8');
+const knowledge = fs.readFileSync(path.join(ROOT, 'app/src/main/java/com/xundao/yongwuzhijing/Knowledge.kt'), 'utf8');
+const searchkit = fs.readFileSync(path.join(ROOT, 'app/src/main/java/com/xundao/yongwuzhijing/SearchKit.kt'), 'utf8');
 
 let pass = 0, fail = 0;
 function chk(name, cond, got) {

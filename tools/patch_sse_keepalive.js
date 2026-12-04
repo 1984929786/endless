@@ -314,11 +314,8 @@ const MUST_KEEP = 'resolveAgentResponseText(';
 
 function loadAcorn() {
   const cands = [
-    // 【2026-12-05 实测】CI 实际就有这条：前一步「安装校验依赖（acorn）」已把
-    // acorn 解到仓库根 node_modules，旧版把这条漏了（只找 tools/node_modules），
-    // 于是校验永远 FAIL → 每轮构建挂在这里。
-    path.join(__dirname, '..', 'node_modules', 'acorn'),
     path.join(__dirname, 'node_modules', 'acorn'),
+    path.join(__dirname, '..', 'node_modules', 'acorn'),
     // 本机（安卓 OpenClaw 运行时）路径，方便离线自测
     '/data/data/com.xundao.openclaw/files/runtime/openclaw/node_modules/acorn',
   ];

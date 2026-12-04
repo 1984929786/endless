@@ -19,9 +19,8 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { src } = require('./_paths');
 
-const SRC = src('main/java/com/xundao/yongwuzhijing');
+const SRC = path.join(__dirname, '..', 'app/src/main/java/com/xundao/yongwuzhijing');
 let pass = 0, fail = 0;
 function chk(n, c, extra) {
   if (c) { pass++; console.log('PASS  ' + n); }

@@ -4,9 +4,8 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const { srcRel } = require('./_paths');
 
-const UI = process.argv[2] || srcRel('main/assets/ui');
+const UI = process.argv[2] || 'app/src/main/assets/ui';
 
 // ---- 极简 DOM ----
 function makeEl(id) {

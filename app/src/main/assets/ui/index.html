@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>永无止境</title>
+<link rel="stylesheet" href="app.css">
+<script>
+/* 最先执行、不依赖任何模块的错误捕获：任何脚本错误直接上屏 */
+(function(){
+  var box=null;
+  function put(msg){
+    try{
+      if(!box){
+        box=document.createElement('div');
+        box.id='__err';
+        box.style.cssText='position:fixed;left:0;right:0;bottom:0;z-index:2147483647;max-height:45vh;overflow:auto;'+
+          'background:rgba(140,0,0,.97);color:#fff;font:11px/1.45 monospace;padding:8px;white-space:pre-wrap;word-break:break-all';
+        (document.body||document.documentElement).appendChild(box);
+      }
+      box.textContent += msg+'\n';
+      box.scrollTop = box.scrollHeight;
+    }catch(e){}
+  }
+  window.addEventListener('error', function(e){
+    if(e && e.target && e.target.tagName==='SCRIPT'){
+      put('[SCRIPT LOAD FAIL] '+(e.target.src||'')); return;
+    }
+    put('[ERROR] '+(e.message||e.error||'')+'\n  @ '+String(e.filename||'').split('/').pop()+':'+(e.lineno||''));
+  }, true);
+  window.addEventListener('unhandledrejection', function(e){
+    put('[PROMISE] '+((e.reason&&(e.reason.message||e.reason))||''));
+  });
+
+  /* 点击探针：屏幕顶部闪一行坐标，判断事件到底有没有到达 */
+  window.__tap=function(txt){
+    try{
+      var t=document.getElementById('__tap');
+      if(!t){t=document.createElement('div');t.id='__tap';
+        t.style.cssText='position:fixed;top:0;left:0;right:0;z-index:2147483647;background:rgba(0,90,140,.95);'+
+        'color:#fff;font:11px monospace;padding:3px 6px;pointer-events:none';
+        (document.body||document.documentElement).appendChild(t);
+      }
+      t.textContent=txt;
+    }catch(e){}
+  };
+  window.addEventListener('click', function(e){
+    var el=e.target, id=el&&el.id?'#'+el.id:(el&&el.className?'.'+String(el.className).split(' ')[0]:el&&el.tagName);
+    window.__tap('TAP '+id+' @'+Math.round(e.clientX)+','+Math.round(e.clientY));
+  }, true);
+})();
+</script>
+</head>
+<body>
+<div id="app">
+
+  <!-- 聊天 -->
+  <div class="view" id="viewChat">
+    <div class="hdr">
+      <button class="icon" id="btnMenu" aria-label="会话">☰</button>
+      <h1>永无止境</h1>
+      <div class="status"><span class="dot" id="dot"></span><span id="statusText">连接中</span></div>
+      <button class="icon" id="btnBrain" aria-label="脑">◎</button>
+      <button class="icon" id="btnSet" aria-label="设置">⚙</button>
+    </div>
+    <div id="msgs"></div>
+    <div id="gwbar"></div>
+    <div id="approvals"></div>
+    <div id="pickWrap" hidden>
+      <div id="pickImg"></div>
+    </div>
+    <div class="composer">
+      <input type="file" id="pickFile" accept="image/*,video/*" style="display:none">
+      <button class="pick" id="btnImg" aria-label="发送图片或视频">＋</button>
+      <textarea id="inp" rows="1" placeholder="说点什么…" enterkeyhint="send"></textarea>
+      <button class="send" id="btnSend" aria-label="发送">↑</button>
+    </div>
+  </div>
+
+  <!-- 会话侧栏 -->
+  <div id="side">
+    <div id="sideMask"></div>
+    <div id="sideBox">
+      <div class="hdr"><h1>会话</h1>
+        <button class="icon" id="btnNew" aria-label="新对话">＋</button>
+        <button class="icon" id="btnSideClose" aria-label="关闭">✕</button>
+      </div>
+  <div id="sessions"></div>
+    </div>
+  </div>
+
+  <!-- 脑（提供商） -->
+  <div class="view over" id="viewBrain" hidden>
+    <div class="hdr"><button class="icon" id="btnBrainBack">‹</button><h1>脑</h1><span style="width:36px"></span></div>
+    <div class="body">
+      <div class="sec">
+        <div class="h"><b>当前</b><span class="tag" id="curName">—</span></div>
+        <div class="kv"><span>提供商</span><span id="curProv">—</span></div>
+        <div class="kv"><span>模型</span><span id="curModel">—</span></div>
+        <div class="kv"><span>能力</span><span id="curCap">—</span></div>
+      </div>
+      <div class="sec">
+        <div class="h"><b>已配置</b><button class="btn mini" id="btnAddBrain">添加</button></div>
+        <div id="brainList"></div>
+      </div>
+      <div class="hint" style="padding:0 4px 20px">
+        三类能力：<b style="color:var(--ok)">原生</b> = 网关自带，会话/工具/记忆全开；
+        <b style="color:var(--accent)">插件</b> = 网关 SDK 支持；
+        <b style="color:var(--warn)">兼容</b> = OpenAI 协议直连（本地模型、局域网服务）。
+      </div>
+    </div>
+  </div>
+
+  <!-- 添加/编辑脑 -->
+  <div class="view over" id="viewEdit" hidden>
+    <div class="hdr"><button class="icon" id="btnEditBack">‹</button><h1 id="editTitle">添加模型</h1><span style="width:36px"></span></div>
+    <div class="body">
+      <!-- 添加时的两选一：本机模型 / API 服务商 -->
+      <div id="kindPick">
+        <div class="sec kindcard" id="pickLocal" data-kind="local">
+          <div class="h"><b>本机 / 局域网模型</b><span class="tag">免费</span></div>
+          <div class="hint">扫描手机或同一 Wi-Fi 下跑着的推理服务<br>Ollama · llama.cpp · LM Studio · vLLM</div>
+        </div>
+        <div class="sec kindcard" id="pickApi" data-kind="api">
+          <div class="h"><b>API 服务商</b><span class="tag">云端</span></div>
+          <div class="hint">填服务商地址和 Key，按量计费<br>DeepSeek · 阶跃 · OpenAI · Claude</div>
+        </div>
+      </div>
+
+      <!-- 选完之后才显示的表单 -->
+      <div id="editForm" hidden>
+      <div class="sec" id="scanSec" hidden>
+        <div class="h"><b>本机扫描</b><button class="btn mini" id="btnScan">扫描</button></div>
+        <div id="scanList" class="hint">点「扫描」查找本机与局域网的推理服务</div>
+      </div>
+      <div class="sec" id="presetSec">
+        <div class="h"><b>预置</b><span class="tag">点一下自动填</span></div>
+        <div class="preset-grid" id="presets"></div>
+      </div>
+      <div class="sec">
+        <div class="row"><label>标识（小写英文）</label><input id="fId" placeholder="ollama" autocapitalize="off" autocomplete="off"></div>
+        <div class="row"><label>显示名</label><input id="fName" placeholder="本地 Ollama"></div>
+        <div class="row"><label>接口地址（OpenAI 兼容 /v1）</label><input id="fBase" placeholder="http://127.0.0.1:11434/v1" autocapitalize="off"></div>
+        <div class="row"><label id="keyLabel">API Key</label>
+          <div style="display:flex;gap:8px;align-items:center;flex:1">
+            <input id="fKey" type="password" placeholder="sk-…" autocapitalize="off" autocomplete="off" spellcheck="false" style="flex:1;min-width:0">
+            <button class="btn mini" id="btnEye" type="button" title="显示/隐藏">👁</button>
+          </div>
+          <div class="hint" id="keyHint"></div>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="h"><b>模型</b><button class="btn mini" id="btnFetch">从服务拉取</button></div>
+        <div class="row"><label>模型名（逗号分隔，第一个为默认）</label>
+          <textarea id="fModels" rows="2" placeholder="qwen3:8b, llama3.3:70b" autocapitalize="off"></textarea>
+          <div class="hint" id="fetchHint"></div>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="h"><b>测试</b><button class="btn mini ok" id="btnProbe">试连通</button></div>
+        <div class="logbox" id="probeOut" style="max-height:160px;white-space:pre-wrap;word-break:break-all">未测试</div>
+      </div>
+      <div style="display:flex;gap:10px;padding:4px 2px">
+        <button class="btn pri" id="btnSave" style="flex:1">保存并启用</button>
+        <button class="btn danger" id="btnDel">删除</button>
+      </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 设置 -->
+  <div class="view over" id="viewSet" hidden>
+    <div class="hdr"><button class="icon" id="btnSetBack">‹</button><h1>设置</h1><span style="width:36px"></span></div>
+    <div class="body">
+      <div class="sec">
+        <div class="h"><b>网关</b><span class="tag" id="gwState">—</span></div>
+        <div class="kv"><span>端口</span><span id="gwPort">—</span></div>
+        <div class="kv"><span>端口占用</span><span id="gwOwner">—</span></div>
+        <div class="kv"><span>进程</span><span id="gwPid">—</span></div>
+        <div class="kv"><span>运行时</span><span id="gwNode">—</span></div>
+        <div class="kv"><span>可执行性</span><span id="gwLink">—</span></div>
+        <div class="kv"><span>错误</span><span id="gwErr">—</span></div>
+        <div class="row"><div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn" id="btnGwRestart">重启网关</button>
+        <button class="btn" id="btnNetcheck">网络自检</button>
+        <button class="btn" id="btnTls">放宽证书校验</button>
+          <button class="btn" id="btnGwLog">查看日志</button>
+          <button class="btn" id="btnBattery">电池白名单</button>
+          <button class="btn" id="btnWallpaper">设为壁纸</button>
+        </div></div>
+        <div class="logbox" id="gwLogBox" hidden></div>
+      </div>
+      <div class="sec">
+        <div class="h"><b>设备</b></div>
+        <div class="kv"><span>App</span><span id="dvVersion">—</span></div>
+        <div class="kv"><span>系统</span><span id="dvSdk">—</span></div>
+        <div class="kv"><span>机型</span><span id="dvModel">—</span></div>
+        <div class="kv"><span>内存</span><span id="dvMem">—</span></div>
+      </div>
+      <div class="sec">
+        <div class="h"><b>诊断</b></div>
+        <div class="row"><div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn" id="btnExportLog">导出网关日志</button>
+          <button class="btn" id="btnCrash">崩溃记录</button>
+        </div></div>
+        <div class="logbox" id="crashBox" hidden></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 悬浮球 -->
+  <div id="orb"><canvas id="orbC" width="168" height="168"></canvas></div>
+</div>
+<script src="modules/core.js"></script>
+<script src="modules/md.js"></script>
+<script src="modules/steps.js"></script>
+<script src="modules/chat.js"></script>
+<script src="modules/pages.js"></script>
+<script src="modules/orb.js"></script>
+<script src="modules/app.js"></script>
+</body>
+</html>
