@@ -80,8 +80,12 @@ function collectFuns(src) {
       }
       const fm = raw.match(/^\s*(?:(?:private|public|internal|protected|override|suspend|inline|operator|infix|tailrec|external|actual|expect)\s+)*fun\s+(?:<[^>]+>\s*)?(?:[\w.]+\.)?(\w+)\s*\(/);
       if (fm) {
-        const key = stack.map(function (x) { return x.name; }).filter(Boolean).join('::') + '::' + fm[1];
-          if (!names[key]) names[key] = [];
+        // 重载不算重复：同一个 key 记录「名字+参数表」，参数表不同就是合法重载。
+        // 2026-12-05：beginChat(a) 与 beginChat(a,h) 被误判重复，白白挡住一次推送。
+        const scope = stack.map(function (x) { return x.name; }).filter(Boolean).join('::');
+        const sig = (raw.match(/fun\s+(?:<[^>]+>\s*)?(?:[\w.]+\.)?\w+\s*\(([^)]*)\)/) || ['', ''])[1].replace(/\s+/g, '');
+        const key = scope + '::' + fm[1] + '(' + sig + ')';
+        if (!names[key]) names[key] = [];
         names[key].push(i + 1);
       }
     }
@@ -123,7 +127,7 @@ for (const f of files) {
   const funs = collectFuns(src);
   const dups = [];
   for (const name of Object.keys(funs)) {
-    if (funs[name].length > 1) dups.push(name + ' ×' + funs[name].length + ' (行 ' + funs[name].join(',') + ')');
+    if (funs[name].length > 1) dups.push(name.replace(/\((.*)\)$/,(m,a)=>'('+(a.length>40?a.slice(0,40)+'…':a)+')') + ' ×' + funs[name].length + ' (行 ' + funs[name].join(',') + ')');
   }
   const rel = f.split('/').slice(-1)[0];
   if (errs.length || dups.length) {
