@@ -1,85 +1,60 @@
 package com.xundao.yongwuzhijing
 
 import android.content.Context
-import android.os.Build
-import android.util.Log
 import java.io.File
-import java.io.PrintWriter
-import java.io.StringWriter
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
- * 把未捕获异常写到 filesDir/crash.log，方便事后取。
- * 应用自己 catch 不到的 native crash 也会在下次启动留下痕迹（通过 UDE 标记）。
+ * 未捕获异常捕获 + 阶段标记。
+ * 崩溃时写 stacktrace + 当前阶段，界面启动时能读出来给人看，不吞。
  */
 object CrashCatcher {
+    private const val CRASH_FILE = "crash.log"
+    private const val STAGE_FILE = "stage.log"
 
-    private const val TAG = "YWZJ"
-    private var dir: File? = null
+    @Volatile private var lastStage: String = ""
+    @Volatile private var appCtx: Context? = null
+
+    fun init(ctx: Context) { appCtx = ctx.applicationContext }
 
     fun install(ctx: Context) {
-        dir = ctx.filesDir
+        appCtx = ctx.applicationContext
         val prev = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { t, e ->
-            try { write(t, e) } catch (_: Throwable) {}
+        val handler = Thread.UncaughtExceptionHandler { t, e ->
+            try {
+                val sb = StringBuilder()
+                sb.append("TIME: ").append(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())).append('\n')
+                sb.append("STAGE: ").append(lastStage).append('\n')
+                sb.append("FATAL: ").append(e.javaClass.name).append(": ").append(e.message).append('\n')
+                for (ste in e.stackTrace) sb.append("  at ").append(ste.toString()).append('\n')
+                var c: Throwable? = e.cause
+                var depth = 0
+                while (c != null && depth < 4) {
+                    sb.append("Caused by: ").append(c.javaClass.name).append(": ").append(c.message).append('\n')
+                    for (ste in c.stackTrace.take(12)) sb.append("  at ").append(ste.toString()).append('\n')
+                    c = c.cause; depth++
+                }
+                File(ctx.filesDir, CRASH_FILE).appendText(sb.toString())
+            } catch (_: Throwable) {}
             prev?.uncaughtException(t, e)
         }
+        Thread.setDefaultUncaughtExceptionHandler(handler)
     }
 
-    fun logFile(ctx: Context): File = File(ctx.filesDir, "crash.log")
-
-    /** 记录"启动到某个阶段"，用于定位 native 静默退出 */
-    @Volatile private var lastStage: String = ""
-
-    fun stage(s: String) {
-        lastStage = s
-        val d = dir ?: return
-        try {
-            File(d, "last_stage.txt").writeText(
-                SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(Date()) + " | " + s
-            )
-        } catch (_: Throwable) {}
+    fun stage(text: String) {
+        lastStage = text
+        try { File(appCtx?.filesDir ?: return, STAGE_FILE).writeText(text) } catch (_: Throwable) {}
     }
 
-    private fun write(t: Thread, e: Throwable) {
-        val d = dir ?: return
-        val sw = StringWriter()
-        PrintWriter(sw).use { pw ->
-            pw.println("===== " + SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()) + " =====")
-            pw.println("thread=" + t.name)
-            pw.println("stage=" + lastStage)
-            pw.println("device=" + Build.MANUFACTURER + " " + Build.MODEL + " sdk=" + Build.VERSION.SDK_INT)
-            pw.println("abi=" + Build.SUPPORTED_ABIS.joinToString(","))
-            pw.println("mem(max/avail)=" + Runtime.getRuntime().maxMemory() / 1048576 + "MB")
-            e.printStackTrace(pw)
-        }
-        File(d, "crash.log").appendText(sw.toString() + "\n")
-        Log.e(TAG, "崩溃已记录", e)
+    fun stage(text: String, t: Throwable) {
+        stage(text + " → " + t.javaClass.simpleName + ": " + (t.message ?: ""))
     }
 
-    fun read(ctx: Context): String {
-        val f = logFile(ctx)
-        return try {
-            if (f.isFile) f.readText().takeLast(6000) else ""
-        } catch (_: Throwable) { "" }
-    }
-
-    /** 上次启动到了哪一步（判断是不是 native 层直接挂掉） */
-    fun lastStageText(ctx: Context): String {
-        return try {
-            val f = File(ctx.filesDir, "last_stage.txt")
-            if (f.isFile) f.readText() else ""
-        } catch (_: Throwable) { "" }
-    }
+    fun read(ctx: Context): String = try {
+        val f = File(ctx.filesDir, CRASH_FILE)
+        if (f.exists()) f.readText().takeLast(12000) else ""
+    } catch (_: Throwable) { "" }
 
     fun clear(ctx: Context) {
-        try { logFile(ctx).delete() } catch (_: Throwable) {}
-    }
-
-    /** 2026-12-05：外部（网关退出监听）也能写诊断，不用在这里开新文件 */
-    fun writeText(ctx: Context, name: String, text: String) {
-        try { File(ctx.filesDir, name).appendText(text + "\n") } catch (_: Throwable) {}
+        try { File(ctx.filesDir, CRASH_FILE).delete() } catch (_: Throwable) {}
     }
 }
