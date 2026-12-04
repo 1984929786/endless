@@ -71,34 +71,34 @@ jobs:
       - name: 校验源码（不通过就不打包）
         run: |
           set -euo pipefail
-          ls -la app/src/main/java/com/xundao/yongwuzhijing/ | head -20
+          ls -la app/app/src/main/java/com/xundao/yongwuzhijing/ | head -20
           echo "--- manifest exists?"
-          test -f app/src/main/AndroidManifest.xml || { echo "FATAL: manifest missing"; exit 1; }
+          test -f app/app/src/main/AndroidManifest.xml || { echo "FATAL: manifest missing"; exit 1; }
           echo "--- node_modules acorn:"
           ls node_modules/acorn/package.json && node -e "require('acorn');console.log('acorn OK')"
           # Kotlin：括号平衡 / 字符串闭合 / 块注释嵌套
-          node ci/check_kt.js app/src/main/java/com/xundao/yongwuzhijing
+          node ci/check_kt.js app/app/src/main/java/com/xundao/yongwuzhijing
           # 2026-12-02 加：本地扫描器必须先证明自己能抓错、且不误报。
           # 起因：同一晚 CI 连挂三次，全是 Kotlin 硬语法错（表达式体 return、""" 缩进）。
           # 扫描器本身也会写错，所以它得被自己的用例卡住。
           node ci/test_kt_scan.js
-          node ci/kt_scan.js app/src
+          node ci/kt_scan.js app/app/src
           # 2026-12-03 加：看门狗策略守卫。
           # 起因：道友连发三次都卡「超过 60 秒无响应」——首字节预算太短，跑工具时被误杀。
           node ci/test_watchdog.js
           # 资源：图标别名 / 壁纸 / UI 每个按钮在原生侧有实现
-          node ci/check_res.js app/src/main
+          node ci/check_res.js app/app/src/main
           # UI：JS 语法 + 跨模块导出引用
-          node ci/check_js.js app/src/main/assets/ui
+          node ci/check_js.js app/app/src/main/assets/ui
           # 2026-11-30 加：真在假 DOM 里跑 UI 函数。
           # 起因：删了一行 var list / 忘了导出 setKind，check_js 全过，装机才炸 Script error。
-          node ci/test_ui_run.js app/src/main/assets/ui
+          node ci/test_ui_run.js app/app/src/main/assets/ui
 
           # 【2026-12-05 新增】无 Kotlin 编译器时，本地先把「丢括号 / 重复函数 / 未定义常量」拦掉。
           # 起因：一晚连挂多轮 CI，全是硬语法错，一轮 10 分钟当调试器太贵。
-          node tools/kt_syntax_check.js app/src/main/java/com/xundao/yongwuzhijing
+          node tools/kt_syntax_check.js app/app/src/main/java/com/xundao/yongwuzhijing
           # UI 白屏类错误：app.js 语法 + $('id') 反查 index.html。
-          node tools/ui_js_check.js app/src/main/assets/ui
+          node tools/ui_js_check.js app/app/src/main/assets/ui
 
       - name: 下载原生运行时
         run: |
@@ -119,7 +119,7 @@ jobs:
           #    启动前在 files/nodelibs/ 里软链出来，再把它放进 LD_LIBRARY_PATH。
           #    两边名字的对应关系写死在运行时 NODE_LIB_MAP（见 GatewayLauncher.kt），改这边要同步改那边。
           # ----------------------------------------------------------------
-          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets/node_dir
+          mkdir -p app/app/src/main/jniLibs/arm64-v8a app/app/src/main/assets/node_dir
           TMX=https://packages.termux.dev/apt/termux-main
           rm -rf /tmp/deb && mkdir -p /tmp/deb/root
           deb_get() {  # $1=path under pool
@@ -178,7 +178,7 @@ jobs:
           # 硬校验：8 个包一个都不能少（少一个是索引解析出问题的信号）
           [ "$(wc -l < /tmp/apt/chosen.txt)" -eq 8 ] || { echo "FATAL: 应有 8 个 deb，实际 $(wc -l < /tmp/apt/chosen.txt)"; exit 1; }
 
-          OUT=app/src/main/jniLibs/arm64-v8a
+          OUT=app/app/src/main/jniLibs/arm64-v8a
           # 1) node 本体：51MB ELF 可执行 → 改名 libnode.so
           test -f "$TLR/bin/node" || { echo "FATAL: deb 里没有 bin/node"; ls -l "$TLR/bin" || true; exit 1; }
           cp -f "$TLR/bin/node" "$OUT/libnode.so"
@@ -223,13 +223,13 @@ jobs:
           echo "--- 11 个 .so 齐全 ---"
 
           # GatewayLauncher 仍然照着 assets/node_dir/libnode.so 找节点（老代码兼容保留）
-          cp -f "$OUT/libnode.so" app/src/main/assets/node_dir/libnode.so
+          cp -f "$OUT/libnode.so" app/app/src/main/assets/node_dir/libnode.so
 
           # 4) openclaw 包：单个 assets/oc.zip（展开进 assets 会把条目数抬过 65535）
-          curl -fsSL --retry 3 --retry-delay 3 --max-time 900 "$OC_ZIP" -o app/src/main/assets/oc.zip
-          ls -l app/src/main/assets/oc.zip
-          unzip -l app/src/main/assets/oc.zip | grep -E 'openclaw\.mjs|package\.json' || { echo "FATAL: oc.zip 里没有 openclaw.mjs"; exit 1; }
-          test "$(stat -c%s app/src/main/assets/oc.zip)" -gt 50000000 || { echo "FATAL: oc.zip 太小，下载不完整"; exit 1; }
+          curl -fsSL --retry 3 --retry-delay 3 --max-time 900 "$OC_ZIP" -o app/app/src/main/assets/oc.zip
+          ls -l app/app/src/main/assets/oc.zip
+          unzip -l app/app/src/main/assets/oc.zip | grep -E 'openclaw\.mjs|package\.json' || { echo "FATAL: oc.zip 里没有 openclaw.mjs"; exit 1; }
+          test "$(stat -c%s app/app/src/main/assets/oc.zip)" -gt 50000000 || { echo "FATAL: oc.zip 太小，下载不完整"; exit 1; }
 
           # ----------------------------------------------------------------
           # 4b) 往 oc.zip 里打 SSE 保活补丁（2026-12-02 加）
@@ -251,8 +251,8 @@ jobs:
           #   这里把验收拆成两半：打补丁 + 独立校验（acorn 语法 + 8 项行为断言），
           #   校验不过就不出包。
           # ----------------------------------------------------------------
-          node tools/patch_sse_keepalive.js app/src/main/assets/oc.zip
-          node tools/patch_sse_keepalive.js app/src/main/assets/oc.zip --check
+          node tools/patch_sse_keepalive.js app/app/src/main/assets/oc.zip
+          node tools/patch_sse_keepalive.js app/app/src/main/assets/oc.zip --check
           echo "✓ 保活补丁已入包并通过校验"
 
           # 4c) 补丁脚本自检：补丁逻辑写在"受控红基线"上跑一遍红→绿→幂等。
@@ -271,7 +271,7 @@ jobs:
           #       · 不再出现 min-width:min-content
           #       · 「网」按钮已移除、检索回执默认隐藏
           #       · 发送走 sendAsync（不再同步阻塞 UI）
-          node tools/check_layout.js app/src/main/assets/ui
+          node tools/check_layout.js app/app/src/main/assets/ui
 
           # 4e) Markdown 渲染器测（2026-12-02）
           #     道友装机截图：满屏 **星号和烂 URL。渲染器要保证：
@@ -356,17 +356,17 @@ jobs:
           VERSION_CODE: ${{ github.run_number }}
         run: |
           set -euo pipefail
-          # 仓库根就是 Gradle 根工程（settings.gradle / build.gradle 在根，模块在 app/）
-          ls -l settings.gradle build.gradle app/build.gradle
+          # 仓库根是 Gradle 根工程（settings.gradle / build.gradle 在 app/，模块在其下 app/app/）
+          ls -l settings.gradle build.gradle app/app/build.gradle
           SIGN_STORE_B64="$(base64 -w0 .sign/keystore.p12)" \
           SIGN_PASS="${{ vars.SIGN_PASS }}" \
           SIGN_ALIAS="${{ vars.SIGN_ALIAS }}" \
           gradle assembleRelease --no-daemon --stacktrace
-          ls -l app/build/outputs/apk/release/
+          ls -l app/app/build/outputs/apk/release/
 
           # 2026-11-30 教训：构建成功 ≠ 能用。上次 11 个 .so 只进 5 个，
           # 照样“全绿”发版，装机后网关进程立即退出。这里直接拆 APK 查清单。
-          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          APK=$(ls app/app/build/outputs/apk/release/*.apk | head -1)
           echo "APK=$APK"
           unzip -l "$APK" | grep -E 'lib/arm64-v8a/' | tee /tmp/apklibs.txt
           n=$(grep -c 'lib/arm64-v8a/.*\.so$' /tmp/apklibs.txt || true)
@@ -388,7 +388,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: endless-apk-${{ github.run_number }}
-          path: app/build/outputs/apk/release/*.apk
+          path: app/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -407,7 +407,7 @@ jobs:
         run: |
           set -euo pipefail
           TAG="apk-$(date +%Y%m%d-%H%M)"
-          gh release create "$TAG" app/build/outputs/apk/release/*.apk \
+          gh release create "$TAG" app/app/build/outputs/apk/release/*.apk \
             --title "永无止境 $TAG" \
             --notes "自动构建 #${{ github.run_number }} · commit ${{ github.sha }}" \
             --repo "${{ github.repository }}"
