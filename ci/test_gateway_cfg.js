@@ -14,11 +14,12 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { src } = require('./_paths');
 
 const ROOT = path.join(__dirname, '..');
-const gl = fs.readFileSync(path.join(ROOT, 'app/src/main/java/com/xundao/yongwuzhijing/GatewayLauncher.kt'), 'utf8');
-const nb = fs.readFileSync(path.join(ROOT, 'app/src/main/java/com/xundao/yongwuzhijing/NativeBridge.kt'), 'utf8');
-const kn = fs.readFileSync(path.join(ROOT, 'app/src/main/java/com/xundao/yongwuzhijing/Knowledge.kt'), 'utf8');
+const gl = fs.readFileSync(src('main/java/com/xundao/yongwuzhijing/GatewayLauncher.kt'), 'utf8');
+const nb = fs.readFileSync(src('main/java/com/xundao/yongwuzhijing/NativeBridge.kt'), 'utf8');
+const kn = fs.readFileSync(src('main/java/com/xundao/yongwuzhijing/Knowledge.kt'), 'utf8');
 
 let pass = 0, fail = 0;
 function chk(n, c, g) { if (c) { pass++; console.log('PASS  ' + n); } else { fail++; console.log('FAIL  ' + n + (g !== undefined ? '  <- ' + JSON.stringify(g) : '')); } }

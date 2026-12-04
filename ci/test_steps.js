@@ -13,8 +13,9 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { src } = require('./_paths');
 
-const p = path.join(__dirname, '..', 'app/src/main/assets/ui/modules/steps.js');
+const p = src('main/assets/ui/modules/steps.js');
 const sandbox = { window: {} };
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(p, 'utf8'), sandbox);

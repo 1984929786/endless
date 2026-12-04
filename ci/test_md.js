@@ -13,7 +13,8 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'src', 'main', 'assets', 'ui', 'modules', 'md.js'), 'utf8');
+const { src: srcDir } = require('./_paths');
+const src = fs.readFileSync(srcDir('main', 'assets', 'ui', 'modules', 'md.js'), 'utf8');
 const sandbox = { window: {} };
 vm.createContext(sandbox);
 vm.runInContext(src, sandbox);

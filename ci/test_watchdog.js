@@ -9,8 +9,9 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { src } = require('./_paths');
 
-const SRC = path.join(__dirname, '..', 'app', 'src', 'main', 'java', 'com', 'xundao', 'yongwuzhijing', 'Http.kt');
+const SRC = src('main', 'java', 'com', 'xundao', 'yongwuzhijing', 'Http.kt');
 const s = fs.readFileSync(SRC, 'utf8');
 
 let pass = 0, fail = 0;
