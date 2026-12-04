@@ -276,3 +276,21 @@ body { display: flex; flex-direction: column; }
 }
 .switch.on { background: var(--ok); }
 .switch.on::after { transform: translateX(18px); }
+
+
+/* ===== 顶栏三盏状态灯（2026-12-05）=====
+   网关 / 模型 / HTTP 三件事互不重叠：
+   网关 = 进程在不在；模型 = 大脑选了没；HTTP = 网关那头真能通（AgentClient.probe）。
+   圆点用 <i>，只切 on/busy/off，不重写 className（会冲掉基样式）。 */
+.pills{display:flex;gap:6px;align-items:center;flex:1;justify-content:center;min-width:0}
+.pill{display:inline-flex;align-items:center;gap:4px;font-size:11px;line-height:1;
+      padding:4px 7px;border-radius:999px;background:rgba(127,127,127,.14);
+      color:#8b8b8b;white-space:nowrap}
+.pill>i{width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.5;flex:none}
+.pill.on{color:#34d399;background:rgba(52,211,153,.14)}
+.pill.on>i{opacity:1;box-shadow:0 0 6px rgba(52,211,153,.8)}
+.pill.busy{color:#f59e0b;background:rgba(245,158,11,.14)}
+.pill.busy>i{opacity:1;animation:pillPulse 1s ease-in-out infinite}
+.pill.off{color:#ef4444;background:rgba(239,68,68,.12)}
+.pill.off>i{opacity:1}
+@keyframes pillPulse{0%,100%{opacity:1}50%{opacity:.35}}
