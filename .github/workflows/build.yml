@@ -91,6 +91,9 @@ jobs:
           ls node_modules/acorn/package.json && node -e "require('acorn');console.log('acorn OK')"
           # Kotlin：括号平衡 / 字符串闭合 / 块注释嵌套
           node ci/check_kt.js app/src/main/java/com/xundao/yongwuzhijing
+          # 2026-12-05：JVM 签名冲突（var isX 与 fun isX() 同名）只有真编译器会报，
+          # 上面那个括号平衡查不出来。这里拦在推送前。
+          node ci/check_sigclash.js app/src/main/java
           # 2026-12-02 加：本地扫描器必须先证明自己能抓错、且不误报。
           # 起因：同一晚 CI 连挂三次，全是 Kotlin 硬语法错（表达式体 return、""" 缩进）。
           # 扫描器本身也会写错，所以它得被自己的用例卡住。
