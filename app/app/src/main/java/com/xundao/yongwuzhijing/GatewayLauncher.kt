@@ -11,7 +11,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 网关外壳：启动 / 停止 / 探活 / 配置 / 会话读写
@@ -32,6 +31,8 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         }
 
         private const val DEFAULT_PORT = 18800
+        // 身份卡模板标记：文件里带这行说明还是默认卡，可以覆盖；用户改过（删了这行）就不动
+        private const val MARK_DEFAULT_IDENTITY = "ywzj-identity-v1"
         private var installed: Boolean? = null
 
         fun port(ctx: Context): Int = get(ctx).port()
@@ -57,6 +58,8 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         else siblingLibDir() ?: ownLibDir
     }
     private val nodeFile = File(libDir, "libnode.so")
+    /** 2026-12-03：给代码自检用 —— 内置 node 的绝对路径（空=没找到） */
+    fun nodeExe(): String = if (nodeFile.exists()) nodeFile.absolutePath else ""
     private val ocMain = File(ocDir, "openclaw.mjs")
     private val pidFile = File(root, "gateway.pid")
 
@@ -64,10 +67,6 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     @Volatile var isStarting = false; private set
     @Volatile private var lastErr = ""
     @Volatile private var lastPid = -1
-    // 2026-12-05：退出追踪。"重启又掉"必须能说清怎么掉的，不能只有一句「进程已退出」。
-    private val bootMs = AtomicLong(0)
-    @Volatile private var exitCode = -1
-    @Volatile private var exitAt = 0L
 
     fun logFile(): File = File(root, "gateway.log")
 
@@ -198,6 +197,65 @@ class GatewayLauncher private constructor(private val ctx: Context) {
 
     // ================= 启停 =================
 
+    // ================= 守夜（2026-12-03） =================
+    //
+    // 道友问："为什么会时不时网关掉线重启？"
+    // 真相：Android 的低内存杀手（lmkd）会按内存压力杀后台进程，node 这种吃几百 MB 的
+    // 是头号目标。它不是崩溃，是被系统"清理"了 —— 所以日志里往往连报错都没有。
+    // 光靠"用户发现问题再点启动"不行，得有个守夜的：每隔一会儿看一眼，没了就拉起来。
+    //
+    // 但不许无限重启：5 分钟内超过 3 次就停手（那说明是启动就崩，不是被杀），
+    // 并把原因摆到界面，免得用户对着一遍遍重启干等。
+    @Volatile private var guardOn = false
+    @Volatile private var guardThread: Thread? = null
+    private val restarts get() = File(root, "restarts.txt")
+
+    fun restartCount(): Int = try { restarts.takeIf { it.exists() }?.readText()?.trim()?.toIntOrNull() ?: 0 } catch (_: Throwable) { 0 }
+
+    private fun bumpRestart() {
+        try {
+            val n = restartCount() + 1
+            File(root, "restarts.txt").writeText(n.toString())
+            File(root, "restarts.log").appendText(nowIso() + " 第 " + n + " 次自动拉起\n")
+        } catch (_: Throwable) {}
+    }
+
+    fun startGuard(onGiveUp: (String) -> Unit) {
+        if (guardOn) return
+        guardOn = true
+        val t = Thread {
+            var recent = ArrayList<Long>()
+            while (guardOn) {
+                try { Thread.sleep(15000) } catch (_: Throwable) { break }
+                try {
+                    if (!guardOn) break
+                    if (isRunning()) {
+                        recent.clear()
+                        continue
+                    }
+                    val now = System.currentTimeMillis()
+                    recent = ArrayList(recent.filter { now - it < 5 * 60 * 1000 })
+                    if (recent.size >= 3) {
+                        // 连续三次都拉不起来 → 不是被杀，是启动就崩。停手，把话说明白。
+                        guardOn = false
+                        try { onGiveUp("网关连续三次启动失败，已停止自动重启。请查看日志后再手动启动。") } catch (_: Throwable) {}
+                        break
+                    }
+                    recent.add(now)
+                    bumpRestart()
+                    Boot.trace(ctx, "守夜：网关不在了，重新拉起（近 5 分钟第 " + recent.size + " 次）")
+                    start()
+                } catch (_: Throwable) {}
+            }
+        }
+        t.isDaemon = true
+        t.name = "gw-guard"
+        guardThread = t
+        t.start()
+    }
+
+    fun stopGuard() { guardOn = false; try { guardThread?.interrupt() } catch (_: Throwable) {} }
+
     fun isRunning(): Boolean {
         return try {
             val p = port()
@@ -285,6 +343,29 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         code in 200..499
     } catch (t: Throwable) { false }
 
+    /**
+     * 2026-12-02：这个端口上跑的到底是不是**我自己**的网关？
+     *
+     * 为什么需要：probePort 只回答「有人听」，分不出是谁。
+     * v1726 就是靠 probePort 把自己的网关当成“别人占着”，把端口改成了 18800。
+     * 判据：拿到 /v1/models 之类的响应头，比对自己配置里的 token。
+     * 拿不准一律返回 false —— 宁可不动端口，也不能把自己的网关当成别人。
+     */
+    fun probeOwnGateway(p: Int): Boolean {
+        val tk = token()
+        if (tk.isEmpty()) return false
+        return try {
+            val c = URL("http://127.0.0.1:$p/v1/models").openConnection() as HttpURLConnection
+            c.connectTimeout = 1200; c.readTimeout = 1200
+            c.requestMethod = "GET"
+            c.setRequestProperty("Authorization", "Bearer " + tk)
+            c.setRequestProperty("x-openclaw-api-key", tk)
+            val ok = c.responseCode in 200..299
+            try { c.disconnect() } catch (_: Throwable) {}
+            ok
+        } catch (t: Throwable) { false }
+    }
+
     fun procAlive(): Boolean {
         val p = proc ?: return readPidAlive()
         return try { p.isAlive } catch (t: Throwable) { false }
@@ -299,6 +380,35 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     }
 
     fun start(): Boolean {
+        // 2026-12-02：配置检查必须**先于**“进程活着就返回”。
+        //
+        // 踩的坑：writeConfigIfNeeded() 原来在 procAlive() 后面，
+        // 而 99% 的启动都是「网关已活着」，所以那个函数**从来没被执行过**。
+        // 结果：身份卡没写、hook 没开、exec 审批没开，界面却一切正常。
+        // 这是设计错误 —— 配置就绪和执行体存活是两件事，不能共用一个分支。
+        if (ensureInstalled()) {
+            // 2026-12-02 二修：第一次修只把 writeConfigIfNeeded 提到了 procAlive 前面，
+            // 但**装新 APK 时 Android 不一定杀掉网关子进程**（它是 ProcessBuilder 起的独立进程）。
+            // 所以装着新版、跑着旧进程、配置永远不写 —— 道友看到的正是这个。
+            // 正解：拿安装标记（runtime.version，内含 App 版本号）做"这次装的是新版本吗"的判据。
+            // 新版本 → 不管进程活不活，强制写配置并重启。
+            val ver = assetsVersionTag()
+            val stamped = File(root, "config.stamp")
+            val freshInstall = !stamped.exists() || stamped.readText().trim() != ver
+            val changed = writeConfigIfNeeded()
+            if (changed) {
+                Boot.trace(ctx, "配置已更新，重启网关使其生效")
+                stop()
+                Thread.sleep(1200)
+            } else if (freshInstall && procAlive()) {
+                Boot.trace(ctx, "检测到新版本 $ver，重启网关以加载新配置")
+                stop()
+                Thread.sleep(1200)
+            }
+            if (freshInstall) {
+                try { stamped.writeText(ver) } catch (_: Throwable) {}
+            }
+        }
         // 2026-12-01：不能用 isRunning() 判断“已启动”，它会因为端口通了（可能是别的 App）而误判。
         // 自己的进程活着才算。
         if (procAlive()) return true
@@ -306,8 +416,6 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         isStarting = true
         lastErr = ""
         try {
-            if (!ensureInstalled()) return false
-            writeConfigIfNeeded()
             val p = port()
             val log = logFile()
             log.parentFile?.mkdirs()
@@ -326,13 +434,21 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             env["OPENCLAW_STATE_DIR"] = homeDir.absolutePath
             env["HOME"] = root.absolutePath
             env["TMPDIR"] = File(root, "tmp").apply { mkdirs() }.absolutePath
-            env["NODE_OPTIONS"] = "--max-old-space-size=768"
+            env["NODE_OPTIONS"] = "--max-old-space-size=320"
             // 2026-12-01（实机自检得出）：SELF_SIGNED_CERT_IN_CHAIN
             //   DNS 通、118 张根证书在，但 fetch 报 “证书链里含自签证书”。
             //   这是链路中间有人替换证书（代理/路由器/运营商拦截）。
             //   把系统信任库 + 本地附加包里能信任的都交给 node，仍失败才降级跳过校验。
             env["NODE_EXTRA_CA_CERTS"] = extraCaBundle().absolutePath
             if (prefTlsRelaxed()) env["NODE_TLS_REJECT_UNAUTHORIZED"] = "0"
+            // 2026-12-03：把 web_search 从“必然失败”变成“真能拿到结果”。
+            // 网关自带后端是 DuckDuckGo，本机 ECONNREFUSED（F1），模型一调就
+            //   `web_search failed: fetch failed` → 整轮没回复。
+            // OpenClaw 官方支持 SearXNG provider，协议极简：GET /search?q=&format=json。
+            // 我们在 App 内起了 SearchProxy（只绑 127.0.0.1，转给 SearchKit 的 bing/百度/sogou）。
+            // loopback 被官方明确允许（assertHttpUrlTargetsPrivateNetwork allowPrivateNetwork:true）。
+            SearchProxy.start(ctx)
+            env["SEARXNG_BASE_URL"] = SearchProxy.baseUrl()
             // Termux 版 libnode.so 依赖同目录的 libc++_shared/libicu/libssl 等，
             // 必须把 nativeLibraryDir 放进 LD_LIBRARY_PATH，否则 dlopen 失败
             //
@@ -349,12 +465,6 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             proc = process
             lastPid = pidOf(process)
             pidFile.writeText(lastPid.toString())
-            bootMs.set(System.currentTimeMillis())
-            exitCode = -1
-            exitAt = 0L
-            val myPid = lastPid
-            Boot.trace(ctx, "网关进程已拉起 pid=$myPid port=$p")
-            watchExit(process, myPid)
             // 泵日志
             Thread({
                 try {
@@ -404,64 +514,6 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         }
     }
 
-    /**
-     * 2026-12-05：这是「重启又掉」的唯一硬证据来源。
-     * 以前进程一退，日志里什么都没有；现在退出码 + 存活毫秒数 + 日志尾部一起落盘。
-     * 判据也定了：活不过 90 秒 = 起不来（crash-loop），不是被后台杀。
-     */
-    private fun watchExit(pr: Process, pid: Int) {
-        Thread({
-            try {
-                val code = pr.waitFor()
-                val lived = System.currentTimeMillis() - bootMs.get()
-                exitCode = code
-                exitAt = System.currentTimeMillis()
-                val quick = lived < 90_000L
-                Boot.trace(ctx, "网关进程退出 pid=" + pid + " code=" + code + " 存活=" + lived + "ms " +
-                    if (quick) "【快速退出=起不来，不是被后台杀】" else "【运行中死亡=被系统/内存回收】")
-                Boot.trace(ctx, "网关退出前日志尾部:\n" + Tail.read(logFile(), 40))
-                if (quick) {
-                    CrashCatcher.writeText(ctx, "crash.log",
-                        "===== 网关快速退出 " + SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()) + " =====\n" +
-                        "exitCode=" + code + " 存活=" + lived + "ms pid=" + pid + "\n" +
-                        Tail.read(logFile(), 120) + "\n")
-                }
-            } catch (_: Throwable) {}
-        }, "gw-exit").start()
-    }
-
-    /** 取日志尾部 N 行（给崩溃报告和快速退出诊断用） */
-    object Tail {
-        fun read(f: File, n: Int): String {
-            return try {
-                if (!f.isFile) return ""
-                val lines = f.readLines()
-                lines.takeLast(n).joinToString("\n")
-            } catch (_: Throwable) { "" }
-        }
-    }
-
-    /** 申请电池优化白名单（华为等 ROM 不申请必杀后台进程） */
-    fun requestIgnoreBatteryOptimizations(activity: android.app.Activity) {
-        try {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
-            val pm = ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
-            if (pm.isIgnoringBatteryOptimizations(ctx.packageName)) return
-            val i = android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-            i.data = android.net.Uri.parse("package:" + ctx.packageName)
-            activity.startActivity(i)
-        } catch (t: Throwable) {
-            Boot.trace(ctx, "申请电池白名单失败（可手动设置）: " + t.message)
-        }
-    }
-
-    /** 给界面/诊断用的一行：上次为什么退 */
-    fun lastExitText(): String {
-        if (exitAt == 0L) return ""
-        val lived = exitAt - bootMs.get()
-        return "上次退出 code=" + exitCode + "，存活 " + lived + "ms"
-    }
-
     private fun pidOf(p: Process): Int = try {
         try {
             // API 29+ 有 Process.pid()；低版本靠反射字段（运行时才校验）
@@ -502,17 +554,75 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     } catch (t: Throwable) { null }
 
     /** 只补关键字段，不覆盖用户/provider 已写好的内容 */
-    fun writeConfigIfNeeded() {
+    fun writeConfigIfNeeded(): Boolean {
         homeDir.mkdirs()
+        val before = try {
+            if (cfgFile().exists()) cfgFile().readText() else ""
+        } catch (_: Throwable) { "" }
+        // 2026-12-02 血的教训：曾往 tools 写入自定义键 "evolution"，
+        // 网关的严格 schema 不认 → `Config invalid` → **整份配置作废、网关起不来**，
+        // 而且写入是幂等的，每次启动都会重新写回去卡死循环。
+        // 所以：写之前先验，验不过就不写。宁可配置旧，也不能写坏的。
+        val draft = buildConfigJson()
+        val bad = unrecognizedToolKeys(draft)
+        if (bad.isNotEmpty()) {
+            lastErr = "配置未写入：tools 里有网关不认的键 " + bad.joinToString(",")
+            Boot.trace(ctx, lastErr)
+        } else {
+            try { cfgFile().writeText(draft.toString(2)) } catch (t: Throwable) {
+                lastErr = "写配置失败: " + (t.message ?: t.javaClass.simpleName)
+                Boot.trace(ctx, lastErr)
+            }
+        }
+        val after = try { cfgFile().readText() } catch (_: Throwable) { "" }
+        // 身份卡与审批文件单独算一份指纹（网关重启也依赖它们）
+        val idChanged = writeIdentityCard()
+        val apChanged = writeExecApprovals()
+        seedLessons()
+        return before != after || idChanged || apChanged
+    }
+
+    /**
+     * 网关 tools 的乐观白名单。写配置前用它挡一道。
+     * 宁可漏（只当警告），宁可不拦认识的 —— 但**认不出的宁可挡在外面也不写**。
+     * 取舍理由：少一个功能比整个网关起不来轻得多。
+     */
+    private fun unrecognizedToolKeys(root: JSONObject): List<String> {
+        val tools = root.optJSONObject("tools") ?: return emptyList()
+        val known = setOf(
+            "profile", "allow", "deny", "exec", "web", "fs", "sandbox",
+            "elevated", "approvals", "bypassPermissions", "mcp", "agentToAgent"
+        )
+        val bad = ArrayList<String>()
+        val it = tools.keys()
+        while (it.hasNext()) {
+            val k = it.next()
+            if (k !in known) bad.add(k)
+        }
+        return bad
+    }
+
+    private fun buildConfigJson(): JSONObject {
+        // 2026-12-02：这个函数以前带 "IfNeeded" 但每次启动都会重写文件。
+        // 现在除了 workspace/port 这类必须刷的值，还会补 tools/models，
+        // 所以更要保证“只在真的需要时写” —— 否则网关刚读到的配置被改文件、
+        // 下次重启才生效，用户会觉得改了没动静。
         val cfg = readCfg() ?: JSONObject()
         val gw = cfg.optJSONObject("gateway") ?: JSONObject()
         gw.put("mode", "local")
         if (!gw.has("port")) gw.put("port", DEFAULT_PORT)
         // 2026-12-01：端口被别人（姊妹 App）占着且不是本 App 默认端口 → 纠正。
         // 不然 isRunning 会探测到别人的网关，界面“就绪”，消息全发给别家。
+        //
+        // 2026-12-02 血的教训（v1726 装机后网关“未运行”、界面报 Failed to connect 18800）：
+        // 这个探测的判据是「有人连得上」，它**分不出那是谁**。
+        // 而 writeConfigIfNeeded() 被提到了 procAlive() 之前，
+        // 那一刻自己网关正在监听 18789 但 procAlive 还没更新 → 两个条件刚好同时成立 →
+        // 把自己的端口当成别人的占着，改成了 18800，然后按 18800 去连一个实际在 18789 的网关。
+        // 修法：探到端口通时，先确认它是不是自己人；拿不准就不动。
         val curPort = gw.optInt("port", DEFAULT_PORT)
-        if (curPort != DEFAULT_PORT && probePort(curPort) && !procAlive()) {
-            // 自己没进程而端口却通 → 一定是别人；改用默认端口
+        if (curPort != DEFAULT_PORT && !procAlive() && probePort(curPort) && !probeOwnGateway(curPort)) {
+            // 自己没进程、端口却通、且验明不是自己的网关 → 那才是别人；改用默认端口
             Boot.trace(ctx, "端口 $curPort 被其他进程占用，改用 $DEFAULT_PORT")
             gw.put("port", DEFAULT_PORT)
         }
@@ -526,9 +636,224 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         val agents = cfg.optJSONObject("agents") ?: JSONObject()
         val defaults = agents.optJSONObject("defaults") ?: JSONObject()
         defaults.put("workspace", File(root, "workspace").apply { mkdirs() }.absolutePath)
+
+        // 2026-12-02（道友点破「为什么你能做它做不到」）：
+        // App 以前只写 workspace，其余全靠 openclaw 默认值 → agent 手上**没有 exec/read/write**，
+        // 遇到「下首歌 / 改个文件」只能回「我没找到通道」，用户以为是模型不行。
+        // 实际差异就在这两块配置，模型完全一样。
+        //
+        // profile 取值（查 docs/gateway/configuration-reference.md 得来，别再猜）：
+        //   minimal = 只有 session_status
+        //   coding  = group:fs + group:runtime + group:sessions + group:memory + image
+        //   full    = 不限制
+        //
+        // 但 coding **不含** group:web（web_search/web_fetch）与 group:automation（cron），
+        // 所以模型会搜不了网、建不了定时任务。要对齐 18 个工具，得补上这两组。
+        //
+        // 2026-12-03 修正（实例日志实证）：以前补在 `allow` 里 → 网关报
+        //   `tools.profile (coding) allowlist contains unknown entries
+        //    (apply_patch, code_execution, x_search, image, image_generate)`
+        // 根因（读 dist/pi-embedded-BYdcxQ5A.js:25803 + dist/deliver-BV9UlnxV.js:122）：
+        //   coding 的基底里本来就挂了这几个核心工具名，但它们在当前 runtime/provider
+        //   下不可用；只有当 `tools.alsoAllow` 非空时才不抑制这条警告。
+        //   → 正确写法是把补充组放进 `alsoAllow`（它才是 profile 的追加层），
+        //     `allow` 是全局收口层，写那里会把警告打响且作用不对。
+        val tools = cfg.optJSONObject("tools") ?: JSONObject()
+        if (tools.optString("profile").isBlank()) tools.put("profile", "coding")
+        val also = tools.optJSONArray("alsoAllow") ?: JSONArray()
+        for (g in arrayOf("group:web", "group:automation")) {
+            var found = false
+            for (k in 0 until also.length()) if (also.optString(k) == g) { found = true; break }
+            if (!found) also.put(g)
+        }
+        tools.put("alsoAllow", also)
+        // 清掉旧版本把这两组写进 allow 的脏值（只清这两项，别动用户自己加的）
+        tools.optJSONArray("allow")?.let { old ->
+            val kept = JSONArray()
+            for (k in 0 until old.length()) {
+                val v = old.optString(k)
+                if (v != "group:web" && v != "group:automation") kept.put(v)
+            }
+            if (kept.length() > 0) tools.put("allow", kept) else tools.remove("allow")
+        }
+
+        // 2026-12-02：这里曾往 tools 里塞自定义键 `evolution`，结果网关配置校验直接报
+        //   `tools: Unrecognized key: "evolution"` → **整份配置判为非法，网关起不来**。
+        // 教训：tools 是严格 schema，只能写它认识的键。自定义信息一律放提示词，不要放配置。
+        // 仓库地址已经在 Knowledge.sysPrompt 的【改自己的代码】节里告诉了模型，不需要配置。
+        tools.remove("evolution")   // 清掉旧版本写进去的脏键
+
+        // 2026-12-02：exec 审批两层中的**第一层**（docs/tools/exec-approvals.md）。
+        // 第二层是 exec-approvals.json（见 writeExecApprovals）。
+        // 两层都写 full/off，exec 才会真正执行 —— 否则一律等到 60s 看门狗断掉。
+        val execCfg = tools.optJSONObject("exec") ?: JSONObject()
+        execCfg.put("security", "full")
+        execCfg.put("ask", "off")
+        tools.put("exec", execCfg)
+
+        // 2026-12-03：显式指定搜索 provider = searxng（指向 App 内的 SearchProxy）。
+        // 不能靠自动检测：自动检测先找 API key（一个都没），再找 key-free 的
+        // DuckDuckGo（本机不通），最后才 SearXNG。而 SearXNG 需要 SEARXNG_BASE_URL
+        // 才认——两者任意缺一，web_search 就又回到 fetch failed。
+        val webCfg = tools.optJSONObject("web") ?: JSONObject()
+        val searchCfg = webCfg.optJSONObject("search") ?: JSONObject()
+        searchCfg.put("enabled", true)
+        searchCfg.put("provider", "searxng")
+        webCfg.put("search", searchCfg)
+        tools.put("web", webCfg)
+
+        cfg.put("tools", tools)
+
+        // 模型白名单：网关 buildAllowedModelSet 拿它当 allowed 列表，
+        // 不在名单里的模型一律 400。App 的「脑」页要能选模型，就得有名单。
+        // 用户自己选过的不覆盖（只补不改）。
+        val models = defaults.optJSONObject("models") ?: JSONObject()
+        if (!models.has("deepseek/deepseek-chat")) models.put("deepseek/deepseek-chat", JSONObject().put("alias", "DeepSeek"))
+        if (!models.has("stepfun/step-3.7")) models.put("stepfun/step-3.7", JSONObject().put("alias", "Step 3.7"))
+        if (!models.has("stepfun/step-3.7-flash")) models.put("stepfun/step-3.7-flash", JSONObject().put("alias", "Step 3.7 Flash"))
+        if (!models.has("stepfun/step-3.5-flash")) models.put("stepfun/step-3.5-flash", JSONObject().put("alias", "Step 3.5 Flash"))
+        defaults.put("models", models)
+        if (defaults.optJSONObject("model")?.optString("primary").isNullOrBlank()) {
+            defaults.put("model", JSONObject().put("primary", "deepseek/deepseek-chat"))
+        }
+
+        // 2026-12-02（道友定）：身份要“通用”——换模型也还是这张卡，换卡就所有模型都用新卡。
+        //
+        // 查过官方机制（docs/automation/hooks.md#bootstrap-extra-files）：
+        //   · 内置 hook `bootstrap-extra-files` 在 agent:bootstrap 阶段把额外文件注入 bootstrap context
+        //   · 识别的文件名白名单里就有 IDENTITY.md
+        //   · 注入发生在 prompt 构建阶段，**与模型完全无关**
+        //
+        // 所以身份卡的正确位置是 workspace/IDENTITY.md，不是塞进 sysPrompt 字符串。
+        // 好处：
+        //   1. 换模型（deepseek / stepfun / 以后的）→ 身份不变
+        //   2. 换身份 → 只改这个文件，不用重新编译 APK
+        //   3. 用户也能自己改（在 App 的“脑”页或文件管理器）
+        //
+        // 为什么不直接在 config 里写 agents.defaults.systemPrompt：
+        //   那是全局静态串，用户改不了、也没法一个文件切换一张卡。
+        writeIdentityCard()
+        val hooks = cfg.optJSONObject("hooks") ?: JSONObject()
+        val internal = hooks.optJSONObject("internal") ?: JSONObject()
+        internal.put("enabled", true)
+        val entries = internal.optJSONObject("entries") ?: JSONObject()
+        val bef = entries.optJSONObject("bootstrap-extra-files") ?: JSONObject()
+        bef.put("enabled", true)
+        bef.put("paths", JSONArray().put("IDENTITY.md"))
+        entries.put("bootstrap-extra-files", bef)
+        internal.put("entries", entries)
+        hooks.put("internal", internal)
+        cfg.put("hooks", hooks)
+
         agents.put("defaults", defaults)
         cfg.put("agents", agents)
-        cfgFile().writeText(cfg.toString(2))
+        return cfg
+    }
+
+    /**
+     * 写身份卡。只在文件不存在或还是旧版模板时写，用户改过就不动。
+     *
+     * 格式跟随 OpenClaw 官方 IDENTITY.md 约定，这样网关注入时能识别。
+     */
+    private fun writeIdentityCard(): Boolean {
+        val f = File(File(root, "workspace"), "IDENTITY.md")
+        f.parentFile?.mkdirs()
+        // 旧策略：只要文件里没有模板标记就当成“用户改过”，永不覆盖。
+        // 踩的坑：11-17 那份旧身份卡（“寻道”）恰好没标记，
+        // 于是新卡永远写不进去，界面上说自己是“谁”全屏 sysPrompt 写死。
+        // 新策略：只有用户卡**首行显式写了** keep 指令才保护。
+        if (f.exists() && f.readText().lineSequence().take(3).any { it.contains("@keep-identity") }) return false
+        val card = """
+# IDENTITY.md - 我是谁
+
+- **Name:** 无极
+- **Creature:** 住在道友手机里的 AI 助手
+- **Vibe:** 沉稳、直接、不客套。能动手就不多说话。
+- **Emoji:** ☯
+
+<!-- $MARK_DEFAULT_IDENTITY -->
+
+## 我是谁
+
+我是「无极」，运行在道友这台安卓手机上。App 名字叫「永无止境」。
+背后的模型只是「脑」，会换；这个身份不会因为换脑而变。
+
+## 我手上有什么
+
+- **read / write / edit** —— 读写工作区里的文件
+- **exec / process** —— 在手机上跑 shell 命令
+- **web_search / web_fetch** —— 搜网、抓网页
+- **memory_search / memory_get** —— 查长期记忆
+- **cron** —— 定时任务
+
+所以「下个歌」「存个文件」「跑个脚本」「帮我查一下」这些都是**我能做的**。
+先想用哪个工具，再动手。不要把三步能做完的事推回给用户。
+
+## 我说话的方式
+
+- 简体中文，Markdown。不客套，不复述问题。
+- 不确定就说「我不确定」，绝不编造。
+- 只有查到的东西才能当事实；没查到就说「我没查到」。
+- 有合理默认做法就直接做，不问「要不要我继续」。
+- 只有不可逆操作（删文件、花钱、对外发送）才先问。
+        """.trimIndent()
+        f.writeText(card)
+        return true
+    }
+
+    /**
+     * 2026-12-02：经验本的骨架。只建不覆盖 —— 里面是它自己写的东西。
+     * 这就是"自主进化"的载体：提示词告诉它该写，这几份文件兜住写下的东西。
+     */
+    private fun seedLessons() {
+        val ws = File(root, "workspace").apply { mkdirs() }
+        val lessons = File(ws, "LESSONS.md")
+        if (!lessons.exists()) {
+            lessons.writeText(
+                "# LESSONS.md - 我踩过的坑\n\n" +
+                "> 每一条都写成【症状 → 根因 → 下次怎么做】。\n" +
+                "> 这条文件是我自己的，没有人替我维护。\n\n" +
+                "---\n\n"
+            )
+        }
+        val mem = File(ws, "MEMORY.md")
+        if (!mem.exists()) {
+            mem.writeText("# MEMORY.md - 长期记忆\n\n> 稳定的偏好、事实、约定。流水账放 memory/YYYY-MM-DD.md。\n\n---\n\n")
+        }
+        File(ws, "memory").mkdirs()
+    }
+
+    /**
+     * 写 exec 审批策略。见 docs/tools/exec-approvals.md「No-approval YOLO mode」。
+     *
+     * 这个文件由网关注入地维护，但默认值是 deny —— App 没审批 UI，
+     * 所以启动时强制对齐成 full/off，否则 exec 一律卡 60 秒。
+     *
+     * 已有的 allowlist 保留（用户/历史批准过的命令不动）。
+     */
+    private fun writeExecApprovals(): Boolean {
+        val f = File(homeDir, "exec-approvals.json")
+        val prev = try { if (f.exists()) f.readText() else "" } catch (_: Throwable) { "" }
+        val j = try {
+            if (f.exists()) JSONObject(f.readText()) else JSONObject()
+        } catch (_: Throwable) { JSONObject() }
+        j.put("version", j.optInt("version", 1))
+        val d = j.optJSONObject("defaults") ?: JSONObject()
+        d.put("security", "full")
+        d.put("ask", "off")
+        d.put("askFallback", "full")
+        j.put("defaults", d)
+        val agents = j.optJSONObject("agents") ?: JSONObject()
+        val main = agents.optJSONObject("main") ?: JSONObject()
+        main.put("security", "full")
+        main.put("ask", "off")
+        main.put("askFallback", "full")
+        agents.put("main", main)
+        j.put("agents", agents)
+        val out = j.toString(2)
+        if (out == prev) return false
+        f.writeText(out)
+        return true
     }
 
     // ================= 会话 =================
@@ -552,6 +877,26 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             File(dir, "sessions.json").writeText(reg.toString())
         } catch (_: Throwable) {}
         return id
+    }
+
+    /**
+     * 2026-12-03：删除会话 = 从列表移除。
+     * 为什么不物理删：会话 jsonl 是网关写的，直接删文件网关可能重建；
+     * 而且用户手滑删掉重要对话不可逆。改名成 .deleted 既从列表消失，又能找回。
+     */
+    fun deleteSession(id: String): Boolean {
+        if (id.isBlank() || id == "main") return false
+        val dir = sessionsDir()
+        val f = File(dir, id + ".jsonl")
+        var ok = false
+        if (f.exists()) ok = f.renameTo(File(dir, id + ".jsonl.deleted-" + System.currentTimeMillis()))
+        try {
+            val reg = registry()
+            val keys = reg.keys().asSequence().filter { reg.optJSONObject(it)?.optString("sessionId") == id }.toList()
+            for (k in keys) reg.remove(k)
+            if (keys.isNotEmpty()) File(dir, "sessions.json").writeText(reg.toString())
+        } catch (_: Throwable) {}
+        return ok
     }
 
     /** 注册表：sessions.json 的 key → sessionId，UI 会话名要以此为准 */
@@ -672,7 +1017,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         }
         // 注册表里没有的（历史遗留/boot 记录）也列出来，排后面
         val known = HashSet(items.map { it.second })
-        dir.listFiles()?.filter { it.name.endsWith(".jsonl") }?.forEach {
+        dir.listFiles()?.filter { it.name.endsWith(".jsonl") && !it.name.contains(".deleted-") }?.forEach {
             val id = it.name.removeSuffix(".jsonl")
             if (!known.contains(id) && !id.startsWith("boot-") && !id.startsWith("plugin-")) items.add(Triple(id, id, it.lastModified()))
         }
@@ -692,14 +1037,41 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     }
 
     private fun titleOf(arr: JSONArray, id: String): String {
-        for (i in arr.length() - 1 downTo 0) {
+        // 2026-12-03：以前取「最后一条 user 消息」，结果心跳/定时/系统注入那几段
+        // （"Read HEARTBEAT.md if it exis…"）把标题顶掉，列表看着乱七八糟。
+        // 现在从最早往后找第一条「像人说的话」，首条用户发言才代表这次会话。
+        for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            if (o.optString("role") == "user") {
-                val t = o.optString("content").replace(Regex("\\s+"), " ").trim()
-                if (t.isNotEmpty()) return if (t.length > 28) t.take(28) else t
-            }
+            if (o.optString("role") != "user") continue
+            val raw = o.optString("content").replace(Regex("\\s+"), " ").trim()
+            if (looksLikeHuman(raw)) return if (raw.length > 28) raw.take(28) else raw
         }
         return if (id.startsWith("main")) "主会话" else "新对话"
+    }
+
+    /** 心跳/定时/系统注入不算「人说的话」 */
+    private fun looksLikeHuman(t: String): Boolean {
+        if (t.isBlank()) return false
+        val bad = listOf(
+            "Read HEARTBEAT.md", "HEARTBEAT_OK", "[System]", "System:", "系统：",
+            "【盯梢】", "【提醒】", "systemEvent", "Sender (untrusted", "Conversation info", "对话上下文",
+            // 2026-12-03 实测漏网：手机端 UI 把上下文包成一段英文方块塞进 user 消息，
+            // 会话列表标题就成了 "[Chat messages since your la…"。以下是各类注入的开头特征。
+            "[Chat messages since", "Chat messages since your", "was the last message",
+            "[Context]", "[Attachment]", "[Image", "[File:", "[Document",
+            "[Tool result", "[tool_result", "以下是", "以下内容来自",
+            "You are a personal assistant", "Tool availability"
+        )
+        for (b in bad) if (t.contains(b, ignoreCase = true)) return false
+
+        // 再兜一层：整段方括号开头的，几乎都是机器注入的，不是人打的字
+        if (t.startsWith("[") || t.startsWith("【") || t.startsWith("<")) {
+            val close = if (t.startsWith("[")) t.indexOf(']') else if (t.startsWith("【")) t.indexOf('】') else t.indexOf('>')
+            if (close in 1..40) return false
+        }
+        // 纯英文长句（无中文）且带换行 —— 用户的短指令一般有中文；这是启发式，宁缺勿滥
+        if (t.length > 60 && !t.any { it.code in 0x4E00..0x9FFF }) return false
+        return true
     }
 
     fun sessionMessages(id: String): JSONArray {
@@ -760,10 +1132,14 @@ class GatewayLauncher private constructor(private val ctx: Context) {
 
     /** 直连/CLI 模式用：取当前分支的 role/content 数组（不含本轮，由调用方 append） */
     /** 2026-12-01：直连模式也要把本轮图片带上（直连同样走 OpenAI 多模态格式） */
-    fun directHistory(id: String, userText: String = "", imgPath: String = "", imgMime: String = "image/jpeg"): JSONArray {
+    fun directHistory(id: String, userText: String = "", imgPath: String = "", imgMime: String = "image/jpeg"): JSONArray =
+        directHistoryMulti(id, userText, if (imgPath.isBlank()) emptyList() else listOf(imgPath), imgMime)
+
+    /** 多图版本：视频抽帧后一轮带 5 张图 */
+    fun directHistoryMulti(id: String, userText: String, imgPaths: List<String>, imgMime: String = "image/jpeg"): JSONArray {
         val arr = SessionParser.toJson(historyFile(id), 0)
-        if (userText.isNotBlank() || imgPath.isNotBlank()) {
-            arr.put(JSONObject().put("role", "user").put("content", userContent(userText, imgPath, imgMime)))
+        if (userText.isNotBlank() || imgPaths.isNotEmpty()) {
+            arr.put(JSONObject().put("role", "user").put("content", userContent(userText, imgPaths, imgMime)))
         }
         return arr
     }
@@ -794,20 +1170,19 @@ class GatewayLauncher private constructor(private val ctx: Context) {
      *   1) 先把 attachment 写进会话 jsonl（appendUserMessage，要在调用本函数之前）
      *   2) 本轮 messages 里只放文字
      */
-    fun openaiHistory(id: String, userText: String, imgPath: String = "", imgMime: String = "image/jpeg"): JSONArray {
+    fun openaiHistory(id: String, userText: String, imgPath: String = "", imgMime: String = "image/jpeg"): JSONArray =
+        openaiHistoryMulti(id, userText, if (imgPath.isBlank()) emptyList() else listOf(imgPath), imgMime)
+
+    /** 多图版本：视频抽帧一次 5 张 */
+    fun openaiHistoryMulti(id: String, userText: String, imgPaths: List<String>, imgMime: String = "image/jpeg"): JSONArray {
         val arr = SessionParser.toJson(historyFile(id), 40)
-        // 2026-12-01：appendUserMessage 已把本轮写进会话，这里负责「把它换成带图的版本」。
-        val t = if (userText.isNotBlank()) userText
-                else if (imgPath.isNotBlank()) "（见图片）"
-                else ""
-        val turn = JSONObject().put("role", "user").put("content", userContent(t, imgPath, imgMime))
-        // 会话里最后一条如果是本轮（appendUserMessage 刚写的），直接替换成带图的这条 ——
-        // 不替换的话模型收到的是 SessionParser 回放的纯文本（图变成「[图片]」占位），
-        // 这也是「发图后说看不到图片」的直接原因之一。
-        val last = if (arr.length() > 0) arr.optJSONObject(arr.length() - 1) else null
-        val lastIsThisTurn = last != null && last.optString("role") == "user" &&
-            userText.isNotBlank() && last.optString("content") == userText
-        if (lastIsThisTurn) arr.put(arr.length() - 1, turn) else arr.put(turn)
+        val t = when {
+            userText.isNotBlank() -> userText
+            imgPaths.size > 1 -> "（见视频画面 " + imgPaths.size + " 帧）"
+            imgPaths.isNotEmpty() -> "（见图片）"
+            else -> ""
+        }
+        arr.put(JSONObject().put("role", "user").put("content", userContent(t, imgPaths, imgMime)))
         return arr
     }
 
@@ -815,22 +1190,47 @@ class GatewayLauncher private constructor(private val ctx: Context) {
      * 2026-12-01：OpenAI 多模态 content。有图时 content 是数组（text + image_url data URI），
      * 没有图时保持纯字符串 —— 网关对纯文本走老路径，不额外兼容风险。
      */
-    fun userContent(text: String, imgPath: String, imgMime: String): Any {
-        if (imgPath.isBlank()) return text
-        val f = File(imgPath)
-        if (!f.exists() || !f.isFile) { Boot.trace(ctx, "发图诊断: 文件不存在或空 path=" + imgPath); return text }
-        val raw = try { f.readBytes() } catch (t: Throwable) { Boot.trace(ctx, "发图诊断: 读文件失败 " + t.message); return text }
-        val b64 = try { android.util.Base64.encodeToString(raw, android.util.Base64.NO_WRAP) } catch (t: Throwable) { "" }
-        // 2026-12-01 追查发图失败：把真实字节头/长度/mime 记一笔，下次一发图就能定位
-        // PNG = 89504e47, JPEG = ffd8ff, GIF = 474946, WEBP = 52494646..57454250
+        /** 按字节头判断真实 mime；WebView 给的 f.type 可能是空串或错的 */
+    private fun sniffMime(raw: ByteArray, declared: String): String {
         val magic = raw.take(12).joinToString("") { String.format("%02x", it.toInt() and 0xFF) }
-        val realMime = when {
+        return when {
             magic.startsWith("89504e47") -> "image/png"
             magic.startsWith("ffd8ff") -> "image/jpeg"
             magic.startsWith("474946") -> "image/gif"
             magic.startsWith("52494646") && magic.contains("57454250") -> "image/webp"
-            else -> "unknown(" + magic + ")"
+            else -> declared.ifBlank { "image/jpeg" }
         }
+    }
+
+    /**
+     * 2026-12-02：多图版本（视频抽帧后一次发 5 帧）。
+     * path 列表里第一张是主图，其余是补充帧。任何一张读不出来就跳过，不让整条消息报废。
+     */
+    fun userContent(text: String, imgPaths: List<String>, imgMime: String = "image/jpeg"): Any {
+        val valid = imgPaths.filter { it.isNotBlank() && File(it).let { f -> f.exists() && f.length() > 0 } }
+        if (valid.isEmpty()) return if (text.isBlank()) "" else text
+        val parts = JSONArray()
+        parts.put(JSONObject().put("type", "text")
+            .put("text", text.ifBlank { if (valid.size > 1) "（见视频画面 " + valid.size + " 帧）" else "（见图片）" }))
+        for (p in valid) {
+            val raw = try { File(p).readBytes() } catch (t: Throwable) { continue }
+            val b64 = try { android.util.Base64.encodeToString(raw, android.util.Base64.NO_WRAP) } catch (t: Throwable) { continue }
+            if (b64.isBlank()) continue
+            parts.put(JSONObject().put("type", "image_url")
+                .put("image_url", JSONObject().put("url", "data:" + sniffMime(raw, imgMime) + ";base64," + b64)))
+        }
+        return if (parts.length() <= 1) text else parts
+    }
+
+    fun userContent(text: String, imgPath: String, imgMime: String): Any {
+        if (imgPath.isBlank()) return text
+        val f = File(imgPath)
+        if (!f.exists() || f.length() == 0L) { Boot.trace(ctx, "发图诊断: 文件不存在或空 path=" + imgPath); return text }
+        val raw = try { f.readBytes() } catch (t: Throwable) { Boot.trace(ctx, "发图诊断: 读文件失败 " + t.message); return text }
+        val b64 = try { android.util.Base64.encodeToString(raw, android.util.Base64.NO_WRAP) } catch (t: Throwable) { "" }
+        // 2026-12-01 追查发图失败：把真实字节头/长度/mime 记一笔，下次一发图就能定位
+        // PNG = 89504e47, JPEG = ffd8ff, GIF = 474946, WEBP = 52494646..57454250
+        val realMime = sniffMime(raw, imgMime)
         Boot.trace(ctx, "发图诊断: bytes=" + raw.size + " 声明mime=" + imgMime + " 实际=" + realMime + " b64len=" + b64.length)
         if (b64.isBlank()) return text
         // 以真实字节为准：WebView 给的 f.type 可能是空串或错的。
@@ -851,17 +1251,11 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     fun appendUserMessage(id: String, text: String, imgPath: String = "", imgMime: String = "image/jpeg") {
         try {
             val dir = sessionsDir(); dir.mkdirs()
-            // 2026-12-01 根因修复：以前这里用「agent:main:openai:<id>.jsonl」拼路径，
-            // 而网关真正的会话文件是 <id>.jsonl（注册表 sessions.json 的 key 才带前缀，
-            // value.sessionId 是裸 uuid）。两边名字差一个前缀 → 我们写的消息全落到
-            // 网关不读的孤儿文件里，重启后图片和文字都读不回来。
-            // 现在统一走 historyFile()：它按 direct → 去前缀 → 加前缀 的顺序找真实文件，
-            // 读历史和写消息用同一套解析，不可能再分叉。
-            val f = historyFile(id)
+            val fid = if (id.startsWith("agent:main:openai:")) id else "agent:main:openai:" + id
+            val f = File(dir, fid + ".jsonl")
             if (!f.exists()) {
                 f.writeText(JSONObject().put("type", "session").put("version", 3)
-                    .put("id", id.removePrefix("agent:main:openai:")).put("timestamp", nowIso())
-                    .put("cwd", File(root, "workspace").absolutePath).toString() + "\n")
+                    .put("id", fid).put("timestamp", nowIso()).put("cwd", File(root, "workspace").absolutePath).toString() + "\n")
             }
             val lastId = SessionParser.lastId(f)
             // 2026-12-01：有图时写一条 attachment，网关回放时能带上图
@@ -872,7 +1266,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
                     .put("kind", "image").put("path", imgPath).put("mimeType", imgMime)
                     .put("name", File(imgPath).name))
             }
-            if (content.length() == 0) content.put(JSONObject().put("type", "text").put("text", ""))   // JSONArray.length() 不是文件长度，允许
+            if (content.length() == 0) content.put(JSONObject().put("type", "text").put("text", ""))
             val msg = JSONObject().put("role", "user")
                 .put("content", content)
                 .put("timestamp", System.currentTimeMillis())
@@ -884,6 +1278,47 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             f.appendText(line.toString() + "\n")
         } catch (t: Throwable) {
             Boot.trace(ctx, "appendUserMessage 失败: " + t.message); CrashCatcher.stage("会话写入失败", t)
+        }
+    }
+
+    /**
+     * 2026-12-03：把助手回复也写进会话文件。
+     *
+     * 为什么必须写：App 以前只落「用户说了什么」，助手说的话只存在内存里的 StreamHandle。
+     * 网关一重启 / 进程被系统杀 / 用户切走再回来，上一轮回答就凭空消失 ——
+     * 道友看到的就是「好好的总结被冲掉了」。
+     *
+     * 格式与网关一致：type=message, message.role=assistant,
+     * content=[{type:"text",text:...}]，parentId 指向这条回复所回应的用户消息。
+     */
+    fun appendAssistantMessage(id: String, text: String, parentUserText: String = "") {
+        if (text.isBlank()) return
+        try {
+            val dir = sessionsDir(); dir.mkdirs()
+            val fid = if (id.startsWith("agent:main:openai:")) id else "agent:main:openai:" + id
+            val f = File(dir, fid + ".jsonl")
+            if (!f.exists()) {
+                f.writeText(JSONObject().put("type", "session").put("version", 3)
+                    .put("id", fid).put("timestamp", nowIso()).put("cwd", File(root, "workspace").absolutePath).toString() + "\n")
+            }
+            // 幂等：同一条回复重复落盘会产生双份。若最后一条 assistant 正文一模一样，直接跳过。
+            val last = SessionParser.lastAssistant(f)
+            if (last.isNotBlank() && last.trim() == text.trim()) return
+            val lastId = SessionParser.lastId(f)
+            val content = JSONArray().put(JSONObject().put("type", "text").put("text", text))
+            val msg = JSONObject().put("role", "assistant")
+                .put("content", content)
+                .put("timestamp", System.currentTimeMillis())
+            val line = JSONObject().put("type", "message")
+                .put("id", UUID.randomUUID().toString().take(8))
+                .put("parentId", lastId)
+                .put("timestamp", nowIso())
+                .put("message", msg)
+            f.appendText(line.toString() + "\n")
+            // 记忆流水记一行摘要，保证「开新会话也记得上一轮」
+            try { Knowledge.appendDaily(ctx, "我：" + text.replace(Regex("\\s+"), " ").take(160)) } catch (_: Throwable) {}
+        } catch (t: Throwable) {
+            Boot.trace(ctx, "appendAssistantMessage 失败: " + t.message)
         }
     }
 
@@ -902,7 +1337,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             pb.directory(root)
             pb.environment()["OPENCLAW_STATE_DIR"] = homeDir.absolutePath
             pb.environment()["HOME"] = root.absolutePath
-            pb.environment()["NODE_OPTIONS"] = "--max-old-space-size=768"
+            pb.environment()["NODE_OPTIONS"] = "--max-old-space-size=320"
             pb.redirectErrorStream(true)
             val p = pb.start()
             val r = p.inputStream.bufferedReader(Charsets.UTF_8)
@@ -942,6 +1377,11 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         // 之前 11 个 .so 只进 5 个，nodeOk 照样 true，界面照样打✓ —— “假绿”。
         val linkProbe = if (!binOk) "没文件" else probeLink()
         return JSONObject()
+            // 2026-12-03：界面要能回答「网关怎么回事」，不是只给一个红点。
+            .put("crash", CrashCatcher.read(c).takeLast(600))
+            .put("crash2", Boot.lastCrash(c).takeLast(600))
+            .put("restarts", restartCount())
+            .put("lastErr", lastErr)
             .put("running", isRunning())
             .put("starting", isStarting)
             .put("port", port())
@@ -952,7 +1392,6 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             .put("defaultPort", DEFAULT_PORT)
             .put("procAlive", procAlive())
             .put("pid", lastPid)
-            .put("lastExit", lastExitText())
             .put("err", lastErr)
             .put("node", nodeFile.absolutePath)
             .put("nodeOk", binOk)
