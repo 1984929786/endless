@@ -450,6 +450,8 @@ jobs:
           # 这两块是本轮改动核心，编译不过就没意义，先卡死语法/结构。
           node ../tools/check_release_rules.js app/src/main/java/com/xundao/yongwuzhijing/GatewayLauncher.kt
           node ../tools/kt_syntax_check.js app/src/main/java/com/xundao/yongwuzhijing
+          # UI 前端也卡一道：app.js 语法错会让整个界面白屏，而 CI 里看不出原因
+          node ../tools/ui_js_check.js app/src/main/assets/ui
           # 本地无 Kotlin 编译器，这两道门能把「丢括号/改重了/重复函数」在推送前干掉
           # 【2026-11-22】必须先确保签名文件存在，否则产出无证书包，手机装不上。
           # working-directory 已经是 app/ 模块目录，keystore 就在当前目录。
