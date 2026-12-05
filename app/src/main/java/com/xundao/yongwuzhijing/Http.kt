@@ -297,6 +297,13 @@ object GatewayClient {
         headers["Content-Type"] = "application/json"
         headers["Authorization"] = "Bearer " + token
         headers["x-openclaw-api-key"] = token
+        // 2026-12-05 根治「每发一句就新开一个会话」（铁证来自实机截图）：
+        // 网关 /v1/chat/completions 是**无状态接口**，读源码 dist/gateway-cli-*.js
+        //   resolveSessionKey(): 先看 x-openclaw-session-key；没有就 `${prefix}:${randomUUID()}`
+        // → 旧代码只发了 model/stream/messages，**从没带会话键**，网关就每条消息造一个
+        //   一次性会话（截图里 bb3228e7…、8ab7eddf… 就是它造的）。
+        // 现在：把 App 自己的会话 id 作为 session-key 带上，网关就会写回**同一个**文件。
+        if (h.sessionId.isNotBlank()) headers["x-openclaw-session-key"] = h.sessionId
         if (model.isNotBlank()) headers["x-openclaw-model"] = model
         val body = JSONObject()
             .put("model", "openclaw/default")

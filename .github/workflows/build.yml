@@ -124,6 +124,8 @@ jobs:
           node ci/test_forked_chain.js
           # 2026-12-05 会话 id 两套格式打架 → 「每交互一次就新开会话」。
           node ci/test_session_id_format.js
+          # 2026-12-05 网关无状态接口必须带 x-openclaw-session-key，否则每条消息造一次性会话。
+          node ci/test_session_key_header.js
           # 资源：图标别名 / 壁纸 / UI 每个按钮在原生侧有实现
           node ci/check_res.js app/src/main
           # UI：JS 语法 + 跨模块导出引用
