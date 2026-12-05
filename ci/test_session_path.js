@@ -23,33 +23,47 @@ function ok(name, cond, d) {
   else { fail++; console.log('FAIL ' + name + (d ? '  → ' + d : '')); }
 }
 
-// 抽出写入侧的归一化表达式
-const writeFid = /val fid = if \(id\.startsWith\("agent:main:openai:"\)\) id else "agent:main:openai:" \+ id/;
-ok('appendUserMessage 有归一化（带前缀就不重复加）', writeFid.test(s));
-ok('appendAssistantMessage 用同一规则', (s.match(/val fid = if \(id\.startsWith\("agent:main:openai:"\)\) id else/g) || []).length >= 2,
-  'count=' + (s.match(/val fid = if \(id\.startsWith\("agent:main:openai:"\)\) id else/g) || []).length);
+// 2026-12-05 二次修复后的不变式：
+// 网关 validateSessionId 只收 /^[a-z0-9][a-z0-9._-]{0,127}$/i —— **冒号非法**。
+// 所以：会话号（注册表 key / 请求头）可带 agent: 前缀；但**文件名/sessionId 必须是裸 UUID**。
+ok('写侧统一走 fileFor() 拿文件（不再拿带前缀 id 拼文件名）',
+  (s.match(/val f = fileFor\(id\)/g) || []).length >= 2,
+  'count=' + (s.match(/val f = fileFor\(id\)/g) || []).length);
+ok('没有再用 fid + ".jsonl" 拼文件', !/val fid = if \(id\.startsWith/.test(s));
+ok('有 bareId() 剥掉前缀并去掉非法字符', /fun bareId\(id: String\): String/.test(s) && /replace\(Regex\("\[\^A-Za-z0-9\._-\]"\)/.test(s));
+ok('有 fileFor() 优先读注册表 sessionFile', /fun fileFor\(id: String\): File/.test(s) && /optString\("sessionFile"\)/.test(s));
 
-// historyFile 必须能命中带前缀的文件
+// createSession 必须：key 带前缀（会话名），sessionId/sessionFile 用裸 UUID
+const cb = s.match(/fun createSession\(\): String \{[\s\S]*?\n    \}/);
+ok('找得到 createSession', !!cb);
+const cs = cb ? cb[0] : '';
+ok('createSession 的 key 带 agent:main:openai: 前缀', /val key = newSessionId\(\)/.test(cs));
+ok('createSession 另生成裸 UUID 作 sessionId', /val sid = UUID\.randomUUID\(\)\.toString\(\)/.test(cs));
+ok('createSession 文件名用裸 UUID', /File\(dir, sid \+ "\.jsonl"\)/.test(cs));
+ok('createSession 注册表里写 sessionFile', /put\("sessionFile", f\.absolutePath\)/.test(cs));
+ok('createSession 不再把带前缀的 key 当 sessionId', !/put\("sessionId", id\)/.test(cs));
+
+// 行为不变式：任何会话号 → 文件名 stem 都不能含冒号
+function stemOf(id) {
+  const s = id.replace(/^agent:main:openai:/, '').replace(/[^A-Za-z0-9._-]/g, '_');
+  const lead = s.replace(/^[_.\-]+/, '');
+  return lead || 'need-fallback';
+}
+const SAFE = /^[a-z0-9][a-z0-9._-]{0,127}$/i;
+const UUID = 'a1b2c3d4-0000-1111-2222-333344445555';
+['main', UUID, 'agent:main:openai:' + UUID, 'agent:main:openai:怪字符'].forEach(id => {
+  ok('文件名 stem 合法 id=' + JSON.stringify(id.slice(0, 26)), SAFE.test(stemOf(id)), 'stem=' + stemOf(id));
+});
+
+// historyFile 仍要能命中三种历史命名
 const hf = s.match(/fun historyFile\(id: String\): File \{[\s\S]*?\n    \}/);
 ok('找得到 historyFile', !!hf);
 const b = hf ? hf[0] : '';
-ok('historyFile 会剥掉 agent:main:openai: 前缀找短名文件', /removePrefix\("agent:main:openai:"\)/.test(b));
+ok('historyFile 优先用 fileFor（注册表权威位置）', /fileFor\(id\)/.test(b));
+ok('historyFile 仍会剥前缀找短名文件', /removePrefix\("agent:main:openai:"\)/.test(b));
 ok('historyFile 也会拼回带前缀的名字找', /"agent:main:openai:" \+ short/.test(b));
 
-// 关键不变式：对四种 id 形态，写侧 fid 与读侧最终文件名必须一致
-function writeName(id) { return (id.startsWith('agent:main:openai:') ? id : 'agent:main:openai:' + id) + '.jsonl'; }
-const UUID = 'a1b2c3d4-0000-1111-2222-333344445555';
-function readCandidates(id) {
-  const short = id.replace(/^agent:main:openai:/, '');
-  return [id + '.jsonl', short + '.jsonl', 'agent:main:openai:' + short + '.jsonl'];
-}
-['main', UUID, 'agent:main:openai:' + UUID, 's' + UUID].forEach(id => {
-  const w = writeName(id);
-  const r = readCandidates(id);
-  ok('id=' + JSON.stringify(id.slice(0, 28)) + ' 写入与读取能对上', r.includes(w), 'write=' + w + ' read=' + JSON.stringify(r));
-});
-
-// 额外：sendAsync 在 sessionId 空时会调 newSessionId()，必须带前缀，否则写读虽然仍一致但会与网关命名不符
+// 额外：sendAsync 在 sessionId 空时会调 newSessionId()，会话号仍带前缀（只作会话名）
 ok('newSessionId 带 agent:main:openai: 前缀', /fun newSessionId\(\): String = "agent:main:openai:" \+ UUID/.test(s));
 
 // 2026-12-05 真凶：节点 id 必须与网关一致（完整 UUID）。

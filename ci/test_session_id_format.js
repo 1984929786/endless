@@ -40,13 +40,17 @@ function body(src, sig) {
 const sGl = strip(gl), sNb = strip(nb);
 const cs = body(sGl, 'fun createSession()');
 ok('A createSession 存在', !!cs);
-ok('A id 带 agent:main:openai: 前缀', /val id\s*=\s*"agent:main:openai:"\s*\+/.test(cs), cs.slice(0, 200));
-ok('A 不再返回裸 UUID', !/return short\b/.test(cs), '仍在 return 裸 UUID');
+// 2026-12-05 二次修复后：key 带前缀（会话名），sessionId/文件名用裸 UUID。
+// 网关 validateSessionId 只收 /^[a-z0-9][a-z0-9._-]{0,127}$/i，冒号非法。
+ok('A key 带 agent:main:openai: 前缀', /val key\s*=\s*newSessionId\(\)/.test(cs), cs.slice(0, 200));
+ok('A 另生成裸 UUID 当 sessionId（不能拿带前缀的 key 当 sessionId）',
+  /val sid\s*=\s*UUID\.randomUUID\(\)\.toString\(\)/.test(cs) && !/put\("sessionId",\s*key\)/.test(cs));
+ok('A 不再返回裸 UUID', !/return\s+short\b/.test(cs), '仍在 return 裸 UUID');
 
-// B：两边都应该是 agent:main:openai: + 同一个变量
+// B：写侧统一走 fileFor(id)，文件名用裸 UUID
 const ap = body(sGl, 'fun appendUserMessage(');
-ok('B append 侧用 agent:main:openai: 前缀', /"agent:main:openai:"\s*\+\s*id|startsWith\("agent:main:openai:"\)/.test(ap));
-ok('B createSession 文件名直接用 id（已含前缀）', /File\(dir,\s*id\s*\+\s*"\.jsonl"\)/.test(cs), '文件名拼接异常');
+ok('B append 侧走 fileFor（不再拼前缀文件名）', /val f = fileFor\(id\)/.test(ap));
+ok('B createSession 文件名用裸 UUID', /File\(dir,\s*sid\s*\+\s*"\.jsonl"\)/.test(cs), '文件名拼接异常');
 
 // C：不得自动新开会话
 // sendAsync 块内不应出现 newSessionId（注：beginChat 里也不应）

@@ -982,29 +982,64 @@ class GatewayLauncher private constructor(private val ctx: Context) {
 
     fun newSessionId(): String = "agent:main:openai:" + UUID.randomUUID().toString()
 
-    /** 新建会话：登记注册表 + 建文件（网关按同一个 id 继续写） */
+    /**
+     * 2026-12-05 二次修复（道友：“点＋新会话就回 Error: internal error”）：
+     *
+     * 上一版把会话号改成了 `agent:main:openai:<uuid>` 同时当**文件名**和**注册表 sessionId**。
+     * 但网关的 validateSessionId 用的是 /^[a-z0-9][a-z0-9._-]{0,127}$/i —— **不允许冒号**，
+     * 于是 agent 一落盘就抛 `Invalid session ID: agent:main:...`，被当成 "Error: internal error"
+     * 写进流里。老会话能用是因为它们本来就是网关自己建的裸 UUID 文件名。
+     *
+     * 网关真实结构（看宿主 sessions.json 实证）：
+     *   key       = agent:main:openai:<uuidA>   ← 允许冒号，只是会话名
+     *   sessionId = <uuidB>                     ← 裸 UUID，与 key 里的**不是同一个**
+     *   sessionFile = .../<uuidB>.jsonl          ← 文件名用裸 UUID
+     *
+     * 所以：对外仍用带前缀的 key（保证会话不串），但文件名/注册表 sessionId 用裸 UUID。
+     */
+    private fun bareId(id: String): String {
+        val short = id.removePrefix("agent:main:openai:")
+        // 老数据里可能是纯 UUID，也可能是别的形态；统一抽成不含冒号的安全名。
+        // 首字符必须是字母/数字（网关正则 ^[a-z0-9]），所以剥完空字符串或全是非法字符时
+        // 不能直接交出去 —— 否则变成 "___" 开头是下划线，照样被 validateSessionId 拒。
+        val cleaned = short.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val lead = cleaned.dropWhile { it == '_' || it == '.' || it == '-' }
+        return if (lead.isBlank()) UUID.randomUUID().toString() else lead
+    }
+
+    /** 这个会话号对应哪个 jsonl 文件（优先查注册表里的 sessionFile，其次按裸 UUID 拼） */
+    private fun fileFor(id: String): File {
+        val dir = sessionsDir()
+        try {
+            val hit = registry().optJSONObject(id)
+            val sf = hit?.optString("sessionFile").orEmpty()
+            if (sf.isNotBlank()) {
+                val cand = File(sf)
+                // 只在 sessions 目录里才认（防脏数据写到别处）
+                if (cand.absolutePath.startsWith(dir.absolutePath)) return cand
+            }
+        } catch (_: Throwable) {}
+        return File(dir, bareId(id) + ".jsonl")
+    }
+
+    /** 新建会话：登记注册表 + 建文件（网关按同一个会话号继续写） */
     fun createSession(): String {
-        // 2026-12-05 重大修复（道友：每交互一次就自动新开会话，列表里一堆「新对话」）：
-        // 病根是**两套 id 格式打架** ——
-        //   · createSession 建的文件叫 <裸 UUID>.jsonl
-        //   · appendUserMessage 写消息却一律用 agent:main:openai:<id>.jsonl
-        // 于是：点「新对话」建了裸 UUID 文件，一发消息，消息写进了**另一个带前缀的文件**。
-        // 界面拿到的 sessionId 是裸 UUID，会话列表按文件扫描，就同时看到一个空壳裸 UUID
-        // 和一个有消息的前缀文件 —— 每轮重复一次 → 看起来就是「每交互一次新开一个」。
-        // 现在：createSession 直接返回**带前缀的完整 id**，与 appendUserMessage 一致。
-        val short = UUID.randomUUID().toString()
-        val id = "agent:main:openai:" + short
+        val key = newSessionId()
+        val sid = UUID.randomUUID().toString()
         val dir = sessionsDir(); dir.mkdirs()
-        val f = File(dir, id + ".jsonl")
+        val f = File(dir, sid + ".jsonl")
         f.writeText(JSONObject().put("type", "session").put("version", 3)
-            .put("id", id).put("timestamp", nowIso())
+            .put("id", sid).put("timestamp", nowIso())
             .put("cwd", File(root, "workspace").absolutePath).toString() + "\n")
         try {
             val reg = registry()
-            reg.put(id, JSONObject().put("sessionId", id).put("updatedAt", System.currentTimeMillis()))
+            reg.put(key, JSONObject()
+                .put("sessionId", sid)
+                .put("sessionFile", f.absolutePath)
+                .put("updatedAt", System.currentTimeMillis()))
             File(dir, "sessions.json").writeText(reg.toString())
         } catch (_: Throwable) {}
-        return id
+        return key
     }
 
     /**
@@ -1019,11 +1054,13 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         // （appendUserMessage 一律用 agent:main:openai:<id>），所以点删除永远报「删不掉」。
         // 现在三处都找：原样、去前缀、加前缀。
         val short = id.removePrefix("agent:main:openai:")
-        val cands = listOf(
+        val cands = mutableListOf(
             File(dir, id + ".jsonl"),
             File(dir, short + ".jsonl"),
             File(dir, "agent:main:openai:" + short + ".jsonl")
         )
+        // 2026-12-05：注册表里的 sessionFile 才是权威位置（它是裸 UUID 文件名）
+        try { cands.add(fileFor(id)) } catch (_: Throwable) {}
         var ok = false
         for (f in cands) {
             if (f.exists()) {
@@ -1314,6 +1351,10 @@ class GatewayLauncher private constructor(private val ctx: Context) {
      */
     fun historyFile(id: String): File {
         val dir = sessionsDir()
+        // 2026-12-05：注册表里的 sessionFile 是权威位置（裸 UUID 文件名）。
+        // 先用它，再退到历来的几种命名，最后才按原样拼。
+        val byReg = fileFor(id)
+        if (byReg.exists()) return byReg
         val direct = File(dir, id + ".jsonl")
         if (direct.exists()) return direct
         val short = id.removePrefix("agent:main:openai:")
@@ -1321,7 +1362,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         if (alt.exists()) return alt
         val pre = File(dir, "agent:main:openai:" + short + ".jsonl")
         if (pre.exists()) return pre
-        return direct
+        return byReg
     }
 
     /**
@@ -1412,11 +1453,10 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     fun appendUserMessage(id: String, text: String, imgPath: String = "", imgMime: String = "image/jpeg") {
         try {
             val dir = sessionsDir(); dir.mkdirs()
-            val fid = if (id.startsWith("agent:main:openai:")) id else "agent:main:openai:" + id
-            val f = File(dir, fid + ".jsonl")
+            val f = fileFor(id)
             if (!f.exists()) {
                 f.writeText(JSONObject().put("type", "session").put("version", 3)
-                    .put("id", fid).put("timestamp", nowIso()).put("cwd", File(root, "workspace").absolutePath).toString() + "\n")
+                    .put("id", bareId(id)).put("timestamp", nowIso()).put("cwd", File(root, "workspace").absolutePath).toString() + "\n")
             }
             val lastId = SessionParser.lastId(f)
             // 2026-12-01：有图时写一条 attachment，网关回放时能带上图
@@ -1462,11 +1502,10 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         if (text.isBlank()) return
         try {
             val dir = sessionsDir(); dir.mkdirs()
-            val fid = if (id.startsWith("agent:main:openai:")) id else "agent:main:openai:" + id
-            val f = File(dir, fid + ".jsonl")
+            val f = fileFor(id)
             if (!f.exists()) {
                 f.writeText(JSONObject().put("type", "session").put("version", 3)
-                    .put("id", fid).put("timestamp", nowIso()).put("cwd", File(root, "workspace").absolutePath).toString() + "\n")
+                    .put("id", bareId(id)).put("timestamp", nowIso()).put("cwd", File(root, "workspace").absolutePath).toString() + "\n")
             }
             // 幂等：同一条回复重复落盘会产生双份。若最后一条 assistant 正文一模一样，直接跳过。
             val last = SessionParser.lastAssistant(f)
