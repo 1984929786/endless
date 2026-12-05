@@ -35,12 +35,23 @@ chk('kick 默认值按 text.isEmpty() 分档',
 // 2026-12-05：原来这里把整行格式都钉死了（`{ h.progress(); return@streamSse }`），
 //   我加了过程行心跳、把块改成多行，行为没变却报 FAIL。
 //   判据只该管「这个分支里有没有 progress()」，不该管排版 —— 否则每次改动都得改测试。
+// 2026-12-05 第二次：上面那个宽松版仍按「字符窗口 800」找，加完过程心跳后
+//   return@streamSse 落在窗口外 → 又误报。根因还是判据靠排版猜测。
+//   改成正经花括号配平取 if 块体，只看块体内有没有 h.progress()。
+function blockBody(src, idx) {
+  const b = src.indexOf('{', idx);
+  if (b < 0) return '';
+  let d = 0;
+  for (let j = b; j < src.length; j++) {
+    if (src[j] === '{') d++;
+    else if (src[j] === '}') { d--; if (d === 0) return src.slice(b, j + 1); }
+  }
+  return '';
+}
 const _key = 'if (!line.startsWith("data:"))';
 let _ok = false; let _p = s.indexOf(_key);
 while (_p >= 0) {
-  const w = s.slice(_p, _p + 800);
-  const gp = w.indexOf('h.progress()');
-  if (gp >= 0 && w.indexOf('return@streamSse') > gp) { _ok = true; break; }
+  if (blockBody(s, _p + _key.length).includes('h.progress()')) { _ok = true; break; }
   _p = s.indexOf(_key, _p + 1);
 }
 chk('非 data: 行也调用 progress()', _ok);
