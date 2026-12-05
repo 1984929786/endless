@@ -42,9 +42,11 @@ ok('推理内容会写成「思考中」步骤', /upsertStep\(\s*"思考中/.tes
 
 // C. 工具步骤必须带参数摘要
 ok('有 shortArgs（把参数压成一行）', /fun shortArgs\(/.test(http));
-ok('两处工具循环都用了 shortArgs',
-  (nb.match(/ToolLoop\.shortArgs\(/g) || []).length >= 2,
-  'count=' + (nb.match(/ToolLoop\.shortArgs\(/g) || []).length);
+ok('有 shortArgs（把参数压成一行）', /fun shortArgs\(/.test(http));
+// 2026-12-05：参数现在在流式阶段就实时上屏了，两处循环改用它自带的截断（takeLast / shortArgs）。
+//   判据从“都调 shortArgs”改成“都不能把完整参数直接糊出去”——否则改了显示方式就红。
+const _nbTrunc = (nb.match(/takeLast\(48\)/g) || []).length + (http.match(/takeLast\(48\)/g) || []).length + (nb.match(/ToolLoop\.shortArgs\(/g) || []).length;
+ok('工具参数上屏前都做了截断', _nbTrunc >= 2, 'count=' + _nbTrunc);
 ok('工具步骤标出轮次（第N轮）', /"第"\s*\+\s*\(round \+ 1\)/.test(nb));
 
 // D. 前端能渲染

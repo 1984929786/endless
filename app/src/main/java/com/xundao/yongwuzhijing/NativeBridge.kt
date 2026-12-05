@@ -529,9 +529,10 @@ class NativeBridge(private val context: Context) {
                 msgs.put(JSONObject().put("role", "assistant").put("content", textBuf.toString()).put("tool_calls", tc))
                 for (c in calls) {
                     val name = c.optString("name")
-                    h.step("第" + (round + 1) + "轮 · 调 " + name + ToolLoop.shortArgs(c.optString("args")))
+                    // 2026-12-05：前面流式阶段已经用 upsertStep 实时刷了「第 N 轮 · 工具名 + 参数」，
+                    // 这里再 step 一条同样的会重复。改成：如果最后一行就是这个工具，就把它标成完成。
                     val out = ToolLoop.exec(name, c.optString("args"), context, projRoot)
-                    h.step("完成：" + name + "（" + out.length + " 字）", done = true)
+                    h.upsertStep("完成 " + name + "（返回 " + out.length + " 字）", done = true)
                     msgs.put(JSONObject().put("role", "tool").put("tool_call_id", c.optString("id")).put("content", out.take(8000)))
                 }
             }

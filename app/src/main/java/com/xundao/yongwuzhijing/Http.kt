@@ -347,14 +347,39 @@ object GatewayClient {
                     if (round == 0 && !started) { h.markStarted(); started = true }
                     h.appendText(c)
                 }
-                d.optJSONArray("tool_calls")?.let { ToolLoop.mergeCalls(acc, it) }
+                // 2026-12-05 道友要求「全过程细节，不只是思考中」。
+                // 网关的 tool_calls 是分帧吐过来的（先是函数名，再一点点参数），
+                // 以前只是累积到 acc 里，界面上完全看不到 —— 用户等到最后才知道它干了什么。
+                // 现在：每收到一次增量就把「第几轮 · 要调什么工具 + 参数前几十字」刷上去。
+                val tcs = d.optJSONArray("tool_calls")
+                if (tcs != null && tcs.length() > 0) {
+                    ToolLoop.mergeCalls(acc, tcs)
+                    val tc0 = tcs.optJSONObject(0)
+                    val fn = tc0?.optJSONObject("function")
+                    val nm = fn?.optString("name", "").orEmpty()
+                    val idx = tc0?.optInt("index", 0) ?: 0
+                    val slot = acc.optJSONObject(idx.toString())
+                    val accName = slot?.optString("name", "").orEmpty()
+                    val accArgs = slot?.optString("args", "").orEmpty()
+                    val showName = accName.ifBlank { nm }
+                    if (showName.isNotBlank()) {
+                        val tail = if (accArgs.length > 48) accArgs.takeLast(48) else accArgs
+                        h.upsertStep("第" + (round + 1) + "轮 · " + showName + (if (tail.isNotBlank()) "  " + tail else "") )
+                    }
+                }
+                // 推理内容（reasoning）在网关流里也有，一样实时上屏
+                val rsn = if (d.has("reasoning_content")) d.optString("reasoning_content") else d.optString("reasoning", "")
+                if (rsn.isNotEmpty()) {
+                    h.appendReasoning(rsn)
+                    h.upsertStep("思考：" + rsn.trim().takeLast(50).replace("\n", " "))
+                }
                 // 2026-12-05：以前只有“收到正文”才 markStarted。模型一上来就调工具、不吐字时，
                 // 看门狗会一直按「首字节预算」等下去（300 秒），界面上看起来像卡死。
                 // 收到任何帧就说明连接活着，该算开始。
                 if (!started) { h.markStarted(); started = true }
                 // 等首字节期间也要有心跳（模型思考时几十秒没内容）
                 val nowMs = System.currentTimeMillis()
-                if (!gotAny && nowMs - lastBeat > 5000) {
+                if (!gotAny && nowMs - lastBeat > 5000 && (tcs == null || tcs.length() == 0) && rsn.isEmpty()) {
                     lastBeat = nowMs
                     h.upsertStep("模型思考中… 已等 " + ((nowMs - t0) / 1000) + "s")
                 }
