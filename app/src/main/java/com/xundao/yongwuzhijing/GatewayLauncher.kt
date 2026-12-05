@@ -37,6 +37,11 @@ class GatewayLauncher private constructor(private val ctx: Context) {
 
         fun port(ctx: Context): Int = get(ctx).port()
 
+        /** 2026-12-05：把网关日志位置交给 InternalDiag，聊天流里识别到 internal error 时去抓真因 */
+        fun wireDiag(ctx: Context) {
+            try { InternalDiag.logFile = get(ctx).logFile() } catch (_: Throwable) {}
+        }
+
         fun apiKeyLegacy(): String = ""
     }
 

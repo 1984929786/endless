@@ -10,6 +10,7 @@ class YwzjApp : Application() {
         CrashCatcher.install(this)
         CrashCatcher.stage("YwzjApp.onCreate")
         Boot.trace(this, "App 启动 v" + NativeBridge.VERSION)
+        GatewayLauncher.wireDiag(this)
         // 知识库预热（后台，不阻塞首屏）
         Thread({
             try { Knowledge.ensure(this) } catch (_: Throwable) {}
