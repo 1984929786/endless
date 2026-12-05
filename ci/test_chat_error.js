@@ -21,6 +21,8 @@ const src = fs.readFileSync(p, 'utf8');
 const BASE = path.join(__dirname, '..', 'app', 'src', 'main', 'java', 'com', 'xundao', 'yongwuzhijing');
 const httpKt = fs.readFileSync(path.join(BASE, 'Http.kt'), 'utf8');
 const nbKt = fs.readFileSync(path.join(BASE, 'NativeBridge.kt'), 'utf8');
+const diagKt = fs.readFileSync(path.join(BASE, 'InternalDiag.kt'), 'utf8');
+const glKt = fs.readFileSync(path.join(BASE, 'GatewayLauncher.kt'), 'utf8');
 
 function stripComments(s) {
   // 去掉 // 行注释和 /* */ 块注释，避免注释里的文字骗过检查
@@ -64,8 +66,8 @@ ok('判死前有一次确认（_confirmDead）', /_confirmDead/.test(deadGuard))
 //   App 必须识别它、去网关日志里找真实异常、把真因展示出来。
 //   以前直接当普通文字渲染 → 道友只能看到一句没头没尾的报错。
 ok('识别流里的 internal error 伪正文', /contains\(\s*"internal error"\s*\)/.test(httpKt));
-ok('有 diagnoseInternal 去查真因', /fun diagnoseInternal\(/.test(httpKt));
-ok('真因来自网关日志', /Tail\.read\(/.test(httpKt));
-ok('NativeBridge 注入了日志路径', /Http\.gwLogFile\s*=/.test(nbKt));
+ok('有 InternalDiag.diagnose 去查真因', /fun diagnose\(/.test(diagKt));
+ok('真因来自网关日志', /Tail\.read\(/.test(diagKt));
+ok('GatewayLauncher/NativeBridge 注入了日志路径', /InternalDiag\.logFile\s*=/.test(glKt) || /InternalDiag\.attach\(/.test(nbKt));
 console.log(fail === 0 ? 'PASS 聊天错误透传/假死检查全通过' : '---- ' + pass + ' pass / ' + fail + ' fail ----');
 process.exit(fail === 0 ? 0 : 1);

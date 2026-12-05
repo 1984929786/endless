@@ -27,7 +27,12 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     companion object {
         @Volatile private var INSTANCE: GatewayLauncher? = null
         fun get(ctx: Context): GatewayLauncher = INSTANCE ?: synchronized(this) {
-            INSTANCE ?: GatewayLauncher(ctx.applicationContext).also { INSTANCE = it }
+            INSTANCE ?: GatewayLauncher(ctx.applicationContext).also {
+                INSTANCE = it
+                // 2026-12-05：单例一建好就把日志位置交给 InternalDiag，
+                // 流里出现 "internal error" 时才查得到真因（以前 wireDiag 写了但没人调）。
+                try { InternalDiag.logFile = it.logFile() } catch (_: Throwable) {}
+            }
         }
 
         private const val DEFAULT_PORT = 18800
