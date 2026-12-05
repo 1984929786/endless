@@ -96,25 +96,29 @@ class GatewayLauncher private constructor(private val ctx: Context) {
      * 和系统 totalMem 的 1/4，取较小值，夹在 [512, 1024] 之间。
      * 不再写死常数——写死就是错，设备各异。
      */
+    /**
+     * 2026-12-05 第二次修：上一版错得很离谱。
+     * 上一版用 `totalMem / 4` 定堆 —— 看的是**总内存**，不是**当前可用**。
+     * 道友机器总内存 7.4G → 算出 1024MB，但实测当时只剩 240M 可用
+     * （截图里的「内存 7.4G 总量，已用 7.2G，只剩 240M 空闲」就是模型自己读出来的）。
+     * 网关拿着 1GB 的堆预算去申请内存 → 超了系统实际余量 → LMK 直接杀掉 →
+     * 就是道友看到的「网关和端口频繁掉线重启」+ 请求中途 EOFException。
+     *
+     * 现在改成看 `availMem`（真剩多少），并且**允许很小**：
+     *   堆上限 = clamp(可用内存的 40%, 128MB, 768MB)
+     * 宁少不多 —— 宁可 node 自己 GC 频繁一点，也不要被系统一枪爆头。
+     * 真不够用时会表现为 GC 压力大（慢），而不是整个进程消失（掉线）。
+     * “慢但活着”远优于“快一秒然后死”。
+     */
     private fun heapMb(): Int {
-        val fromAm: Int = try {
+        val availMb: Int = try {
             val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-            am.memoryClass // 单位 MB，Android 给本应用进程的 JVM 堆上限
-        } catch (_: Throwable) { 0 }
-        val totalMb: Int = try {
             val mi = android.app.ActivityManager.MemoryInfo()
-            (ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(mi)
-            (mi.totalMem / (1024L * 1024L)).toInt()
+            am.getMemoryInfo(mi)
+            (mi.availMem / (1024L * 1024L)).toInt()
         } catch (_: Throwable) { 0 }
-        val quarter = if (totalMb > 0) totalMb / 4 else 0
-        var mb = when {
-            fromAm > 0 && quarter > 0 -> minOf(fromAm, quarter)
-            fromAm > 0 -> fromAm
-            quarter > 0 -> quarter
-            else -> 512
-        }
-        mb = minOf(mb, 1024).coerceAtLeast(512)
-        return mb
+        val budget = if (availMb > 0) (availMb * 40 / 100) else 384
+        return budget.coerceIn(128, 768)
     }
 
     /** 解压 assets（幂等：版本标记一致就跳过） */

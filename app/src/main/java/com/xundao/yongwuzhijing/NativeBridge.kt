@@ -502,8 +502,16 @@ class NativeBridge(private val context: Context) {
                 }
             }
             h.step("工具调用达到上限（" + ToolLoop.MAX_ROUNDS + " 轮）", done = true)
+            h.markDone()
         } catch (t: Throwable) {
-            h.fail("工具循环失败：" + (t.message ?: t.javaClass.simpleName))
+            // 2026-12-05：网关被杀/重启时，工具循环中途会抛 EOFException（连接断了）。
+            // 以前这一抛就把已经收到的正文全丢了，界面上只剩一行红字。
+            // 现在：手上有正文就保住它，附一句中断说明。
+            if (h.textOf().isNotBlank()) {
+                h.fail("（中断：" + (t.message ?: t.javaClass.simpleName) + "，上面是已收到的部分）")
+            } else {
+                h.fail("工具循环失败：" + (t.message ?: t.javaClass.simpleName))
+            }
         }
     }
 
