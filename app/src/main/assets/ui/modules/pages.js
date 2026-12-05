@@ -599,8 +599,23 @@
       B('#btnMenu', openSessions);
       B('#btnSideClose', closeSessions);
       B('#sideMask', closeSessions);
-      // 2026-12-05：道友说顶栏「＋」多余，新会话入口放到了发送区（纸飞机旁边那个 ＋）。
+      // 2026-12-05：道友说「明明没新开会话，左边却慢慢多起来」。
+      // 查下来是：新对话按钮就在输入框旁、长得和发图片的＋一样，容易误触，
+      // 而且点了之后**没有任何提示**，会话就悄悄多一个。
+      // 修：① 按钮换位置换样式（CSS）② 有内容时必须长按/再点一次才真建，避免一碰就多一个。
+      var pendingNew = 0;
       B('#btnChatNew', function () {
+        var has = !!(Y.state && Y.state.messages && Y.state.messages.length > 0);
+        if (has) {
+          var now = Date.now();
+          // 第一次点只提醒，3 秒内再点一次才执行 —— 误触只会弹一句提示，不会多出会话
+          if (now - pendingNew > 3000) {
+            pendingNew = now;
+            C.toast('再点一次「＋」就开新对话（当前这条会保留）', 2600);
+            return;
+          }
+        }
+        pendingNew = 0;
         Y.chat.newSession();
         closeSessions();
         refreshStatus();

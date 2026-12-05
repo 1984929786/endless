@@ -312,9 +312,28 @@ object GatewayClient {
         if (tools.length() > 0) body.put("tools", tools).put("tool_choice", "auto")
         val acc = JSONObject()
         var started = false
+        // 2026-12-05：道友说「模型工作过程没实时显示，只能空等到总结」。
+        // 这条是默认路径（网关流式）—— 以前整段只压一行 step，几十秒里界面一动不动。
+        // 现在：等首字节报秒数、首字节到了报一句、输出中报字数。都用 upsertStep 刷同一行。
+        var gotAny = false
+        var chars = 0
+        var lastBeat = System.currentTimeMillis()
+        val t0 = lastBeat
+        h.upsertStep("已交给网关，等模型回应…")
         Http.streamSse("http://127.0.0.1:$port/v1/chat/completions", headers, body.toString(), 600000) { line ->
             if (h.isCancelled()) throw InterruptedException("cancelled")
-            if (!line.startsWith("data:")) { h.progress(); return@streamSse }
+            if (!line.startsWith("data:")) {
+                h.progress()
+                val nowMs = System.currentTimeMillis()
+                if (!gotAny && nowMs - lastBeat > 5000) {
+                    lastBeat = nowMs
+                    h.upsertStep("模型思考中… 已等 " + ((nowMs - t0) / 1000) + "s")
+                } else if (gotAny && nowMs - lastBeat > 6000) {
+                    lastBeat = nowMs
+                    h.upsertStep("正在输出… 已 " + chars + " 字")
+                }
+                return@streamSse
+            }
             val payload = line.removePrefix("data:").trim()
             if (payload == "[DONE]") return@streamSse
             try {
@@ -322,7 +341,9 @@ object GatewayClient {
                     ?: return@streamSse
                 val c = d.optString("content", "")
                 if (c.isNotEmpty()) {
+                    if (!gotAny) h.upsertStep("收到回应，正在生成…", done = true)
                     textOut.append(c)
+                    chars += c.length; gotAny = true
                     if (round == 0 && !started) { h.markStarted(); started = true }
                     h.appendText(c)
                 }
@@ -331,6 +352,12 @@ object GatewayClient {
                 // 看门狗会一直按「首字节预算」等下去（300 秒），界面上看起来像卡死。
                 // 收到任何帧就说明连接活着，该算开始。
                 if (!started) { h.markStarted(); started = true }
+                // 等首字节期间也要有心跳（模型思考时几十秒没内容）
+                val nowMs = System.currentTimeMillis()
+                if (!gotAny && nowMs - lastBeat > 5000) {
+                    lastBeat = nowMs
+                    h.upsertStep("模型思考中… 已等 " + ((nowMs - t0) / 1000) + "s")
+                }
                 h.progress()
             } catch (_: Throwable) {}
         }
@@ -387,19 +414,45 @@ object GatewayClient {
         h.step("已交给网关，等模型回应…")
         h.markStarted()
         var gotAny = false
+        var chars = 0
+        var lastBeat = System.currentTimeMillis()
+        val t0 = lastBeat
         Http.streamSse("http://127.0.0.1:$port/v1/chat/completions", headers, body.toString(), 600000) { line ->
             if (h.isCancelled()) throw InterruptedException("cancelled")
             // 2026-12-03：网关每 10 秒发一条 `: keep-alive` 注释帧。
             // 它不进正文，但**证明对面还活着** —— 必须刷新看门狗，
             // 否则跑工具的几十秒里一个 data: 都没有，60 秒整直接被判"无响应"。
-            if (!line.startsWith("data:")) { h.progress(); return@streamSse }
+            if (!line.startsWith("data:")) {
+                h.progress()
+                // 2026-12-05：道友说「模型工作过程没实时显示，只能空等到总结」。
+                // 这里以前只叫 progress() 什么也不上屏 —— 其实是对面还活着的最强证据。
+                // 每 6 秒把「还在跑」写进过程行，用户能看见时间在走，而不是死屏。
+                val nowMs = System.currentTimeMillis()
+                if (gotAny && nowMs - lastBeat > 6000) {
+                    lastBeat = nowMs
+                    h.upsertStep("正在输出… 已 " + chars + " 字")
+                }
+                return@streamSse
+            }
             val payload = line.removePrefix("data:").trim()
             if (payload == "[DONE]") { h.markDone(); return@streamSse }
             try {
                 val d = JSONObject(payload).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")
                     ?: return@streamSse
                 val c = d.optString("content", "")
-                if (c.isNotEmpty()) { h.appendText(c); gotAny = true }
+                if (c.isNotEmpty()) {
+                    if (!gotAny) {
+                        // 首字节到了：第一行过程改成「已开始回答」，用户立刻知道通了
+                        h.upsertStep("收到回应，正在生成…", done = true)
+                    }
+                    h.appendText(c); gotAny = true; chars += c.length
+                }
+                // 2026-12-05：等首字节期间同样要有心跳（模型在思考时几十秒没内容）。
+                val nowMs = System.currentTimeMillis()
+                if (!gotAny && nowMs - lastBeat > 4000) {
+                    lastBeat = nowMs
+                    h.upsertStep("模型思考中… 已等 " + ((nowMs - t0) / 1000) + "s")
+                }
                 h.progress()
             } catch (_: Throwable) {}
         }

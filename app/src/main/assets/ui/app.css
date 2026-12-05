@@ -135,8 +135,13 @@ input,textarea{font:inherit;color:var(--text)}
 .send[disabled]{opacity:.35}
 /* 2026-12-01：发图按钮与待发预览 */
 .pick{width:42px;height:42px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;justify-content:center;
-  background:var(--card2);border:1px solid rgba(255,255,255,.08);color:var(--bronze);font-size:20px;font-weight:600}
+  background:var(--card2);border:1px solid rgba(255,255,255,.08);color:var(--bronze);font-size:20px;font-weight:600;padding:0}
+.pick svg{display:block}
 .pick:active{transform:scale(.94)}
+/* 2026-12-05：新对话与发图片以前两个圆长得一样、并排在最左，道友误点后就扫出了好几个会话（图二）。
+   现在：发图片在最左（相片图标）、新对话在发送键左边，中间隔着输入框，并且新对话做成「虚框」——
+   一眼就能看出它不是发消息。 */
+#btnChatNew{border-style:dashed;color:var(--dim)}
 #pickWrap{padding:0 10px 6px;flex-shrink:0}
 #pickImg{position:relative;display:inline-block}
 #pickImg img{max-height:96px;max-width:60%;border-radius:10px;display:block;border:1px solid rgba(255,255,255,.12)}

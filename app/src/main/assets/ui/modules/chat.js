@@ -395,7 +395,11 @@
     var b = C.$('#btnSend');
     if (!b) return;
     b.classList.toggle('stop', !!busy);
-    b.textContent = busy ? '■' : '↑';
+    // 2026-12-05 真 bug：原来这里 `b.textContent = busy ? '■' : '↑'`
+    //   直接把按钮内容**整体替掉** → 纸飞机 SVG 被删，变成文字 ↑（道友截图二）。
+    //   现在只换里面的图形，不碰按钮本身。
+    if (busy) b.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>';
+    else b.innerHTML = '<svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path d="M2.5 21.5 22 12 2.5 2.5 2.5 10l13 2-13 2z" fill="currentColor"/></svg>';
   }
 
   // ---------- 会话 ----------
