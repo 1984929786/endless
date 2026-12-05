@@ -32,9 +32,18 @@ chk('kick 默认值按 text.isEmpty() 分档',
   /fun kick\(idleMs: Long = if \(text\.isEmpty\(\)\) FIRST_BYTE_MS else IDLE_MS\)/.test(s));
 
 // 4. 非 data: 行必须刷新看门狗（网关的 `: keep-alive` 注释帧）
-chk('非 data: 行也调用 progress()',
-  /if \(!line\.startsWith\("data:"\)\)\s*\{\s*h\.progress\(\);\s*return@streamSse\s*\}/.test(s));
-
+// 2026-12-05：原来这里把整行格式都钉死了（`{ h.progress(); return@streamSse }`），
+//   我加了过程行心跳、把块改成多行，行为没变却报 FAIL。
+//   判据只该管「这个分支里有没有 progress()」，不该管排版 —— 否则每次改动都得改测试。
+const _key = 'if (!line.startsWith("data:"))';
+let _ok = false; let _p = s.indexOf(_key);
+while (_p >= 0) {
+  const w = s.slice(_p, _p + 800);
+  const gp = w.indexOf('h.progress()');
+  if (gp >= 0 && w.indexOf('return@streamSse') > gp) { _ok = true; break; }
+  _p = s.indexOf(_key, _p + 1);
+}
+chk('非 data: 行也调用 progress()', _ok);
 // 5. 不能再有写死的 "60 秒无响应" 文案冒充失败原因
 chk('没有旧的 60 秒硬文案', !/超过 " \+ \(idleMs \/ 1000\) \+ " 秒无响应/.test(s));
 
