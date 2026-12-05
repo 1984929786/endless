@@ -107,6 +107,12 @@ jobs:
           # 起因：消息其实发到了、模型也回了，界面却报「网关未运行」——
           # 因为前端不读 r.error，所有失败被兜底分支统一解释成网关挂了。
           node ci/test_chat_error.js
+          # 2026-12-05 加：流句柄必须收尾（回复完整却白等 60 秒报假超时）。
+          node ci/test_stream_close.js
+          # 2026-12-05 加：网关堆上限按剩余可用内存算（以前按总量算 → 被 LMK 杀）。
+          node ci/test_heap.js
+          # 2026-12-05 加：过程必须看得见（等回应/思考中/第N轮调工具带参数）。
+          node ci/test_process_ui.js
           # 资源：图标别名 / 壁纸 / UI 每个按钮在原生侧有实现
           node ci/check_res.js app/src/main
           # UI：JS 语法 + 跨模块导出引用
