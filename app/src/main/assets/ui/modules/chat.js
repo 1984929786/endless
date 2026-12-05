@@ -215,14 +215,41 @@
     var m = agentLast();
     if (!m) return;
 
-    // 2026-12-01：流没了但一句话没吐，且刚发出去不久 → 网关很可能根本没接活。
-    // 以前这种情况什么提示都没有，只留一个空气泡。现在把真相写在气泡里。
-    if (!r.text && !r.started && n >= 3 && !r.done) {
+    // 2026-12-05 修根：以前这里从不看 r.error。原生侧其实已经把真实失败原因写进了 error
+    // （请求超时、HTTP 401、网关返回 4xx、工具循环抛异常……）。前端一律不读，
+    // 于是所有失败都被后面的「没吐字就探网关」分支误报成「网关未运行」。
+    // 道友就是这样看到：消息明明回得了，界面却报网关挂 —— 两个错同时存在。
+    // 现在：原生的错误先原样展示，不再改写成别的原因。
+    if (r.error) {
+      finish(m, String(r.error));
+      return;
+    }
+
+    // 2026-12-05 修假警：之前的判据是「3 次轮询没吐字 + status 说 running=false」→ 直接判死。
+    // 但道友实测：每次轮询间隔只有 0.26~1.2 秒，3 次≈1.5 秒。模型一轮带工具的思考
+    // 往往要几秒到几十秒，中间一个字都不吐。而 status 那一下恰好撞上
+    // 守夜/重启窗口（或者请求正把 CPU 占满、本机探活超时）就返回 running=false。
+    // 结果：消息已经发到了、模型也回了（日志里 08:18:20 就有完整回复），
+    // 界面却仍然报「网关未运行」—— 假死。
+    // 现在的三条：
+    //   ① 冷却够长（至少 12 秒 / 8 次轮询），短延迟不算死
+    //   ② 必须是 running=false 且 procAlive=false（进程真没了，不是端口探活失败）
+    //   ③ 判死前再等 1 次确认（避开重启瞬间的单次抖动）
+    if (!r.text && !r.started && n >= 8 && !r.done
+        && Date.now() - (t0 || 0) > 12000) {
       var live2 = C.call('gateway', 'status', {});
-      if (live2 && live2.ok && !live2.running) {
+      var reallyDead = live2 && live2.ok && !live2.running && live2.procAlive === false;
+      if (reallyDead && !m._confirmDead) {
+        // 第一次怀疑：先不判死，再等一轮确认（重启/拉起只要 1~2 秒，能自己缓过来）
+        m._confirmDead = true;
+        setTimeout(function () { poll(id, t0, n + 1); }, 1500);
+        return;
+      }
+      if (reallyDead) {
         finish(m, '网关未运行，消息没发出去。去设置里启动网关后重发');
         return;
       }
+      m._confirmDead = false;
     }
 
     // ---- 分段揭晓（2026-12-01）----

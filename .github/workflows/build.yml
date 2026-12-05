@@ -103,6 +103,10 @@ jobs:
           # 起因：道友连发三次都卡「超过 60 秒无响应」——首字节预算太短，跑工具时被误杀。
           node ci/test_watchdog.js
           node ci/test_double_stop.js
+          # 2026-12-05 加：聊天失败原因必须原样透传。
+          # 起因：消息其实发到了、模型也回了，界面却报「网关未运行」——
+          # 因为前端不读 r.error，所有失败被兜底分支统一解释成网关挂了。
+          node ci/test_chat_error.js
           # 资源：图标别名 / 壁纸 / UI 每个按钮在原生侧有实现
           node ci/check_res.js app/src/main
           # UI：JS 语法 + 跨模块导出引用
