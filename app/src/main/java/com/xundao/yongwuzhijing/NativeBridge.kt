@@ -152,15 +152,43 @@ class NativeBridge(private val context: Context) {
 
     // ================= gateway =================
 
+    // 2026-12-05 道友报「进程一直存活，但 HTTP 灯经常变颜色」：
+    // 根因是这一盏灯原来**每次问状态都当场探一次端口**（开一次 TCP）。
+    // 网关正忙、刚 GC、backlog 瞬时满，那一次探测就超时 → 灯变红；
+    // 下一次探又通 → 灯又绿。网络没断，是**探测抖动被当成了状态变化**。
+    // 这和 isRunning 的抖动是同一类病：瞬时失败 ≠ 状态改变。
+    //
+    // 修法：迟滞（hysteresis）。连续 3 次探不通才算 down，
+    // 探通一次立刻回升。中间过程保持上次结论，不刷中间态。
+    private var httpFailStreak = 0
+    private var httpLastOk = true
+
+    @Synchronized
+    private fun httpHealthy(): Boolean {
+        if (!gw.isRunning()) { httpFailStreak = 0; httpLastOk = true; return true }
+        return try {
+            val okNow = gw.probePort(gw.port())
+            if (okNow) {
+                httpFailStreak = 0
+                httpLastOk = true
+            } else {
+                httpFailStreak++
+                // 只有连续 3 次（约 3 个轮询周期）都不通，才承认它真挂了
+                if (httpFailStreak >= 3) httpLastOk = false
+            }
+            httpLastOk
+        } catch (t: Throwable) { httpLastOk }
+    }
+
     private fun gateway(action: String, a: JSONObject, c: Context): String = when (action) {
         "status" -> ok(JSONObject()
             .put("running", gw.isRunning())
             .put("starting", gw.isStarting)
             .put("port", gw.port())
             .put("procAlive", gw.procAlive())
-            // 2026-12-05：三盏灯的 HTTP 那一盏。网关进程在、但端口不应答 → false。
-            // 未运行时返回 null（UI 显示 busy，不谎报 off）。
-            .put("http", if (gw.isRunning()) gw.probePort(gw.port()) else JSONObject.NULL)
+            // 2026-12-05：三盏灯的 HTTP 那一盏。带迟滞，不再因单次探测失败变红。
+            // 未运行时返回 null（UI 显示 idle，不谎报 off）。
+            .put("http", if (gw.isRunning()) httpHealthy() else JSONObject.NULL)
             .put("err", gw.lastError())
             .put("pid", gw.pid()))
         "start" -> ok(JSONObject().put("ok", gw.start()).put("err", gw.lastError()).put("ms", 0))

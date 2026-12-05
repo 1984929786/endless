@@ -193,7 +193,8 @@
     }
     // 2026-12-01：原生侧可能分配了新会话 id（短 id），必须同步回来，
     // 否则后面补读会话记录会用旧 id → 永远读不到
-    if (r.sessionId) S.sessionId = r.sessionId;
+    // 2026-12-05：必须走 C.setSessionId（同时落 localStorage），否则刷新就丢。
+    if (r.sessionId) C.setSessionId(r.sessionId);
     S.streamId = r.id;
     S.strategy = r.strategy || 'auto';
     var agentMsg = { role: 'agent', text: '', rsn: '', streaming: true };
@@ -296,7 +297,22 @@
       // 这里剥成过程行（.steps），正文只留真正要说的话。
       var sp = splitSteps(full.slice(0, m._type.shown));
       m.text = sp.text;
-      if (sp.steps.length) { m.steps = sp.steps; }
+      // 2026-12-05 修：这里以前是 `m.steps = sp.steps`，会把原生侧传下来的步骤**整个覆盖掉**。
+      // 而原生侧（StreamHandle.snapshot）才是真正的过程来源：
+      // 「第 N 轮 · 调 exec」「已发出，等模型回应」这些全在那边。
+      // 一旦正文里恰好也剥出两句括号，原生那份就全没了 —— 这就昰「看不到过程」的原因之一。
+      // 现在：正文剥出来的只能**补到后面**，不许覆盖原生已有步骤。
+      if (sp.steps.length) {
+        var hadNative = !!(m.steps && m.steps.length && m._stepsSig);
+        if (!hadNative) {
+          m.steps = sp.steps;
+        } else {
+          // 两者都有：以原生为准，只追加正文里没出现过的新行
+          var seen = {};
+          m.steps.forEach(function (x) { seen[x.s || ''] = 1; });
+          sp.steps.forEach(function (x) { if (!seen[x.s || '']) m.steps.push(x); });
+        }
+      }
       if (m._type.shown < m._type.target || !r.done) {
         if (Date.now() - m._type.at > 16) { m._type.at = Date.now(); patchLast(); }
       } else {
@@ -385,7 +401,10 @@
   // ---------- 会话 ----------
   function loadSession(id) {
     var r = C.call('session', 'load', { id: id });
-    S.sessionId = id;
+    // 2026-12-05：走统一入口，不再直写 S.sessionId。
+    // 旧代码这里写的是 localStorage 的 'ywzj_last_session'，
+    // 而 core.js 读的是 'ywzj.sessionId' —— 两套键互不相识，等于白存。
+    C.setSessionId(id);
     S.messages = [];
     if (r.ok && r.messages) {
       for (var i = 0; i < r.messages.length; i++) {
@@ -399,16 +418,15 @@
       }
     }
     renderAll();
-    try { localStorage.setItem('ywzj_last_session', id); } catch (e) { }
   }
 
   function newSession() {
     var r = C.call('session', 'new', {});
-    var id = (r.ok && r.id) ? r.id : 'main';
-    S.sessionId = id;
+    var id = (r.ok && r.id) ? r.id : '';
+    // 用户显式点「新对话」才允许换会话号（这是唯一允许换的地方）
+    if (id) C.setSessionId(id);
     S.messages = [];
     renderAll();
-    try { localStorage.setItem('ywzj_last_session', id); } catch (e) { }
   }
 
   // ---------- 输入框 ----------

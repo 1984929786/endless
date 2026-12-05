@@ -103,9 +103,9 @@
       setPill('pillHttp', 'off');
       showFatal('[INIT] window.Native 缺失，桥未注入。按钮/悬浮球不可用。');
     }
-    // 记住上次会话
+    // 记住上次会话（2026-12-05：改用 core 里的统一键，旧键兼容迁移）
     try {
-      var last = localStorage.getItem('ywzj_last_session');
+      var last = C.getSessionId();
       if (last) S.sessionId = last;
     } catch (e) { }
 

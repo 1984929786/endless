@@ -20,8 +20,21 @@
   }
 
   // ---------- 状态 ----------
+  // 2026-12-05 修「为什么一直自动新开会话」+「日志里显示这么少」：
+  // 这两个是同一个病根 —— sessionId 只活在内存里。
+  // WebView 一刷新 / 切页回来 / 任何重载，S.sessionId 就回落到写死的 'main'，
+  // 若 'main' 那边没有记录，原生侧就分配一个新 id → 界面看着像「自动新开会话」。
+  // 更坑的是：每换一个 sessionId，会话就写进**另一个 jsonl 文件**，
+  // 于是道友交互了好几轮，日志里却只剩最后一轮 —— 不是没记，是散在多个文件里。
+  //
+  // 修法：会话号落 localStorage（原生桥可用时同时问一次原生，取更权威的）。
+  // 铁律：**只有用户点「新对话」才允许换会话**，其余任何路径都必须复用已存的会话号。
+  var LS_SID = 'ywzj.sessionId';
+  function lsGet(k) { try { return window.localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+  function lsSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) {} }
+
   var S = Y.state = {
-    sessionId: 'main',
+    sessionId: lsGet(LS_SID) || 'main',
     title: '',
     messages: [],          // {role, text, rsn, err}
     busy: false,
@@ -76,6 +89,21 @@
 
   Y.core = {
     call: call, hasNative: hasNative, on: on, emit: emit,
-    esc: esc, $: $, $all: $all, toast: toast, copy: copy, now: now, fmtTime: fmtTime
+    esc: esc, $: $, $all: $all, toast: toast, copy: copy, now: now, fmtTime: fmtTime,
+
+    /**
+     * 2026-12-05：切换会话的唯一入口。
+     * 所有地方（发消息拿到原生新 id、点列表、新建）都必须走这里，
+     * 否则“漏写一个 localStorage”就会重现「一直自动新开会话」。
+     * persist=false 仅用于页面刚加载时的回填。
+     */
+    setSessionId: function (id, persist) {
+      if (!id) return;
+      S.sessionId = id;
+      if (persist !== false) lsSet(LS_SID, id);
+    },
+    getSessionId: function () { return S.sessionId || lsGet(LS_SID) || 'main'; },
+    clearSessionId: function () { try { window.localStorage.removeItem(LS_SID); } catch (e) {} },
+    lsGet: lsGet, lsSet: lsSet
   };
 })();
