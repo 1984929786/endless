@@ -34,7 +34,7 @@ chk('显式补了 group:automation（coding 不含 cron）', body.indexOf('group
 // 2026-12-03：补充组必须进 alsoAllow（profile 的追加层），不是 allow（全局收口层）。
 // 写错层会报 `tools.profile (coding) allowlist contains unknown entries (...)`，
 // 且 web_search 实际并没拿到。见 GatewayLauncher.kt 里的长注释。
-chk('补充组写进 alsoAllow（不是 allow）', /tools\.put\("alsoAllow",\s*also\)/.test(body));
+chk('补充组写进 tools.sandbox.tools.alsoAllow', /sbTools\.put\("alsoAllow",\s*also\)/.test(body) && /tools\.put\("sandbox"/.test(body));
 chk('alsoAllow 是追加不是覆盖（有去重判断）', /if \(!found\) also\.put\(g\)/.test(body));
 chk('旧版本写进 allow 的脏值会被清掉', body.indexOf('if (v != "group:web"') > 0);
 // web_search provider 必须指到 App 内代理，否则回到 fetch failed

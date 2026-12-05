@@ -756,15 +756,27 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         //   下不可用；只有当 `tools.alsoAllow` 非空时才不抑制这条警告。
         //   → 正确写法是把补充组放进 `alsoAllow`（它才是 profile 的追加层），
         //     `allow` 是全局收口层，写那里会把警告打响且作用不对。
+        // 2026-12-05 重大修复（实机截图：「错误 配置未写入：tools 里有网关不认的键 alsoAllow」）：
+        // 读网关源码 dist/config-*.js 确认：alsoAllow 只存在
+        //   全局 tools.sandbox.tools.alsoAllow
+        //   或 agents.list[].tools.sandbox.tools.alsoAllow
+        // 写成 tools.alsoAllow 属于**未识别键** → 整份配置判非法，网关拒绝写入。
+        // 之前把 enable 打开时工具一直不全，根因就是这里没生效。
         val tools = cfg.optJSONObject("tools") ?: JSONObject()
         if (tools.optString("profile").isBlank()) tools.put("profile", "coding")
-        val also = tools.optJSONArray("alsoAllow") ?: JSONArray()
+        val sandbox = tools.optJSONObject("sandbox") ?: JSONObject()
+        val sbTools = sandbox.optJSONObject("tools") ?: JSONObject()
+        val also = sbTools.optJSONArray("alsoAllow") ?: JSONArray()
         for (g in arrayOf("group:web", "group:automation")) {
             var found = false
             for (k in 0 until also.length()) if (also.optString(k) == g) { found = true; break }
             if (!found) also.put(g)
         }
-        tools.put("alsoAllow", also)
+        sbTools.put("alsoAllow", also)
+        sandbox.put("tools", sbTools)
+        tools.put("sandbox", sandbox)
+        // 清掉旧版本写到错位置的脏键（tools.alsoAllow / tools.allow 里那两组）
+        tools.remove("alsoAllow")
         // 清掉旧版本把这两组写进 allow 的脏值（只清这两项，别动用户自己加的）
         tools.optJSONArray("allow")?.let { old ->
             val kept = JSONArray()
@@ -993,12 +1005,27 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     fun deleteSession(id: String): Boolean {
         if (id.isBlank() || id == "main") return false
         val dir = sessionsDir()
-        val f = File(dir, id + ".jsonl")
+        // 2026-12-05：以前只查 <id>.jsonl，但消息实际存在**带前缀**的文件里
+        // （appendUserMessage 一律用 agent:main:openai:<id>），所以点删除永远报「删不掉」。
+        // 现在三处都找：原样、去前缀、加前缀。
+        val short = id.removePrefix("agent:main:openai:")
+        val cands = listOf(
+            File(dir, id + ".jsonl"),
+            File(dir, short + ".jsonl"),
+            File(dir, "agent:main:openai:" + short + ".jsonl")
+        )
         var ok = false
-        if (f.exists()) ok = f.renameTo(File(dir, id + ".jsonl.deleted-" + System.currentTimeMillis()))
+        for (f in cands) {
+            if (f.exists()) {
+                if (f.renameTo(File(dir, f.name + ".deleted-" + System.currentTimeMillis()))) ok = true
+            }
+        }
         try {
             val reg = registry()
-            val keys = reg.keys().asSequence().filter { reg.optJSONObject(it)?.optString("sessionId") == id }.toList()
+            val keys = reg.keys().asSequence().filter {
+                val sid = reg.optJSONObject(it)?.optString("sessionId") ?: ""
+                sid == id || sid == short || ("agent:main:openai:" + sid) == id
+            }.toList()
             for (k in keys) reg.remove(k)
             if (keys.isNotEmpty()) File(dir, "sessions.json").writeText(reg.toString())
         } catch (_: Throwable) {}

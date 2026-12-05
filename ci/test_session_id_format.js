@@ -60,5 +60,15 @@ ok('C 空 id 回退 main', /ifBlank\s*\{\s*"main"\s*\}/.test(sNb), '没有 ifBla
 const sm = body(sGl, 'fun sessionMeta()');
 ok('D sessionMeta 过滤零消息会话', !!sm && /if\s*\(\s*cnt\s*<=\s*0\s*\)\s*continue/.test(sm), '空壳会话仍会出现在列表');
 
+// E：删除必须能找到带前缀的文件（否则点 × 永远报「删不掉」）
+const ds = body(sGl, 'fun deleteSession(');
+ok('E deleteSession 会试加前缀的文件', !!ds && /"agent:main:openai:"\s*\+\s*short/.test(ds), '只查 <id>.jsonl，带前缀的删不掉');
+ok('E deleteSession 会试去前缀的文件', !!ds && /removePrefix\("agent:main:openai:"\)/.test(ds));
+
+// F：alsoAllow 必须写在 tools.sandbox.tools 下（网关只认这个路径）
+ok('F alsoAllow 写在 tools.sandbox.tools 下', /sbTools\.put\("alsoAllow"/.test(sGl) && /tools\.put\("sandbox"/.test(sGl), '写错位置 → 「配置未写入」');
+ok('F 不再写 tools.alsoAllow', !/^\s*tools\.put\("alsoAllow"/m.test(sGl), '仍是旧写法');
+ok('F 清掉旧脏键', /tools\.remove\("alsoAllow"\)/.test(sGl));
+
 console.log(fail === 0 ? 'PASS 会话 id 格式一致性检查全通过' : '---- ' + pass + ' pass / ' + fail + ' fail ----');
 process.exit(fail === 0 ? 0 : 1);
