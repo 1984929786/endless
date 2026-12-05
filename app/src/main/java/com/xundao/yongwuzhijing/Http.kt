@@ -239,7 +239,12 @@ object DirectClient {
         } catch (e: Http.StreamHttpError) {
             h.fail("接口返回 " + e.code + "：" + e.body)
         } catch (t: Throwable) {
-            h.fail(t.message ?: t.javaClass.simpleName)
+            // 2026-12-05 修：以前这里不分青红皀白就把异常当「失败」上报。
+            // 但「流被对端正常关掉」在 HttpURLConnection 里也可能是 IOException —— 
+            // 内容已经收全了却因为一个无关的 IO 异常被标成错误。
+            // 规则：只要已经收到正文，就当作完事，不再报错。
+            if (h.textOf().isNotBlank()) h.markDone()
+            else h.fail(t.message ?: t.javaClass.simpleName)
         }
     }
 }

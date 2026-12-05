@@ -440,7 +440,7 @@ class NativeBridge(private val context: Context) {
                 val calls = ArrayList<JSONObject>()
                 DirectClient.stream(provider, model, msgs, h, tools, textBuf, calls, round)
                 if (h.isCancelled()) return
-                if (calls.isEmpty()) return // 模型不再需要工具 → 结束
+                if (calls.isEmpty()) { h.markDone(); return } // 模型不再需要工具 → 结束（必须 markDone，否则 60 秒后假超时）
                 // 助手这一轮的 tool_calls 必须原样进历史，否则下一轮接口会 400
                 val tc = JSONArray()
                 for (c in calls) tc.put(JSONObject().put("id", c.optString("id")).put("type", "function")
@@ -458,6 +458,7 @@ class NativeBridge(private val context: Context) {
             }
             // 到上限还没收敛：说清楚，而不是无限循环
             h.step("工具调用达到上限（" + ToolLoop.MAX_ROUNDS + " 轮）", done = true)
+            h.markDone()
         } catch (t: Throwable) {
             h.fail("工具循环失败：" + (t.message ?: t.javaClass.simpleName))
         }
@@ -480,7 +481,14 @@ class NativeBridge(private val context: Context) {
                 val calls = ArrayList<JSONObject>()
                 GatewayClient.streamWithTools(port, tok, model, msgs, h, tools, textBuf, calls, round)
                 if (h.isCancelled()) return
-                if (calls.isEmpty()) return
+                // 2026-12-05 根因（道友三个现象同一个病）：
+                //   这里是「模型说完话、不再要工具」的正常收尾，以前直接 return ——
+                //   **但从来没调 h.markDone()**。后果连锁：
+                //     ① done 永远 false → 看门狗计时器不取消 → 60 秒后报「超时，网关卡了」
+                //        （回复其实早就完整了，白等一整分钟才告诉你）
+                //     ② 前端一直以为还在跑 → 持续轮询 + 打字机限速 →「1 秒吐几个字」
+                //   direct 那条路的 stream() 末尾有 h.markDone()，所以只有走网关时才中招。
+                if (calls.isEmpty()) { h.markDone(); return }
                 val tc = JSONArray()
                 for (c in calls) tc.put(JSONObject().put("id", c.optString("id")).put("type", "function")
                     .put("function", JSONObject().put("name", c.optString("name")).put("arguments", c.optString("args"))))

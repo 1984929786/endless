@@ -277,9 +277,18 @@
       if (!m._type) { m._type = { shown: (m.text || '').length, target: 0, at: 0 }; }
       if (full.length > m._type.target) m._type.target = full.length;
       if (m._type.shown < full.length) {
-        // 每帧吐 2-6 字，按剩余量加速；帧间隔 16~40ms
+        // 2026-12-05 修：以前每帧只吐 2~6 字，而帧间隔 130ms（轮询间隔）——
+        // 一秒只能出 15~45 字。道友的原话是「1 秒输出几个文字？？？」。
+        // 病根是把「非流式策略（网关会话/CLI 一次性拿全文）」的打字机效果，
+        // 用在了本来就有流的场景上 —— 平白把快的东西拖慢。
+        // 现在：按剩余量狠狠加速，一帧直接把「本该已经出现的部分」补齐；
+        // 只有剩下很少时留一点打字节奏。抖屏由 patchLast 局部重绘兜着，不会整页闪。
         var remain = full.length - m._type.shown;
-        var step = remain > 400 ? 6 : remain > 120 ? 4 : 2;
+        var step;
+        if (remain > 200) step = remain;        // 落后很多：一帧追平，不做动画
+        else if (remain > 60) step = Math.ceil(remain / 2);
+        else if (remain > 12) step = 8;
+        else step = 3;
         m._type.shown = Math.min(full.length, m._type.shown + step);
       }
       // 2026-12-02：网关把工具调用写成正文「（正在执行：web_search）」。
@@ -289,7 +298,7 @@
       m.text = sp.text;
       if (sp.steps.length) { m.steps = sp.steps; }
       if (m._type.shown < m._type.target || !r.done) {
-        if (Date.now() - m._type.at > 24) { m._type.at = Date.now(); patchLast(); }
+        if (Date.now() - m._type.at > 16) { m._type.at = Date.now(); patchLast(); }
       } else {
         patchLast();
       }
