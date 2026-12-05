@@ -25,6 +25,15 @@
 
   function openSessions() {
     C.$('#side').classList.add('open');
+    // 2026-12-05：搜索框只绑一次（open 可重复调）
+    var qi = C.$('#sesQ');
+    if (qi && !qi._bound) {
+      qi._bound = true;
+      qi.addEventListener('input', function () {
+        S.sesQuery = qi.value;
+        renderSessions();
+      });
+    }
     renderSessions();
   }
 
@@ -107,19 +116,38 @@
     var el = C.$('#sessions');
     if (!r.ok) { el.innerHTML = '<div class="hint" style="padding:16px">' + C.esc(r.err || '读取失败') + '</div>'; return; }
     var items = r.items || [];
+    // 2026-12-05：搜索过滤（道友：记录多了不知道哪个是哪个）
+    var q = (S.sesQuery || '').trim().toLowerCase();
+    if (q) {
+      items = items.filter(function (it) {
+        return String(it.title || '').toLowerCase().indexOf(q) >= 0;
+      });
+    }
     if (!items.length) {
-      el.innerHTML = '<div class="hint" style="padding:16px;text-align:center">还没有对话<br>点右上角 ＋ 开始</div>';
+      var tip = q ? ('没找到含「' + C.esc(S.sesQuery) + '」的会话') : '还没有对话<br>点右上角 ＋ 开始';
+      el.innerHTML = '<div class="hint" style="padding:16px;text-align:center">' + tip + '</div>';
       return;
     }
     var html = '';
+    // 2026-12-05（道友：正在进行的会话没有明显特征）：
+    //   当前打开的会话 → 左侧亮条 + 浅蓝底（.on）；
+    //   正在跑的那个会话 → 标题前一个跳动小点 + 「进行中」红标（.live）。
+    //   两者可能重合（既打开又在跑），这时两个视觉都会出现。
+    var liveId = S.busy ? S.sessionId : null;
     items.forEach(function (it) {
       var on = it.id === S.sessionId ? ' on' : '';
-      html += '<div class="sitem' + on + '" data-id="' + C.esc(it.id) + '">' +
-        '<div class="t">' + C.esc(it.title || '新对话') + '</div>' +
-        '<div class="m">' + C.esc(C.fmtTime(it.updated)) + ' · ' + (it.count || 0) + ' 条</div>' +
+      var isLive = liveId && it.id === liveId;
+      var cls = 'sitem' + on + (isLive ? ' live' : '');
+      html += '<div class="' + cls + '" data-id="' + C.esc(it.id) + '">' +
+        '<div class="t">' + (isLive ? '<i class="dot"></i>' : '') + C.esc(it.title || '新对话') + '</div>' +
+        '<div class="m">' + C.esc(C.fmtTime(it.updated)) + ' · ' + (it.count || 0) + ' 条' +
+        (isLive ? '<b class="live">进行中</b>' : '') + '</div>' +
         '<button class="sdel" data-del="' + C.esc(it.id) + '" title="删除该会话">×</button></div>';
     });
     el.innerHTML = html;
+    // 2026-12-05：重绘后把搜索词回填，不能每轮刷新就把输入框清掉
+    var qi = C.$('#sesQ');
+    if (qi && qi.value !== (S.sesQuery || '')) qi.value = S.sesQuery || '';
     C.$all('#sessions .sitem').forEach(function (n) {
       n.addEventListener('click', function () {
         Y.chat.loadSession(n.getAttribute('data-id'));

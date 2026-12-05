@@ -370,7 +370,12 @@
       finish(m, r.error);
       return;
     }
-    var wait = (r.text && r.text.length > (m._len || 0)) ? POLL_MS : Math.min(900, 260 + n * 40);
+    // 2026-12-05 修（道友实测：秒表几秒才跳一下，不像在跑）：
+    //   以前 wait 会随轮询次数逐步放宽到 900ms，而界面上的「已跑 Ns」「模型思考中… 已等 Ns」
+    //   完全靠这轮轮询去重绘。间隔一放宽，秒表就变成几秒才动一下。
+    // 现在：轮询一律固定 130ms（只读本地快照，代价很小），秒数才能每秒跳；
+    //   收尾时 finish() 会把定时器停掉，不会无限轮。
+    var wait = POLL_MS;
     m._len = (r.text || '').length;
     setTimeout(function () { poll(id, t0, n + 1); }, wait);
   }

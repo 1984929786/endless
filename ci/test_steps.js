@@ -77,6 +77,24 @@ chk('一完成一未完成', r.steps[0].done === true && r.steps[1].done === fal
 r = S.split('<<WZJ:tool|exec>><<WZJ:tool_done|exec>><<WZJ:text>>这是正文');
 chk('正文标记后内容保留', r.text.indexOf('这是正文') >= 0, r.text);
 chk('正文不含标记', r.text.indexOf('<<WZJ') < 0, r.text);
+// 2026-12-05 回归：DONE_RE 不加 ^ 锚点时会吃到偏移 17 处的 done 标记，
+//   把 `:tool_done|exec>>` 这种碎片留进正文（道友实测：工具行一闪就没了）。
+chk('正文不含 done 碎片', r.text.indexOf(':tool_done|') < 0, r.text);
+chk('正文不含 tool 碎片', r.text.indexOf('tool|') < 0, r.text);
+
+// 流式累积帧逐帧重放（网关真实顺序）
+(function () {
+  var frames = ['<<WZJ:tool|exec>>',
+    '<<WZJ:tool|exec>><<WZJ:text>>工作',
+    '<<WZJ:tool|exec>><<WZJ:tool_done|exec>>',
+    '<<WZJ:tool|exec>><<WZJ:tool_done|exec>><<WZJ:text>>工作区有'];
+  var bad = [];
+  frames.forEach(function (f, i) {
+    var q = S.split(f);
+    if (q.text.indexOf('tool_done|') >= 0 || q.text.indexOf('tool|') >= 0) bad.push('frame' + i + ':' + q.text);
+  });
+  chk('流式逐帧都不漏标记碎片', bad.length === 0, bad.join(' / '));
+})();
 
 r = S.split('<<WZJ:to');
 chk('半截标记不被吞掉', r.text.length > 0, r.text);

@@ -80,11 +80,20 @@
   }
   function now() { return Date.now(); }
   function fmtTime(ts) {
+    // 2026-12-05（道友：只显示时间，分不清哪个是哪天的）：
+    //   改成相对日期的说法 —— 今天只看时间，昨天只说昨天，更早带年月。
     var d = new Date(ts);
-    var today = new Date();
-    var same = d.toDateString() === today.toDateString();
-    function p(n) { return n < 10 ? '0' + n : '' + n; }
-    return (same ? '' : (d.getMonth() + 1) + '/' + d.getDate() + ' ') + p(d.getHours()) + ':' + p(d.getMinutes());
+    var now = new Date();
+    var p2 = function (n) { return n < 10 ? '0' + n : '' + n; };
+    var hm = p2(d.getHours()) + ':' + p2(d.getMinutes());
+    var day0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    var t = d.getTime();
+    var diffDay = Math.floor((day0 - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86400000);
+    if (diffDay <= 0) return '今天 ' + hm;
+    if (diffDay === 1) return '昨天 ' + hm;
+    if (diffDay < 7) return diffDay + ' 天前 ' + hm;
+    var y = d.getFullYear() === now.getFullYear() ? '' : d.getFullYear() + '/';
+    return y + (d.getMonth() + 1) + '/' + d.getDate() + ' ' + hm;
   }
 
   Y.core = {

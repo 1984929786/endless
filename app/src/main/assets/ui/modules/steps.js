@@ -24,13 +24,16 @@
   //   <<WZJ:tool_done|exec>>   工具结束
   //   <<WZJ:text>>             从这里开始是正文
   // 标记可能跨帧断开（流式），所以做残片暂存。
-  // 注意：非得先判 tool_done 再判 tool——`tool\|` 也能匹配 `tool_done|`（`_done` 是 
-  // `[^>]{1,40}` 的一部分）。这个坑被 ci/test_steps.js 的「两个工具」用例抓到过。
-  var DONE_RE = /<<WZJ:tool_done\|([^>]{1,40})>>/;
+  // 2026-12-05 根因（道友实测：工具行一闪就没了，正文里冒出 `:tool_done|exec>>` 这种碎片）：
+  //   下面用 rest.match(RE) 判断「当前位置是不是某个标记」，但 match 不加 ^ 会匹配到
+  //   字符串里**任意位置**。结果：`<<WZJ:tool|exec>><<WZJ:tool_done|exec>>` 开头时，
+  //   DONE_RE 在偏移 17 处命中，而 md[0].length 只有 25，pos 跳错，吃掉一半标记。
+  //   → 必须用 `^` 锚定在 rest 开头（rest 就是从 lt 开始切的）。
+  var DONE_RE = /^<<WZJ:tool_done\|([^>]{1,40})>>/;
   /** 2026-12-05：工具名 → 首次出现的时刻。split() 每次重算，必须外置才能累计秒数。*/
   var toolStartAt = {};
-  var TOOL_RE = /<<WZJ:tool\|([^>]{1,40})>>/;
-  var TEXT_RE = /<<WZJ:text>>/;
+  var TOOL_RE = /^<<WZJ:tool\|([^>]{1,40})>>/;
+  var TEXT_RE = /^<<WZJ:text>>/;
   // 可能是半截标记的尾巴，先扣住
   var PARTIAL_RE = /<<W?Z?J?(:[^>]{0,40})?$/;;
 

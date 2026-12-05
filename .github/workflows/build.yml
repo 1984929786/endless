@@ -129,6 +129,10 @@ jobs:
           # 2026-12-05 会话列表去重（同一会话列三遍）+ 顶栏按钮尺寸/纸飞机。
           node ci/test_ui_session_list.js
           node ci/test_stream_progress.js
+          # 2026-12-05 会话侧栏可用性（道友：记录多了不知道哪个是哪个 /
+          #   进行中的会话没有明显特征）。判当前会话亮条、进行中跳动标、
+          #   相对时间、搜索过滤、条数可见。
+          node ci/test_sidebar_ux.js
           # 资源：图标别名 / 壁纸 / UI 每个按钮在原生侧有实现
           node ci/check_res.js app/src/main
           # UI：JS 语法 + 跨模块导出引用
