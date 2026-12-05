@@ -77,8 +77,9 @@
     <div class="composer">
       <input type="file" id="pickFile" accept="image/*,video/*" style="display:none">
       <button class="pick" id="btnImg" aria-label="发送图片或视频">＋</button>
+      <button class="pick" id="btnChatNew" aria-label="新对话" title="新对话"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
       <textarea id="inp" rows="1" placeholder="说点什么…" enterkeyhint="send"></textarea>
-      <button class="send" id="btnSend" aria-label="发送">↑</button>
+      <button class="send" id="btnSend" aria-label="发送"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M2.5 21.5 22 12 2.5 2.5 2.5 10l13 2-13 2z" fill="currentColor"/></svg></button>
     </div>
   </div>
 
@@ -87,7 +88,7 @@
     <div id="sideMask"></div>
     <div id="sideBox">
       <div class="hdr"><h1>会话</h1>
-        <button class="icon" id="btnNew" aria-label="新对话">＋</button>
+        <span style="flex:1"></span>
         <button class="icon" id="btnSideClose" aria-label="关闭">✕</button>
       </div>
   <div id="sessions"></div>

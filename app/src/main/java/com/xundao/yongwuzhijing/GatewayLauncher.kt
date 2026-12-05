@@ -1142,17 +1142,31 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         val dir = sessionsDir()
         val reg = registry()
         val items = ArrayList<Triple<String, String, Long>>() // key, fileId, mtime
+        // 同一短 id 只收一条（注册表里可能同时有 <uuid> 和 agent:main:openai:<uuid> 两条 key）
+        val seenShort = HashSet<String>()
         for (k in reg.keys()) {
             val sid = reg.optJSONObject(k)?.optString("sessionId") ?: continue
             val f = File(dir, sid + ".jsonl")
             if (!f.exists()) continue
+            val sh = sid.removePrefix("agent:main:openai:")
+            if (!seenShort.add(sh)) continue
             items.add(Triple(k, sid, f.lastModified()))
         }
         // 注册表里没有的（历史遗留/boot 记录）也列出来，排后面
-        val known = HashSet(items.map { it.second })
+        // 2026-12-05 修「同一会话列三遍」：
+        //   注册表记的是 agent:main:openai:<uuid>，目录里可能存在 <uuid>.jsonl 和
+        //   agent:main:openai:<uuid>.jsonl 两份（旧版本两套 id 格式留下的）。
+        //   以前 known 按全名比，两边名字不同就各收一次 → 列表里同一个对话出现两三条。
+        //   现在统一按「去掉 agent:main:openai: 之后的短 id」去重，并把两份合并成一个条目。
+        fun shortOf(s: String) = s.removePrefix("agent:main:openai:")
+        val known = HashSet(items.map { shortOf(it.second) })
         dir.listFiles()?.filter { it.name.endsWith(".jsonl") && !it.name.contains(".deleted-") }?.forEach {
             val id = it.name.removeSuffix(".jsonl")
-            if (!known.contains(id) && !id.startsWith("boot-") && !id.startsWith("plugin-")) items.add(Triple(id, id, it.lastModified()))
+            if (id.startsWith("boot-") || id.startsWith("plugin-")) return@forEach
+            val sh = shortOf(id)
+            if (known.contains(sh)) return@forEach
+            known.add(sh)
+            items.add(Triple(id, id, it.lastModified()))
         }
         items.sortByDescending { it.third }
         for (t in items.take(80)) {

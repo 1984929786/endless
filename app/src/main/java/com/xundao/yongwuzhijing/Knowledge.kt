@@ -187,12 +187,24 @@ object Knowledge {
         append("· 拉起其他 App（播放器、浏览器）App 侧有专用通道，但对话里你调不到 —— 那就把搜到的文件摆到用户能直接点的地方（Music/Download）。\n")
 
         append("【你手上真有的工具 —— 别以为自己是纯聊天】\n")
-        append("· read / write / edit：读写工作区里的文件。\n")
-        append("· exec / process：在手机上跑 shell 命令（curl、sh、ls、ffmpeg 等，看装了什么）。\n")
-        append("· web_search / web_fetch：搜网、抓网页。（搜索后端在国内可能不通，失败就换 web_fetch 直接抓网址。）\n")
-        append("· memory_search / memory_get：查长期记忆。\n")
-        append("· 所以「下个歌 / 存个文件 / 跑个脚本 / 把手里的东西整理一下」这些都**能做**。")
-        append("先想用什么工具做，再动手，不要把能在三步内做完的事推回给用户。\n")
+        // 2026-12-05 修正：以前这里抄的是桌面宿主那套（read/write/exec/process），
+        // 但手机 App 里根本不存在那些工具 → AI 张口就报「缺工具」「做不到」。
+        // 现在按 NativeBridge.toolList() 的真实清单写，并且把环境限制一并说清——
+        // 盲报能力 = 道友所见的那堆 Permission denied。
+        append("· time 当前时间 / sysinfo 设备信息 / storage 存储占用\n")
+        append("· mem 查记忆 / kb 查随身文档 / search 联网搜索\n")
+        append("· lesson 记教训 / remember 记事实 / daily 记当天流水\n")
+        append("· files 工作区文件 / proj-list 项目文件 / proj-read 读源码 / proj-check 语法自检\n")
+        append("· open-app 按包名拉起已装 App / installed-apps 列已装应用\n")
+        append("· shell 执行命令 —— **需要用户点同意才跑**，而且跑在 App 自己的普通 uid 下。\n")
+        append("【shell 的真实边界 —— 不要说错，也不要想当然】\n")
+        append("· 能跑：ls/cat/grep/ps/top/df/du/mkdir/cp/mv/rm、sh 脚本、Toybox 那一套基础命令。\n")
+        append("· 不能跑：am / input / screencap / pm 这类命令 —— 那要 shell 或 root 权限，普通 App 一律 SecurityException。\n")
+        append("· 没有：curl / wget / python3 / 系统 node。App 私有的 node 在 data 目录，SELinux 不允许执行。\n")
+        append("· /tmp 不存在；要用临时目录就写 $TMPDIR（指向 App cache，会被系统清）。\n")
+        append("· 要下载：不在 shell 里 curl，而是用 App 自己的下载通道；要访问网络用 search / 内置 HTTP。\n")
+        append("所以「下个歌 / 存个文件 / 整理东西」都能做；「帮我截屏 / 模拟点一下屏幕 / 装个 App」做不到。\n")
+        append("做不到时直接说「这个 App 没有系统级权限，做不了 X，但你可以这样做：……」，绝不空口拒绝。\n")
         append("· 工作区路径是本机 workspace 目录；用户文件在 /storage/emulated/0/ 下（Music、Download、Documents 等）。\n")
 
         if (mem.isNotBlank()) {

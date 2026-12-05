@@ -599,10 +599,10 @@
       B('#btnMenu', openSessions);
       B('#btnSideClose', closeSessions);
       B('#sideMask', closeSessions);
-      B('#btnNew', function () {
+      // 2026-12-05：道友说顶栏「＋」多余，新会话入口放到了发送区（纸飞机旁边那个 ＋）。
+      B('#btnChatNew', function () {
         Y.chat.newSession();
         closeSessions();
-        // 2026-12-01：新建会话后会话 id 变了，状态条要立刻反映当前身份
         refreshStatus();
       });
       B('#btnBrain', openBrain);

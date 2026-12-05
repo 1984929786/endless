@@ -28,8 +28,11 @@ input,textarea{font:inherit;color:var(--text)}
 .dot.wait{background:var(--warn);animation:pulse 1.4s infinite}
 .dot.off{background:var(--bad)}
 .icon{width:36px;height:36px;display:flex;align-items:center;justify-content:center;border-radius:10px;
-  color:var(--bronze);font-size:18px;flex-shrink:0}
+  color:var(--bronze);font-size:18px;flex-shrink:0;line-height:1;padding:0}
 .icon:active{background:rgba(205,127,50,.12)}
+/* 2026-12-05：实测发现「＋」是全角、「✕」是半角，同样 box 里字形宽度不等 → 看起来大小不一。
+   统一用固定字号 + 行高 1 + padding 0，符号差异就不会把视觉尺寸带偏。
+   并且「＋ 新建会话」已从顶栏移除（道友要求），只剩 ✕。 */
 
 /* ---------- 聊天 ---------- */
 #msgs{flex:1;overflow-y:auto;padding:14px 12px 6px;-webkit-overflow-scrolling:touch}
@@ -127,6 +130,7 @@ input,textarea{font:inherit;color:var(--text)}
 .send{width:42px;height:42px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;justify-content:center;
   background:linear-gradient(135deg,var(--bronze),var(--bronze-dim));color:#12151b;font-size:18px;font-weight:700}
 .send:active{transform:scale(.94)}
+.send svg{width:19px;height:19px;display:block;transform:rotate(0deg);margin-left:-1px}
 .send.stop{background:linear-gradient(135deg,var(--bad),#b91c1c);color:#fff;font-size:14px}
 .send[disabled]{opacity:.35}
 /* 2026-12-01：发图按钮与待发预览 */
