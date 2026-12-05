@@ -201,7 +201,7 @@ object Knowledge {
         append("· 能跑：ls/cat/grep/ps/top/df/du/mkdir/cp/mv/rm、sh 脚本、Toybox 那一套基础命令。\n")
         append("· 不能跑：am / input / screencap / pm 这类命令 —— 那要 shell 或 root 权限，普通 App 一律 SecurityException。\n")
         append("· 没有：curl / wget / python3 / 系统 node。App 私有的 node 在 data 目录，SELinux 不允许执行。\n")
-        append("· /tmp 不存在；要用临时目录就写 $TMPDIR（指向 App cache，会被系统清）。\n")
+        append("· /tmp 不存在；要用临时目录就写 \$TMPDIR（指向 App cache，会被系统清）。\n")
         append("· 要下载：不在 shell 里 curl，而是用 App 自己的下载通道；要访问网络用 search / 内置 HTTP。\n")
         append("所以「下个歌 / 存个文件 / 整理东西」都能做；「帮我截屏 / 模拟点一下屏幕 / 装个 App」做不到。\n")
         append("做不到时直接说「这个 App 没有系统级权限，做不了 X，但你可以这样做：……」，绝不空口拒绝。\n")
