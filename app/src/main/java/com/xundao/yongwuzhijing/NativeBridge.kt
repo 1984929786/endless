@@ -34,6 +34,11 @@ class NativeBridge(private val context: Context) {
     }
 
     private val gw get() = GatewayLauncher.get(context)
+
+    init {
+        // 2026-12-05：让 Http 能读到网关日志（流里出现 "internal error" 时去查真因）
+        try { Http.gwLogFile = gw.logFile() } catch (_: Throwable) {}
+    }
     private val store get() = BrainStore.get(context)
 
     // ================= 启动 =================

@@ -13,6 +13,43 @@ import java.net.URL
 object Http {
     data class Resp(val code: Int, val text: String, val ms: Long)
 
+    /**
+     * 2026-12-05（道友实测：新会话回「Error: internal error」）：
+     *   网关流式分支自己抛异常时，把 "Error: internal error" 当成**正文**写进流里，
+     *   真正的异常只在网关自己的 stderr（gateway.log）。
+     *   这里存一下日志文件位置（由 NativeBridge 启动时注入），出这种错时去抓真实原因。
+     */
+    @Volatile var gwLogFile: File? = null
+
+    /**
+     * 从网关日志尾部找出这次失败的真因。找不到就给一句能行动的话。
+     * 网关 logWarn 的格式是 `openai-compat: streaming chat completion failed: <err>`，
+     * 也可能是其它 `xxx failed:` 行。
+     */
+    fun diagnoseInternal(logFile: File?): String {
+        val f = logFile ?: gwLogFile
+        val tail = try { if (f != null && f.exists()) Tail.read(f, 400) else "" } catch (_: Throwable) { "" }
+        if (tail.isBlank()) {
+            return "\n\n（网关内部报错，但日志暂时读不到）\n" +
+                "可以在「设置 → 日志」里看到完整记录。"
+        }
+        // 优先找最近的一条失败行
+        val keys = listOf("chat completion failed", "streaming response failed", "non-stream response failed",
+            "request failed", "failed:", "Error:", "error:")
+        val lines = tail.split('\n')
+        var hit = ""
+        for (i in lines.indices.reversed()) {
+            val ln = lines[i]
+            if (keys.any { ln.contains(it) } && !ln.contains("internal error")) { hit = ln.trim(); break }
+        }
+        if (hit.isBlank()) hit = lines.lastOrNull { it.isNotBlank() }?.trim().orEmpty()
+        if (hit.isBlank()) return ""
+        // 日志带时间戳前缀，截到 600 字以内，避免糊满一屏
+        val brief = if (hit.length > 600) hit.take(600) + "…" else hit
+        return "\n\n网关内部出错，真实原因：\n" + brief +
+            "\n\n（完整日志见「设置 → 日志」）"
+    }
+
     fun json(url: String, method: String, headers: Map<String, String>, body: String?, timeoutMs: Int): Resp {
         val t0 = System.currentTimeMillis()
         val conn = URL(url).openConnection() as HttpURLConnection
@@ -341,11 +378,26 @@ object GatewayClient {
                     ?: return@streamSse
                 val c = d.optString("content", "")
                 if (c.isNotEmpty()) {
-                    if (!gotAny) h.upsertStep("收到回应，正在生成…", done = true)
-                    textOut.append(c)
-                    chars += c.length; gotAny = true
-                    if (round == 0 && !started) { h.markStarted(); started = true }
-                    h.appendText(c)
+                    // 2026-12-05（道友实测：点新会话回「Error: internal error」）：
+                    // 网关流式分支自己抛异常时，会把 "Error: internal error" 当作**正文**写进流里
+                    // （dist/gateway-cli-*.js 的 catch：content: "Error: internal error"）。
+                    // App 以前把它当普通文字渲染，用户只能看到一句没头没尾的报错。
+                    // 真正的异常只在网关自己的 stderr（gateway.log）里。
+                    // 这里识别出来 → 去拉日志尾部，把真实原因找出来一起展示。
+                    if (c.contains("internal error")) {
+                        val why = diagnoseInternal(gwLogFile)
+                        val shown = if (why.isNotBlank()) why else c
+                        textOut.append(shown)
+                        h.appendText(shown)
+                        chars += shown.length; gotAny = true
+                        if (round == 0 && !started) { h.markStarted(); started = true }
+                    } else {
+                        if (!gotAny) h.upsertStep("收到回应，正在生成…", done = true)
+                        textOut.append(c)
+                        chars += c.length; gotAny = true
+                        if (round == 0 && !started) { h.markStarted(); started = true }
+                        h.appendText(c)
+                    }
                 }
                 // 2026-12-05 道友要求「全过程细节，不只是思考中」。
                 // 网关的 tool_calls 是分帧吐过来的（先是函数名，再一点点参数），

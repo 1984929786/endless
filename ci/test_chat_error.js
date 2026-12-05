@@ -18,6 +18,9 @@ const path = require('path');
 
 const p = process.argv[2] || 'app/src/main/assets/ui/modules/chat.js';
 const src = fs.readFileSync(p, 'utf8');
+const BASE = path.join(__dirname, '..', 'app', 'src', 'main', 'java', 'com', 'xundao', 'yongwuzhijing');
+const httpKt = fs.readFileSync(path.join(BASE, 'Http.kt'), 'utf8');
+const nbKt = fs.readFileSync(path.join(BASE, 'NativeBridge.kt'), 'utf8');
 
 function stripComments(s) {
   // 去掉 // 行注释和 /* */ 块注释，避免注释里的文字骗过检查
@@ -56,5 +59,13 @@ ok('判死前有冷却（n >= 8 或 12000ms），不是 3 次轮询就杀',
 // C. 判死前要有二次确认
 ok('判死前有一次确认（_confirmDead）', /_confirmDead/.test(deadGuard));
 
+// D. 2026-12-05（道友实测：新会话回「Error: internal error」，看不出真因）：
+//   网关流式分支抛异常时会把 "Error: internal error" 当正文写进流里。
+//   App 必须识别它、去网关日志里找真实异常、把真因展示出来。
+//   以前直接当普通文字渲染 → 道友只能看到一句没头没尾的报错。
+ok('识别流里的 internal error 伪正文', /contains\(\s*"internal error"\s*\)/.test(httpKt));
+ok('有 diagnoseInternal 去查真因', /fun diagnoseInternal\(/.test(httpKt));
+ok('真因来自网关日志', /Tail\.read\(/.test(httpKt));
+ok('NativeBridge 注入了日志路径', /Http\.gwLogFile\s*=/.test(nbKt));
 console.log(fail === 0 ? 'PASS 聊天错误透传/假死检查全通过' : '---- ' + pass + ' pass / ' + fail + ' fail ----');
 process.exit(fail === 0 ? 0 : 1);
