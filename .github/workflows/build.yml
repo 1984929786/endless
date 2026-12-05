@@ -119,6 +119,9 @@ jobs:
           node ci/test_session_path.js
           # 2026-12-05 过程可见全链路（产生→快照→送出→渲染），缺一环就静默空白。
           node ci/test_steps_pipeline.js
+          # 2026-12-05 并联双链：网关和我方各写各的，会形成两条 parentId 链。
+          # 从末端回溯只拿到短链 → 记得开头、忘了中途。必须挫败。
+          node ci/test_forked_chain.js
           # 资源：图标别名 / 壁纸 / UI 每个按钮在原生侧有实现
           node ci/check_res.js app/src/main
           # UI：JS 语法 + 跨模块导出引用

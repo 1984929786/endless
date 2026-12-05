@@ -108,16 +108,21 @@ object SessionParser {
             cur = if (pid.isEmpty()) null else byId[pid]
         }
         chain.reverse()
-        // 2026-12-05 容错：如果回溯在文件中途断了（parentId 指向一个不存在的 id），
-        // 以前就直接用这条残缺的链 —— 于是模型只看得到最后几句，前面全忘（道友实测「只有你那句你好」）。
-        // 根因已修（写入侧改用完整 UUID），但**旧会话文件里已经混了大量 8 位 id，不可修复地断了链**。
-        // 所以这里必须能退化：链明显短于文件实际消息数时，改成「按文件顺序取最后一段」。
-        // 这不是掩盖 bug，是让旧数据仍可读 —— 宁可多带几句上下文，也不要让它失忆。
+        // 2026-12-05 重大修正（道友实测：记得第一句，后面全忘）：
+        // 以前链不完整时才退化；但「链完整但走错了分支」这条路径没被覆盖：
+        // 网关和我方各写各的，文件里长出两条并联链，从末端回溯只会拿到其中一条短链。
+        // 结果：模型只看得到最后几句，而最早的「你好」因在主干源头反而被带进来。
+        //
+        // 现在改为：**只要检测到可能有多条链，就以文件物理顺序为准**。
+        // 理由：jsonl 是按时间 append 的，物理顺序 == 对话发生的顺序，
+        // 这比 parentId 回溯更可靠（parentId 只能证明「回复关系」，
+        // 不能证明「时间顺序」，而对话上下文需要的是时间顺序）。
+        //
+        // 判据：链上的 message 数 < 文件里 message 总数 → 一定有分叉，走文件顺序。
         val msgCount = objs.count { it.optString("type") == "message" }
         val inChain = chain.count { it.optString("type") == "message" }
         if (msgCount > 0 && inChain < msgCount) {
-            // 链不完整：按文件顺序取全部消息（上限由调用方按字符预算再截），
-            // 非 message 的控制类节点（session/model_change）保留但不参与父子链判断。
+            // 分叉：按文件顺序返回全部消息（调用方会按字符预算从尾部截）。
             return objs
         }
         return chain
@@ -218,9 +223,51 @@ object SessionParser {
         return n
     }
 
-    fun lastId(f: File): String = try {
-        chainOf(f)?.lastOrNull { it.optString("id").isNotEmpty() }?.optString("id") ?: ""
-    } catch (t: Throwable) { "" }
+    /**
+     * 2026-12-05 重大修正：parentId 必须取「文件里物理最后一条有 id 的记录」，
+     * 不能用 chainOf().last —— 前者是「时间上最新的」，后者是「当前分支的末端」。
+     *
+     * 为什么这是个坑（道友实测：记得第一句「你好」，后面的全忘）：
+     * 网关自己也会往同一个 jsonl 写 assistant 消息，用的是**它自己的** parentId，
+     * 它根本不知道我方插进去的新消息。两边各写各的，文件里就会长出两条并联的链。
+     * 而 chainOf() 从「文件最后一个有 id 的节点」回溯 —— 如果不巧最后那条
+     * 挂在旧分支上，回溯出来的就是一条**很短的链**，于是：
+     *   · toJson 拿这段短链当上下文 → 模型只看到最后几句；
+     *   · 而最早那句「你好」因为位于主干源头，反而被包含进来。
+     * 这正好是「记得开头、忘了中途」的形状。
+     *
+     * 修法：追加消息时，parentId 无条件指向**物理顺序上的最后一条**，
+     * 保证文件始终是一条从头到尾的单链；网关那边不管怎么写，
+     * 我们总是接在最新的一条后面，不会另起分支。
+     */
+    fun lastPhysicalId(f: File): String {
+        return try {
+            if (!f.exists()) return ""
+            var last = ""
+            f.bufferedReader(Charsets.UTF_8).use { r ->
+                while (true) {
+                    val line = r.readLine() ?: break
+                    if (line.length < 2 || line[0] != '{') continue
+                    try {
+                        val o = JSONObject(line)
+                        val id = o.optString("id")
+                        if (id.isNotEmpty()) last = id
+                    } catch (_: Throwable) {}
+                }
+            }
+            last
+        } catch (t: Throwable) { "" }
+    }
+
+    fun lastId(f: File): String {
+        // 优先用物理末条（与 append 时的 parentId 保持一致）；
+        // 读不出来（空文件/损坏）才退到链式末端。
+        return try {
+            val phys = lastPhysicalId(f)
+            if (phys.isNotEmpty()) phys
+            else chainOf(f)?.lastOrNull { it.optString("id").isNotEmpty() }?.optString("id") ?: ""
+        } catch (t: Throwable) { "" }
+    }
 
     fun lastAssistant(f: File): String {
         val chain = chainOf(f) ?: return ""
