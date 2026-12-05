@@ -108,6 +108,18 @@ object SessionParser {
             cur = if (pid.isEmpty()) null else byId[pid]
         }
         chain.reverse()
+        // 2026-12-05 容错：如果回溯在文件中途断了（parentId 指向一个不存在的 id），
+        // 以前就直接用这条残缺的链 —— 于是模型只看得到最后几句，前面全忘（道友实测「只有你那句你好」）。
+        // 根因已修（写入侧改用完整 UUID），但**旧会话文件里已经混了大量 8 位 id，不可修复地断了链**。
+        // 所以这里必须能退化：链明显短于文件实际消息数时，改成「按文件顺序取最后一段」。
+        // 这不是掩盖 bug，是让旧数据仍可读 —— 宁可多带几句上下文，也不要让它失忆。
+        val msgCount = objs.count { it.optString("type") == "message" }
+        val inChain = chain.count { it.optString("type") == "message" }
+        if (msgCount > 0 && inChain < msgCount) {
+            // 链不完整：按文件顺序取全部消息（上限由调用方按字符预算再截），
+            // 非 message 的控制类节点（session/model_change）保留但不参与父子链判断。
+            return objs
+        }
         return chain
     }
 

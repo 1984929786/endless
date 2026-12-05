@@ -81,9 +81,18 @@ chk('hook 的 paths 指向 IDENTITY.md', /put\("paths",\s*JSONArray\(\)\.put\("I
 chk('hook internal.enabled = true', /internal\.put\("enabled",\s*true\)/.test(gl));
 chk('身份卡名为无极', /\*\*Name:\*\* 无极/.test(gl));
 
-chk('配置检查在 procAlive 之前（否则网关活着就永远不会写配置）',
-  gl.indexOf('val changed = writeConfigIfNeeded()') > 0 &&
-  gl.indexOf('val changed = writeConfigIfNeeded()') < gl.indexOf('if (procAlive()) return true'));
+chk('配置检查在 procAlive 之前（否则网关活着就永远不会写配置）', (function () {
+  // 2026-12-05：判据改成「在 start() 函数体内比较」。
+  // 以前用全局 indexOf 找 'if (procAlive()) return true'，但 isRunning() 里也有同样的调用，
+  // 而且我把那个表达式改写过 —— 全局定位会锚错地方，把正确顺序判成错。
+  // 正确做法：只在 start() 体内比位置。
+  var a = gl.indexOf('fun start(): Boolean');
+  if (a < 0) return false;
+  var seg = gl.slice(a, a + 4000);
+  var w = seg.indexOf('val changed = writeConfigIfNeeded()');
+  var p2 = seg.indexOf('if (procAlive()) return true');
+  return w > 0 && p2 > 0 && w < p2;
+})());
 chk('配置变了会重启网关使其生效', /if \(changed\)/.test(gl) && /stop\(\)/.test(gl));
 chk('writeConfigIfNeeded 返回 Boolean 并算三份指纹',
   /fun writeConfigIfNeeded\(\): Boolean/.test(gl) && /before != after \|\| idChanged \|\| apChanged/.test(gl));

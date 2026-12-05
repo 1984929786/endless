@@ -113,6 +113,10 @@ jobs:
           node ci/test_heap.js
           # 2026-12-05 加：过程必须看得见（等回应/思考中/第N轮调工具带参数）。
           node ci/test_process_ui.js
+          # 2026-12-05 加：会话路径一致性 + 节点 id 必须是完整 UUID。
+          # 起因：id 被 take(8) 截断，网关写完整 UUID → chainOf 回溯断链 →
+          # 模型只看得到最后一句（道友实测「只有你那句你好」）。
+          node ci/test_session_path.js
           # 资源：图标别名 / 壁纸 / UI 每个按钮在原生侧有实现
           node ci/check_res.js app/src/main
           # UI：JS 语法 + 跨模块导出引用

@@ -117,18 +117,18 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             am.getMemoryInfo(mi)
             (mi.availMem / (1024L * 1024L)).toInt()
         } catch (_: Throwable) { 0 }
-        // 2026-12-05 实测基准（本机同一时刻）：
-        //   宿主 com.xundao.openclaw 网关正常跑着，RSS 只有 238MB。
-        //   说明「一个能正常干活的网关」真实需要的就是 256~384MB 的量级。
-        //   而我上一版给永无止境定了 512~1024MB 的下限 —— 比实际需要大一倍以上，
-        //   在只剩 247M 的机器上就是主动去撞 LMK。
-        // 现在的规则：
-        //   · 不按总量算，按真剩余量算
-        //   · 上限封顶 384MB（实测够用），太小就按剩余量缩
-        //   · 下限降到 96MB —— 宁可 GC 频繁一点，也绝不被系统一枪爆头
-        val cap = 384
-        val budget = if (availMb > 0) minOf(availMb / 2, cap) else 256
-        return budget.coerceIn(96, cap)
+        // 2026-12-05 第三次改。前两版都错：
+        //   ① 先写死 320MB —— 错在“常数”，但 320 本身并不离谱；
+        //   ② 再按总量/4 算 —— 算出 1GB，被 LMK 杀；
+        //   ③ 再按剩余量 40% —— 只剩 240M 时算出 96~120MB，**太小**，
+        //      node 跑 openclaw 网关根本不够，会被自己的 V8 搞成 OOM 退出。
+        //      道友看到的“灯频繁重启”就有这一份。
+        // 现在：以 320MB 为基线（2026-12-03 实机实测“能完整跑完一轮长回答”的量），
+        //   只在真剩余内存不够时才降，且绝不低于 192MB（低于这个值网关起不来）。
+        val base = 320
+        val floor = 192              // 低于此值 node 跑不动网关，宁可让它被杀也别让它自杀
+        val want = if (availMb > 0) minOf(base, maxOf(floor, availMb - 160)) else base
+        return want.coerceIn(floor, 512)
     }
 
     /** 解压 assets（幂等：版本标记一致就跳过） */
@@ -318,11 +318,31 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             // 很可能是探测到了旁边另一个 App（com.xundao.openclaw 跑在 18789）的网关。
             // 只要能通就返回 true，于是界面显示“就绪”，消息全发给了别人。
             // 现在：必须同时要么本进程活着、要么 pid 文件对应进程存在，才算“自己的网关”。
-            if (!probePort(p)) false
-            else if (proc?.isAlive == true) true
-            else readPidAlive()
+            //
+            // 2026-12-05（道友报「网关灯频繁重启」）：但这条判据有个副作用 ——
+            // 网关从启动到端口可用有 1~3 秒空窗，期间 probePort=false，
+            // 守夜线程就把“正在启动”认成“死了” → 拉起 → 端口又断 → 灯又红。
+            // 一个正在启动的网关被自己人反复杀，这是自扰。
+            // 现在：只要进程活着，就算“运行中”（端口未就绪由 HTTP 那盏灯单独表达）。
+            if (procAlive()) return true
+            // 不是本 App 起了子进程（比如从 pid 文件接管），才要求端口必须能通
+            return probePort(p) && readPidAlive()
         } catch (t: Throwable) { false }
     }
+
+    /**
+     * 2026-12-05：新增。只看「我的网关进程还活着吗」，不要求端口已就绪。
+     *
+     * 起因：道友报「网关灯频繁重启」。查下来不是网关真在重启，是**判据抖动**：
+     *   网关启动到端口可用之间有 1~3 秒空窗，isRunning() 此时返回 false →
+     *   守夜线程看到「不在」→ 拉起 → 端口又断 → 灯又红 → 死循环。
+     * 一个“正在启动”的网关被自己人当成“死了”，这是典型的自我干扰。
+     *
+     * 守护与健康判断必须分开：
+     *   · 进程活 → 不重启（哪怕端口还没通）
+     *   · 进程死 → 立刻重启
+     *   · 端口就绪与否 → 只影响 HTTP 那盏灯，不影响是否重启
+     */
 
     /**
      * 2026-12-01 网络自检：用本 App 自己的 libnode.so 发一次真实请求。
@@ -1348,8 +1368,14 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             val msg = JSONObject().put("role", "user")
                 .put("content", content)
                 .put("timestamp", System.currentTimeMillis())
+            // 2026-12-05 严重缺陷修复：这里原来用 UUID.toString().take(8) —— 只取 8 位！
+            // 而网关自己写进同一个 jsonl 的是完整 UUID。
+            // chainOf() 是「从最后一条顺 parentId 往回走」，父节点用 8 位前缀去查完整 UUID，
+            // 永远查不到 → 链路在第一个由我方写入的节点处截断 →
+            // 模型只看得到最后一段（道友实测：「只有你那句你好」）。
+            // 现在：一律用完整 UUID，与网关保持一致。
             val line = JSONObject().put("type", "message")
-                .put("id", UUID.randomUUID().toString().take(8))
+                .put("id", UUID.randomUUID().toString())
                 .put("parentId", lastId)
                 .put("timestamp", nowIso())
                 .put("message", msg)
@@ -1387,8 +1413,9 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             val msg = JSONObject().put("role", "assistant")
                 .put("content", content)
                 .put("timestamp", System.currentTimeMillis())
+            // 2026-12-05：同 appendUserMessage，id 必须用完整 UUID。
             val line = JSONObject().put("type", "message")
-                .put("id", UUID.randomUUID().toString().take(8))
+                .put("id", UUID.randomUUID().toString())
                 .put("parentId", lastId)
                 .put("timestamp", nowIso())
                 .put("message", msg)
