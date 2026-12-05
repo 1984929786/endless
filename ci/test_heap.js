@@ -35,18 +35,26 @@ ok('按 availMem（剩余可用）算，而不是 totalMem（总量）', /availM
 ok('没有用 totalMem 当堆预算依据', !/totalMb\s*\/\s*4/.test(body) && !/totalMem\s*\)\s*\/\s*\(1024/.test(body));
 
 // B/C. 必须 clamp，且下限要小（内存紧张时要能缩）
-const clamp = body.match(/coerceIn\(\s*(\d+)\s*,\s*(\d+)\s*\)/);
+const clamp = body.match(/coerceIn\(\s*(\d+)\s*,\s*(\w+)\s*\)/);
 ok('堆上限有 coerceIn 夹逼区间', !!clamp);
+let hiNum = 0;
 if (clamp) {
-  const lo = parseInt(clamp[1], 10), hi = parseInt(clamp[2], 10);
+  const lo = parseInt(clamp[1], 10);
   ok('下限 <= 256MB（内存紧张时允许很小）', lo <= 256, 'lo=' + lo);
-  ok('上限 <= 1024MB（不能把整机内存都吃掉）', hi <= 1024, 'hi=' + hi);
-  ok('区间有序', lo < hi, lo + '..' + hi);
+  const hiRaw = clamp[2];
+  hiNum = /^\d+$/.test(hiRaw) ? parseInt(hiRaw, 10)
+    : parseInt((body.match(/val\s+cap\s*=\s*(\d+)/) || [])[1] || '0', 10);
+  ok('上限 <= 1024MB（不能把整机内存都吃掉）', hiNum > 0 && hiNum <= 1024, 'hi=' + hiNum);
+  // 2026-12-05 实测：宿主网关 RSS 238MB。永无止境没理由要更大的堆。
+  ok('上限 <= 512MB（实测 238MB 就够干活，不该要大堆）', hiNum > 0 && hiNum <= 512, 'hi=' + hiNum);
+  ok('区间有序', hiNum > lo, lo + '..' + hiNum);
 }
 
-// 百分比不能是 100%（不留余量给系统和 App）
+// 必须给系统留余量：取可用内存的一半，或按 <70% 比例
+const half = /availMb\s*\/\s*2/.test(body);
 const pct = body.match(/\*\s*(\d+)\s*\/\s*100/);
-ok('取可用内存的百分比 < 70%（要留余量给系统/UI）', pct && parseInt(pct[1], 10) < 70, pct ? pct[1] + '%' : '未找到百分比');
+ok('按可用内存的一半或 <70% 取，留余量给系统/UI',
+  half || !!(pct && parseInt(pct[1], 10) < 70));
 
 console.log(fail === 0 ? 'PASS 网关堆上限检查全通过' : '---- ' + pass + ' pass / ' + fail + ' fail ----');
 process.exit(fail === 0 ? 0 : 1);

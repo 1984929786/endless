@@ -449,9 +449,9 @@ class NativeBridge(private val context: Context) {
                     .put("content", textBuf.toString()).put("tool_calls", tc))
                 for (c in calls) {
                     val name = c.optString("name")
-                    h.step("用工具：" + name)
+                    h.step("第" + (round + 1) + "轮 · 调 " + name + ToolLoop.shortArgs(c.optString("args")))
                     val out = ToolLoop.exec(name, c.optString("args"), context, projRoot)
-                    h.step("完成：" + name, done = true)
+                    h.step("完成：" + name + "（" + out.length + " 字）", done = true)
                     msgs.put(JSONObject().put("role", "tool").put("tool_call_id", c.optString("id"))
                         .put("content", out.take(8000)))
                 }
@@ -495,9 +495,9 @@ class NativeBridge(private val context: Context) {
                 msgs.put(JSONObject().put("role", "assistant").put("content", textBuf.toString()).put("tool_calls", tc))
                 for (c in calls) {
                     val name = c.optString("name")
-                    h.step("用工具：" + name)
+                    h.step("第" + (round + 1) + "轮 · 调 " + name + ToolLoop.shortArgs(c.optString("args")))
                     val out = ToolLoop.exec(name, c.optString("args"), context, projRoot)
-                    h.step("完成：" + name, done = true)
+                    h.step("完成：" + name + "（" + out.length + " 字）", done = true)
                     msgs.put(JSONObject().put("role", "tool").put("tool_call_id", c.optString("id")).put("content", out.take(8000)))
                 }
             }

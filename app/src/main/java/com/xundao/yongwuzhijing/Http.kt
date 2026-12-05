@@ -113,6 +113,24 @@ class StreamHandle(val id: String, val sessionId: String) {
         steps.add(JSONObject().put("s", msg).put("done", done).put("err", err).put("t", System.currentTimeMillis()))
         if (steps.size > 40) steps.removeAt(0) // 防脏数据把快照撑大
     }
+
+    /**
+     * 2026-12-05：把上一行未完成的步骤换成新文字，而不是再压一行。
+     * 起因：道友说「界面完全没展示工作过程」。旧逻辑只在工具调用前后各点一下，
+     * 而“模型正在想、正在写、正在等首字节”那些真正耗时的阶段全是一片空白。
+     * 用 upsert：同一阶段反复刷新描述，步骤列表才不会涨成一堆废话。
+     */
+    @Synchronized fun upsertStep(msg: String, done: Boolean = false, err: Boolean = false) {
+        if (steps.isNotEmpty()) {
+            val last = steps[steps.size - 1]
+            if (!last.optBoolean("done")) {
+                last.put("s", msg).put("err", err).put("t", System.currentTimeMillis())
+                if (done) last.put("done", true)
+                return
+            }
+        }
+        step(msg, done, err)
+    }
     @Synchronized fun appendText(s: String) { text.append(s) }
     @Synchronized fun appendReasoning(s: String) { reasoning.append(s) }
     @Synchronized fun progress() { kick() }
@@ -202,6 +220,9 @@ object DirectClient {
             body.put("tool_choice", "auto")
         }
         try {
+            // 2026-12-05：以前从点击发送到看首字之间是**完全静默的**（最长 300 秒）。
+            // 用户看到的就是“卡住了、没反应、不知道它在不在干”。先报一声。
+            h.step("已发出，等模型回应…")
             h.markStarted()
             Http.streamSse(baseUrl + "/chat/completions", mapOf("Authorization" to "Bearer " + key),
                 body.toString(), 600000) { line ->
@@ -213,7 +234,12 @@ object DirectClient {
                     val d = JSONObject(payload).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")
                         ?: return@streamSse
                     val rsn = if (d.has("reasoning_content")) d.optString("reasoning_content") else d.optString("reasoning", "")
-                    if (rsn.isNotEmpty()) h.appendReasoning(rsn)
+                    if (rsn.isNotEmpty()) {
+                        h.appendReasoning(rsn)
+                        // 2026-12-05：推理内容以前只存在句柄里，界面根本不显示 ——
+                        // 但模型“正在想什么”恰恰是用户最想看见的过程。
+                        h.upsertStep("思考中：" + rsn.trim().takeLast(60).replace("\n", " "))
+                    }
                     val c = d.optString("content", "")
                     if (c.isNotEmpty()) { h.appendText(c); streamOut?.append(c) }
                     // 2026-12-03：累积工具调用分片（OpenAI 流式格式：id/name 在首片，arguments 逐片拼接）
@@ -294,6 +320,10 @@ object GatewayClient {
                     h.appendText(c)
                 }
                 d.optJSONArray("tool_calls")?.let { ToolLoop.mergeCalls(acc, it) }
+                // 2026-12-05：以前只有“收到正文”才 markStarted。模型一上来就调工具、不吐字时，
+                // 看门狗会一直按「首字节预算」等下去（300 秒），界面上看起来像卡死。
+                // 收到任何帧就说明连接活着，该算开始。
+                if (!started) { h.markStarted(); started = true }
                 h.progress()
             } catch (_: Throwable) {}
         }
@@ -347,6 +377,7 @@ object GatewayClient {
             .put("model", "openclaw/default")
             .put("stream", true)
             .put("messages", history)
+        h.step("已交给网关，等模型回应…")
         h.markStarted()
         var gotAny = false
         Http.streamSse("http://127.0.0.1:$port/v1/chat/completions", headers, body.toString(), 600000) { line ->
@@ -467,6 +498,22 @@ object ToolLoop {
             is JSONObject -> a.toString()
             else -> "{}"
         }
+    }
+
+    /**
+     * 2026-12-05：把工具参数压成一行短摘要，给人看。
+     * 「用工具：exec」这种根本不叫过程 —— 用户要的是「它在干什么」。
+     */
+    fun shortArgs(argsJson: String): String {
+        if (argsJson.isBlank()) return ""
+        val brief = try {
+            val o = JSONObject(argsJson)
+            val key = o.keys().asSequence().firstOrNull { o.optString(it).isNotBlank() } ?: return ""
+            o.optString(key)
+        } catch (_: Throwable) { argsJson }
+        val one = brief.replace("\n", " ").replace("  ", " ").trim()
+        if (one.isBlank()) return ""
+        return "：" + one.take(48) + (if (one.length > 48) "…" else "")
     }
 
     /** 执行一次工具调用，返回结果文本（永远不抛，错误也变成文本给模型看） */

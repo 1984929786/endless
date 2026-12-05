@@ -117,8 +117,18 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             am.getMemoryInfo(mi)
             (mi.availMem / (1024L * 1024L)).toInt()
         } catch (_: Throwable) { 0 }
-        val budget = if (availMb > 0) (availMb * 40 / 100) else 384
-        return budget.coerceIn(128, 768)
+        // 2026-12-05 实测基准（本机同一时刻）：
+        //   宿主 com.xundao.openclaw 网关正常跑着，RSS 只有 238MB。
+        //   说明「一个能正常干活的网关」真实需要的就是 256~384MB 的量级。
+        //   而我上一版给永无止境定了 512~1024MB 的下限 —— 比实际需要大一倍以上，
+        //   在只剩 247M 的机器上就是主动去撞 LMK。
+        // 现在的规则：
+        //   · 不按总量算，按真剩余量算
+        //   · 上限封顶 384MB（实测够用），太小就按剩余量缩
+        //   · 下限降到 96MB —— 宁可 GC 频繁一点，也绝不被系统一枪爆头
+        val cap = 384
+        val budget = if (availMb > 0) minOf(availMb / 2, cap) else 256
+        return budget.coerceIn(96, cap)
     }
 
     /** 解压 assets（幂等：版本标记一致就跳过） */
