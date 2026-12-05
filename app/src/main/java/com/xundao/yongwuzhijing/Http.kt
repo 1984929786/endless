@@ -160,8 +160,15 @@ class StreamHandle(val id: String, val sessionId: String) {
     companion object {
         /** 首字节预算：网关要先想、要调工具，慢是正常的。 */
         const val FIRST_BYTE_MS = 300_000L
-        /** 开始吐字之后的空闲预算：卡死要能救。 */
-        const val IDLE_MS = 60_000L
+        /**
+         * 2026-12-05：从 60 秒提到 110 秒（贴近上限，但不是堵住闸门）。
+         * 道友实测 0025：长回答在写到一半时被“已经 60 秒没有新内容”切断。
+         * 但看门狗只在真的 60 秒整零字节时才触发。
+         * 60 秒是我当年随手拍的数，没依据。真卡死时 110 秒也救得回来，
+         * 但慢生成（尤其模型在按工具参数、写长文本时 CPU 打满）不会那么容易被误杀。
+         * 下次若 110 秒还不够，不要无限加大 —— 先查为何服务端真的断流。
+         */
+        const val IDLE_MS = 110_000L
     }
 
     @Synchronized fun snapshot(): JSONObject = JSONObject()
