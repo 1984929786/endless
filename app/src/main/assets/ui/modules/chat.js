@@ -34,7 +34,14 @@
     var h = '<div class="steps' + (live ? ' live' : '') + '">';
     m.steps.forEach(function (s) {
       var cls = 'st' + (s.err ? ' bad' : '') + (s.done ? ' ok' : '');
-      h += '<div class="' + cls + '">' + C.esc(s.s || '') + '</div>';
+      var txt = s.s || '';
+      // 2026-12-05：未完成的工具行加「已跑 Ns」。
+      //   网关在工具执行期里不发任何字节，光靠（streaming）的光标用户不知道它还在不在。
+      if (s.tool && !s.done) {
+        var dd = s.t0 ? Math.max(0, Math.floor((Date.now() - s.t0) / 1000)) : -1;
+        if (dd >= 1) txt = (txt.replace(/…$/, '') || txt) + ' · 已跑 ' + dd + 's';
+      }
+      h += '<div class="' + cls + '">' + C.esc(txt) + '</div>';
     });
     h += '</div>';
     return h;
@@ -276,26 +283,32 @@
       var full = r.text || '';
       if (!m.rsn && r.reasoning) m.rsn = r.reasoning;
       if (!m._type) { m._type = { shown: (m.text || '').length, target: 0, at: 0 }; }
-      if (full.length > m._type.target) m._type.target = full.length;
-      if (m._type.shown < full.length) {
+      // 2026-12-05：先把全文拆成「过程行 + 正文」，打字机只管正文。
+      //   以前用 full.length（含 <<WZJ:...>> 标记）当目标，标记一多就白等。
+      var spFull = splitSteps(full);
+      var plain = spFull.text;
+      if (plain.length > m._type.target) m._type.target = plain.length;
+      if (m._type.shown < plain.length) {
         // 2026-12-05 修：以前每帧只吐 2~6 字，而帧间隔 130ms（轮询间隔）——
         // 一秒只能出 15~45 字。道友的原话是「1 秒输出几个文字？？？」。
         // 病根是把「非流式策略（网关会话/CLI 一次性拿全文）」的打字机效果，
         // 用在了本来就有流的场景上 —— 平白把快的东西拖慢。
         // 现在：按剩余量狠狠加速，一帧直接把「本该已经出现的部分」补齐；
         // 只有剩下很少时留一点打字节奏。抖屏由 patchLast 局部重绘兜着，不会整页闪。
-        var remain = full.length - m._type.shown;
+        var remain = plain.length - m._type.shown;
         var step;
         if (remain > 200) step = remain;        // 落后很多：一帧追平，不做动画
         else if (remain > 60) step = Math.ceil(remain / 2);
         else if (remain > 12) step = 8;
         else step = 3;
-        m._type.shown = Math.min(full.length, m._type.shown + step);
+        m._type.shown = Math.min(plain.length, m._type.shown + step);
       }
       // 2026-12-02：网关把工具调用写成正文「（正在执行：web_search）」。
       // 直接当文字显示 → 用户只看到一堆括号，看不出它在干活。
       // 这里剥成过程行（.steps），正文只留真正要说的话。
-      var sp = splitSteps(full.slice(0, m._type.shown));
+      // 2026-12-05：过程行已在上面拆好了（spFull），这里不再重拆一遍。
+      var sp = { text: plain.slice(0, m._type.shown), steps: spFull.steps };
+      m.text = sp.text;
       m.text = sp.text;
       // 2026-12-05 修：这里以前是 `m.steps = sp.steps`，会把原生侧传下来的步骤**整个覆盖掉**。
       // 而原生侧（StreamHandle.snapshot）才是真正的过程来源：
@@ -303,14 +316,25 @@
       // 一旦正文里恰好也剥出两句括号，原生那份就全没了 —— 这就昰「看不到过程」的原因之一。
       // 现在：正文剥出来的只能**补到后面**，不许覆盖原生已有步骤。
       if (sp.steps.length) {
-        var hadNative = !!(m.steps && m.steps.length && m._stepsSig);
-        if (!hadNative) {
-          m.steps = sp.steps;
-        } else {
-          // 两者都有：以原生为准，只追加正文里没出现过的新行
-          var seen = {};
-          m.steps.forEach(function (x) { seen[x.s || ''] = 1; });
-          sp.steps.forEach(function (x) { if (!seen[x.s || '']) m.steps.push(x); });
+        // 2026-12-05 重写（道友实测：过程区只有一行「思考中」，工具干了什么看不见）：
+        //   WZJ 标记里带的才是真实进度（哪个工具、跑多久、完成没）。
+        //   原生侧 steps 只有「已交给网关」「思考中… 已等 Ns」这类心跳。
+        //   以前的做法是「原生为准，WZJ 往后追加」，结果每帧都把同样的 WZJ 行再 push 一遍，
+        //   而且排在心跳后面，看起来就像没有工具进度。
+        //   现在：
+        //     · WZJ 已开始（见过 tool 标记）→ 以 WZJ 为准（它是真过程），只把心跳里
+        //       「网关/模型/输出」这类仍相关的最后一条接在后面。
+        //     · 还没见过 WZJ → 用原生心跳（不要让界面空白）。
+        m.steps = sp.steps.slice();
+        var sawTool = false;
+        for (var si = 0; si < sp.steps.length; si++) { if (sp.steps[si].tool) { sawTool = true; break; } }
+        if (!sawTool) {
+          var nat = (r.steps || []);
+          if (nat.length) {
+            var last = nat[nat.length - 1];
+            // 心跳行接在最后，让用户知道「还在等」而不是「卡死了」
+            if (last && last.s) m.steps.push({ s: last.s, done: !!last.done, err: !!last.err });
+          }
         }
       }
       if (m._type.shown < m._type.target || !r.done) {

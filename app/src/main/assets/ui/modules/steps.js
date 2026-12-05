@@ -27,6 +27,8 @@
   // 注意：非得先判 tool_done 再判 tool——`tool\|` 也能匹配 `tool_done|`（`_done` 是 
   // `[^>]{1,40}` 的一部分）。这个坑被 ci/test_steps.js 的「两个工具」用例抓到过。
   var DONE_RE = /<<WZJ:tool_done\|([^>]{1,40})>>/;
+  /** 2026-12-05：工具名 → 首次出现的时刻。split() 每次重算，必须外置才能累计秒数。*/
+  var toolStartAt = {};
   var TOOL_RE = /<<WZJ:tool\|([^>]{1,40})>>/;
   var TEXT_RE = /<<WZJ:text>>/;
   // 可能是半截标记的尾巴，先扣住
@@ -63,10 +65,17 @@
         }
         if (hit) { hit.done = true; hit.s = '已完成 ' + nm; }
         else markSteps.push({ name: nm, s: '已完成 ' + nm, done: true, err: false, tool: true });
+        delete toolStartAt[nm];
         pos = lt + md[0].length; continue;
       }
       if (mt) {
-        markSteps.push({ name: mt[1], s: '正在执行 ' + mt[1] + '…', done: false, err: false, tool: true });
+        // 2026-12-05：工具开始的时刻要记下来 —— 网关在工具跑的过程里一个字节都不发，
+        //   用户只能干等（实测：37 秒完全静默）。
+        //   注意：split() 每次重算，Date.now() 不能当场取（那样永远是 0 秒）。
+        //   用一张全局表记住「这个名字第一次被看见的时刻」，同一轮内累计。
+        var _t0 = toolStartAt[mt[1]];
+        if (!_t0) { _t0 = Date.now(); toolStartAt[mt[1]] = _t0; }
+        markSteps.push({ name: mt[1], s: '正在执行 ' + mt[1] + '…', done: false, err: false, tool: true, t0: _t0 });
         pos = lt + mt[0].length; inText = false; continue;
       }
       if (mx) { inText = true; pos = lt + mx[0].length; continue; }

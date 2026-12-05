@@ -173,6 +173,9 @@ const A_HEAD_NEW = `\tsetSseHeaders(res);
 \t};
 \t// 进度行：先写 role，再写正文，前端才能把它当助手消息渲染
 \tlet lastProgressText = "";
+\t// 2026-12-05：本轮是否已发过「切到正文」分隔符。用它而不是 lastProgressText，
+\t//   否则每个 delta 都会重发一次标记（实测：每字前面插一条）。
+\tlet sentTextMarker = false;
 \tconst ensureRole = () => {
 \t\tif (wroteRole) return;
 \t\twroteRole = true;
@@ -189,7 +192,10 @@ const A_HEAD_NEW = `\tsetSseHeaders(res);
 \tconst emitProgress = (text) => {
 \t\tif (!text || closed) return;
 \t\tensureRole();
-\t\tlastProgressText = text;
+\t\t// 2026-12-05：<<WZJ:text>> 是分隔符，不是「有进度待清」的状态。
+\t\t//   以前它也写进 lastProgressText，导致每个字都重新满足 if(lastProgressText)，
+\t\t//   于是每个字前面都插一条标记（实测：工作 / 标记 / 区 / 标记 / 里有）。
+\t\tlastProgressText = text === "<<WZJ:text>>" ? "" : text;
 \t\tsawAssistantDelta = true;
 \t\ttry {
 \t\t\tres.write(
@@ -224,7 +230,13 @@ const C_NL_OLD = `\t\tif (evt.stream === "assistant") {
 const C_NL_NEW = `\t\tif (evt.stream === "assistant") {
 \t\t\t// 2026-12-03：真正文到了，发一个「切到正文」标记。
 \t\t\t// 不再写换行——换成结构化切分，App 从这里开始把后续当正文渲染。
-\t\t\tif (lastProgressText) {
+\t\t\t// 2026-12-05 寻道修（道友实测：每个字都被标记撕开）：
+\t\t\t//   旧写法用 lastProgressText 当开关，而 emitProgress 又把 text 写回 lastProgressText，
+\t\t\t//   于是每吐一个字都满足 if(lastProgressText) → 再发一次标记。
+\t\t\t//   实测日志：工作 / <<WZJ:text>> / 区 / <<WZJ:text>> / 里有 …
+\t\t\t//   改用独立布尔，发过就不再发；且不再把分隔符记进 lastProgressText。
+\t\t\tif (!sentTextMarker) {
+\t\t\t\tsentTextMarker = true;
 \t\t\t\tlastProgressText = "";
 \t\t\t\ttry {
 \t\t\t\t\tres.write(
@@ -305,6 +317,13 @@ const ASSERTS = [
   ['工具结束标记', (s) => s.includes('<<WZJ:tool_done|')],
   ['正文切分标记', (s) => s.includes('<<WZJ:text>>')],
   ['进度状态有载体', (s) => s.includes('lastProgressText')],
+  // 2026-12-05 寻道（道友实测：正文被切碎）：
+  //   旧写法用 lastProgressText 当「该发分隔符了」的开关，而 emitProgress 又把 text
+  //   写回 lastProgressText，于是每吐一个字都再发一次 <<WZJ:text>>。
+  //   实测日志：工作 / 标记 / 区 / 标记 / 里有 —— 正文彻底被礁碎。
+  //   用独立布尔 + 不把分隔符记回状态，才是真修好。
+  ['分隔符只发一次（独立开关）', (s) => s.includes('sentTextMarker')],
+  ['分隔符不复写进度状态', (s) => s.includes('text === "<<WZJ:text>>" ? "" : text')],
   ['结束清理定时器', (s) => s.includes('stopKeepAlive();')],
 ];
 
