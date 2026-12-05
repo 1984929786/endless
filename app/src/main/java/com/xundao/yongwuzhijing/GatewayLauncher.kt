@@ -962,16 +962,24 @@ class GatewayLauncher private constructor(private val ctx: Context) {
 
     /** 新建会话：登记注册表 + 建文件（网关按同一个 id 继续写） */
     fun createSession(): String {
-        val id = UUID.randomUUID().toString()
+        // 2026-12-05 重大修复（道友：每交互一次就自动新开会话，列表里一堆「新对话」）：
+        // 病根是**两套 id 格式打架** ——
+        //   · createSession 建的文件叫 <裸 UUID>.jsonl
+        //   · appendUserMessage 写消息却一律用 agent:main:openai:<id>.jsonl
+        // 于是：点「新对话」建了裸 UUID 文件，一发消息，消息写进了**另一个带前缀的文件**。
+        // 界面拿到的 sessionId 是裸 UUID，会话列表按文件扫描，就同时看到一个空壳裸 UUID
+        // 和一个有消息的前缀文件 —— 每轮重复一次 → 看起来就是「每交互一次新开一个」。
+        // 现在：createSession 直接返回**带前缀的完整 id**，与 appendUserMessage 一致。
+        val short = UUID.randomUUID().toString()
+        val id = "agent:main:openai:" + short
         val dir = sessionsDir(); dir.mkdirs()
         val f = File(dir, id + ".jsonl")
         f.writeText(JSONObject().put("type", "session").put("version", 3)
             .put("id", id).put("timestamp", nowIso())
             .put("cwd", File(root, "workspace").absolutePath).toString() + "\n")
-        val key = "agent:main:openai:" + id
         try {
             val reg = registry()
-            reg.put(key, JSONObject().put("sessionId", id).put("updatedAt", System.currentTimeMillis()))
+            reg.put(id, JSONObject().put("sessionId", id).put("updatedAt", System.currentTimeMillis()))
             File(dir, "sessions.json").writeText(reg.toString())
         } catch (_: Throwable) {}
         return id
@@ -1123,12 +1131,16 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         for (t in items.take(80)) {
             val f = File(dir, t.second + ".jsonl")
             val msgs = SessionParser.toJson(f, 6)
+            // 2026-12-05：空壳会话（只有 session 头、没有任何 message）不进列表。
+            // 以前点「新对话」但没说话就离开，会留下一个空文件，列表里挂一串「新对话」。
+            val cnt = SessionParser.count(f)
+            if (cnt <= 0) continue
             val meta = JSONObject()
                 .put("id", t.second)
                 .put("key", t.first)
                 .put("title", titleOf(msgs, t.second))
                 .put("updated", t.third)
-                .put("count", SessionParser.count(f))
+                .put("count", cnt)
             out.put(meta)
         }
         return out

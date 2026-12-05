@@ -122,6 +122,8 @@ jobs:
           # 2026-12-05 并联双链：网关和我方各写各的，会形成两条 parentId 链。
           # 从末端回溯只拿到短链 → 记得开头、忘了中途。必须挫败。
           node ci/test_forked_chain.js
+          # 2026-12-05 会话 id 两套格式打架 → 「每交互一次就新开会话」。
+          node ci/test_session_id_format.js
           # 资源：图标别名 / 壁纸 / UI 每个按钮在原生侧有实现
           node ci/check_res.js app/src/main
           # UI：JS 语法 + 跨模块导出引用

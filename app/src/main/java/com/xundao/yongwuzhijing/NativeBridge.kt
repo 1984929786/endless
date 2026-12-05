@@ -325,7 +325,12 @@ class NativeBridge(private val context: Context) {
         // 界面拿到 id 就能上屏气泡、开始轮询，不会卡死。
         "sendAsync" -> {
             val hid = "s" + System.nanoTime().toString(36)
-            val h = StreamHandle(hid, a.optString("sessionId").ifBlank { gw.newSessionId() })
+            // 2026-12-05：以前这里 `ifBlank { gw.newSessionId() }` —— 前端一旦漏传/传空，
+            // 就**每发一条消息就新开一个会话**。这与「自动新开会话」的症状完全一致。
+            // 现在：空则一律回退到固定主会话 'main'，绝不隐式新建。
+            // 新建会话只能由用户点「新对话」（走 session new → createSession）触发。
+            val sid = a.optString("sessionId").trim().ifBlank { "main" }
+            val h = StreamHandle(hid, sid)
             cache["stream:" + hid] = h
             val args = JSONObject(a.toString())
             pool.execute {
@@ -367,7 +372,8 @@ class NativeBridge(private val context: Context) {
      * 无 h 参数时保持老行为（自建句柄），供其他地方直接调。
      */
     private fun beginChat(a: JSONObject): JSONObject {
-        val sessionId = a.optString("sessionId").ifBlank { gw.newSessionId() }
+        // 同上：空 sessionId 不新建，回退主会话
+        val sessionId = a.optString("sessionId").trim().ifBlank { "main" }
         return beginChat(a, StreamHandle("s" + System.nanoTime().toString(36), sessionId))
     }
 
