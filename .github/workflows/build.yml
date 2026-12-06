@@ -455,7 +455,7 @@ jobs:
           SIGN_STORE_B64="$(base64 -w0 .sign/keystore.p12)" \
           SIGN_PASS="${{ vars.SIGN_PASS }}" \
           SIGN_ALIAS="${{ vars.SIGN_ALIAS }}" \
-          gradle assembleRelease --no-daemon --stacktrace
+          gradle :app:assembleRelease --no-daemon --stacktrace
           ls -l app/build/outputs/apk/release/
 
           # 2026-11-30 教训：构建成功 ≠ 能用。上次 11 个 .so 只进 5 个，
