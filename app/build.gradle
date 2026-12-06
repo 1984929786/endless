@@ -104,4 +104,9 @@ dependencies {
     // 桌宠语音内核（原独立 App com.xundao.ywzj.voice 的 voice-core）。
     // 进程内直接跑 ASR/TTS/VAD，语音对话不再跨 App 走 IPC —— 这是「超时不回复」的根治。
     implementation project(':voice-core')
+
+    // WebViewAssetLoader：把 file:///android_asset 映射成 https 源，
+    // 让 ES module（three.js / three-vrm 等现代库）能在 WebView 里正常 import。
+    // （file:// 协议下 Chrome 禁止动态 import module，必须走 https 源）
+    implementation 'androidx.webkit:webkit:1.11.0'
 }

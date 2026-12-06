@@ -11,9 +11,12 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import androidx.webkit.WebViewAssetLoader
 
 /**
  * 单 Activity 双 WebView：
@@ -32,6 +35,14 @@ class MainActivity : Activity() {
     private var fileCb: ValueCallback<Array<Uri>>? = null
 
     private fun bridge(): NativeBridge = NativeBridge(applicationContext)
+
+    // 把 assets/ 目录映射到 https://appassets.androidplatform.net/assets/，
+    // 使 ES module 能在 WebView 里正常 import（file:// 不行）。
+    private val assetLoader: WebViewAssetLoader by lazy {
+        WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+            .build()
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -143,6 +154,10 @@ class MainActivity : Activity() {
             }
         }
         w.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                val u = request?.url ?: return null
+                return try { assetLoader.shouldInterceptRequest(u) } catch (_: Throwable) { null }
+            }
             override fun onPageFinished(view: WebView?, url: String?) {
                 Boot.trace(this@MainActivity, "page loaded: " + url)
                 CrashCatcher.stage("页面已加载: " + url)
@@ -168,7 +183,7 @@ class MainActivity : Activity() {
                 val w = newWebView()
                 main = w
                 root.addView(w, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-                w.loadUrl("file:///android_asset/ui/probe.html")
+                w.loadUrl("https://appassets.androidplatform.net/assets/ui/probe.html")
             }
             splash?.let { s ->
                 s.animate().alpha(0f).setDuration(380).withEndAction {
