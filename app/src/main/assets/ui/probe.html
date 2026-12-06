@@ -3,17 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title>3D探针</title>
+<title>模型选择</title>
 <style>
   html,body{margin:0;height:100%;background:#0d0f13;overflow:hidden;font:13px/1.5 monospace;color:#eee}
   #c{display:block;width:100vw;height:100vh}
-  #hud{position:fixed;left:8px;top:8px;z-index:10;max-width:92vw;background:rgba(0,0,0,.6);padding:8px 10px;border-radius:8px;white-space:pre-wrap;word-break:break-all}
-  .ok{color:#7CFC7C} .bad{color:#ff6b6b} .warn{color:#ffd24d}
+  #bar{position:fixed;left:0;right:0;bottom:0;z-index:10;display:flex;flex-wrap:wrap;gap:6px;padding:8px;background:rgba(0,0,0,.72)}
+  #bar button{flex:1 1 30%;padding:12px 4px;border:0;border-radius:8px;background:#2a3142;color:#eee;font-size:13px}
+  #bar button.on{background:#3a7bd5;color:#fff}
+  #hud{position:fixed;left:8px;top:8px;z-index:10;max-width:70vw;background:rgba(0,0,0,.6);padding:6px 8px;border-radius:8px;white-space:pre-wrap;font-size:11px}
+  .ok{color:#7CFC7C} .bad{color:#ff6b6b}
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="hud">初始化…</div>
+<div id="hud">加载中…</div>
+<div id="bar"></div>
 <script type="importmap">
 { "imports": {
     "three": "./lib/three.module.min.js",
@@ -22,96 +26,70 @@
 } }
 </script>
 <script type="module">
-const hud = document.getElementById('hud');
-const log = [];
-function line(t){ log.push(t); hud.innerHTML = log.join('\n'); }
-function ok(t){ line('<span class="ok">✓ '+t+'</span>'); }
-function bad(t){ line('<span class="bad">✗ '+t+'</span>'); }
-function warn(t){ line('<span class="warn">△ '+t+'</span>'); }
-function report(k,v){ try{ if(window.Native && Native.invoke) Native.invoke('diag','probe3d',JSON.stringify({k,v})); }catch(e){} }
-
-// 静态 import —— 浏览器原生，最可靠
 import * as THREE from 'three';
-ok('three.js 加载成功 r'+(THREE.REVISION||'?'));
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-ok('GLTFLoader 加载成功');
 import { VRMLoaderPlugin, VRMUtils } from 'three-vrm';
-ok('three-vrm 加载成功');
 
-(function run(){
-  const canvas=document.getElementById('c');
-  let gl=null; try{ gl=canvas.getContext('webgl2')||canvas.getContext('webgl'); }catch(e){}
-  if(!gl){ bad('WebGL 不可用'); return; }
-  const dbg=gl.getExtension('WEBGL_debug_renderer_info');
-  ok('WebGL 可用'); line('  renderer: '+(dbg?gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL):'?')); line('  version: '+gl.getParameter(gl.VERSION));
+const hud=document.getElementById('hud');
+const MODELS=[
+  ['A 默认女','./model/avB.vrm'],
+  ['B 长发样例','./model/avA.vrm'],
+];
+function rep(k,v){try{if(window.Native&&Native.invoke)Native.invoke('diag','pick',JSON.stringify({k,v}))}catch(e){}}
 
-  let renderer3;
-  try{ renderer3=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true,powerPreference:'high-performance'});
-    renderer3.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
-    renderer3.setSize(window.innerWidth,window.innerHeight,false);
-    renderer3.outputColorSpace=THREE.SRGBColorSpace; ok('WebGLRenderer 创建成功');
-  }catch(e){ bad('WebGLRenderer 失败: '+e.message); return; }
+const canvas=document.getElementById('c');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true,powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+renderer.setSize(innerWidth,innerHeight,false);
+renderer.outputColorSpace=THREE.SRGBColorSpace;
+const scene=new THREE.Scene(); scene.background=new THREE.Color(0x10141c);
+const camera=new THREE.PerspectiveCamera(30,innerWidth/innerHeight,0.1,100);
+const key=new THREE.DirectionalLight(0xffffff,2.2); key.position.set(1.5,2.5,2); scene.add(key);
+const fill=new THREE.DirectionalLight(0x88aaff,0.8); fill.position.set(-2,1,-1); scene.add(fill);
+scene.add(new THREE.AmbientLight(0xffffff,0.7));
+scene.add(new THREE.GridHelper(6,12,0x4488aa,0x223344));
+const loader=new GLTFLoader(); loader.register(p=>new VRMLoaderPlugin(p));
+let cur=null, vrm=null;
+function load(url,name){
+  hud.textContent='加载 '+name+' …';
+  if(cur){ scene.remove(cur); cur.traverse(o=>{o.geometry&&o.geometry.dispose&&o.geometry.dispose();}); cur=null; }
+  loader.load(url,(gltf)=>{
+    const v=gltf.userData.vrm;
+    if(v){ if(VRMUtils.rotateVRM0) VRMUtils.rotateVRM0(v); cur=v.scene; scene.add(cur); vrm=v;
+      try{const bb=new THREE.Box3().setFromObject(cur);const s=bb.getSize(new THREE.Vector3());const c=bb.getCenter(new THREE.Vector3());const h=s.y||1.5;camera.position.set(c.x,c.y+h*0.03,c.z+h*1.85);camera.lookAt(c.x,c.y,c.z);}catch(_){}
+      hud.textContent=name+' ✓ 表情'+(v.expressionManager?v.expressionManager.expressions.length:0);
+      rep('pick',name);
+    } else { cur=gltf.scene; scene.add(cur); hud.textContent=name+' (非VRM)'; }
+  },(p)=>{ if(p.total) hud.textContent='加载'+name+' '+Math.round(p.loaded/p.total*100)+'%'; },
+    (e)=>{ hud.textContent='✗ '+name+' '+e.message; });
+}
+// 按钮
+const bar=document.getElementById('bar');
+MODELS.forEach(([name,url],i)=>{
+  const b=document.createElement('button'); b.textContent=name;
+  b.onclick=()=>{ [...bar.children].forEach(x=>x.classList.remove('on')); b.classList.add('on'); load(url,name); };
+  bar.appendChild(b);
+});
+load(MODELS[0][1],MODELS[0][0]);
+bar.children[0].classList.add('on');
 
-  const scene=new THREE.Scene(); scene.background=new THREE.Color(0x10141c);
-  const camera=new THREE.PerspectiveCamera(30, window.innerWidth/window.innerHeight,0.1,100);
-  camera.position.set(0,1.1,3.2);
-  const key=new THREE.DirectionalLight(0xffffff,2.2); key.position.set(1.5,2.5,2); scene.add(key);
-  const fill=new THREE.DirectionalLight(0x88aaff,0.8); fill.position.set(-2,1,-1); scene.add(fill);
-  scene.add(new THREE.AmbientLight(0xffffff,0.6));
-  const grid=new THREE.GridHelper(6,12,0x4488aa,0x223344); scene.add(grid);
-  const box=new THREE.Mesh(new THREE.BoxGeometry(0.4,0.4,0.4),new THREE.MeshStandardMaterial({color:0x66ccff,metalness:0.6,roughness:0.25}));
-  box.position.set(1.2,0.5,-0.3); scene.add(box);
-
-  try{
-    const loader=new GLTFLoader();
-    loader.register(p=>new VRMLoaderPlugin(p));
-    line('正在加载 VRM 模型(10MB)…');
-    loader.load('./model/luna.vrm',(gltf)=>{
-      const vrm=gltf.userData.vrm;
-      if(vrm){
-        if(VRMUtils&&VRMUtils.rotateVRM0) VRMUtils.rotateVRM0(vrm);
-        scene.add(vrm.scene);
-        // 自动按包围盒调相机，任何模型都能完整入镜
-        try{
-          const bb=new THREE.Box3().setFromObject(vrm.scene);
-          const size=bb.getSize(new THREE.Vector3());
-          const center=bb.getCenter(new THREE.Vector3());
-          const h=size.y||1.5;
-          camera.position.set(center.x, center.y+h*0.05, center.z + h*1.9);
-          camera.lookAt(center.x, center.y, center.z);
-        }catch(_){}
-        ok('VRM 加载成功，表情数='+(vrm.expressionManager?vrm.expressionManager.expressions.length:0));
-        report('vrm','ok'); window.__vrm=vrm;
-      }else{ warn('gltf 加载但无 vrm 扩展，按普通模型加'); scene.add(gltf.scene); }
-    },(p)=>{ if(p.total) line('  下载 '+Math.round(p.loaded/p.total*100)+'%'); },
-      (err)=>{ bad('VRM 加载失败: '+(err&&err.message||err)); report('vrm','fail'); });
-  }catch(e){ bad('GLTFLoader 使用失败: '+e.message); }
-
-  let frames=0,t0=performance.now();
-  function animate(){
-    requestAnimationFrame(animate);
-    box.rotation.y+=0.02;
-    if(window.__vrm) window.__vrm.scene.rotation.y=Math.sin(performance.now()*0.0006)*0.25;
-    renderer3.render(scene,camera); frames++;
-    const now=performance.now();
-    if(now-t0>=1000){
-      const fps=frames*1000/(now-t0); frames=0; t0=now;
-      const tag=fps>=50?'ok':(fps>=30?'warn':'bad');
-      report('fps',Math.round(fps));
-      let base=log.filter(l=>!l.includes('FPS')).join('\n');
-      hud.innerHTML=base+'\n<span class="'+tag+'">FPS: '+fps.toFixed(1)+'</span>';
-    }
-  }
-  animate();
-})();
+let frames=0,t0=performance.now();
+function loop(){
+  requestAnimationFrame(loop);
+  if(cur){ cur.rotation.y = Math.sin(performance.now()*0.0005)*0.35; }
+  renderer.render(scene,camera);
+  frames++; const now=performance.now();
+  if(now-t0>=1000){ const fps=frames*1000/(now-t0); frames=0;t0=now;
+    hud.setAttribute('data-fps',fps.toFixed(1)); }
+}
+loop();
 </script>
 <script>
-(function(){ var t=null;
-  function down(){ t=setTimeout(function(){ try{ location.href='file:///android_asset/ui/index.html'; }catch(e){} },2000); }
-  function up(){ if(t){ clearTimeout(t); t=null; } }
-  document.addEventListener('touchstart',down,{passive:true});
-  document.addEventListener('touchend',up,{passive:true});
-})();
+// 长按顶部 hud 2 秒回主界面
+(function(){var t=null;const h=document.getElementById('hud');
+function d(){t=setTimeout(()=>{try{location.href='file:///android_asset/ui/index.html'}catch(e){}},2000)}
+function u(){if(t){clearTimeout(t);t=null}}
+h.addEventListener('touchstart',d,{passive:true});h.addEventListener('touchend',u,{passive:true});})();
 </script>
 </body>
 </html>
