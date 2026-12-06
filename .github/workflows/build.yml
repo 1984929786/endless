@@ -357,11 +357,11 @@ jobs:
       - name: 准备桌宠语音依赖（sherpa AAR + ASR/TTS/VAD 模型）
         # 2026-12-07 主 App 合入桌宠语音（voice-core）。三块大二进制都不进 git：
         #   1) sherpa-onnx AAR 52MB（gh-proxy 镜像）
-        #   2) vits 中文模型 116MB（从 ywzj-voice 仓库 models-v1 Release 缓存取）
+        #   2) vits 中文 TTS 模型 model.onnx 121MB（hf-mirror 拉 csukuangfj/sherpa-onnx-vits-zh-ll）
         #   3) ASR + VAD 25MB（hf-mirror 拉）
-        # 落到 voice-core/libs 与 app/src/main/assets —— 与插件版 build.yml 完全一致。
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # 修正（2026-12-07）：原来想用 ywzj-voice 仓库 models-v1 Release 缓存，但该 tag 不存在
+        #   （实测 /releases 全是 voice-0.2.0-* 的 APK，报 “release not found” 直接挂掉）。
+        #   改为直接 hf-mirror 拉，与 ywzj-voice CI 的“降级路径”一致，无外部 Release 依赖。
         run: |
           set -euo pipefail
           echo "=== 1) sherpa-onnx AAR ==="
@@ -374,14 +374,15 @@ jobs:
           SZ=$(stat -c%s "$OUT" || echo 0); echo "AAR 大小 $SZ"
           [ "$SZ" -gt 40000000 ] || { echo "FATAL: AAR 下载不完整"; exit 1; }
 
-          echo "=== 2) TTS 模型（来自 ywzj-voice models-v1）==="
+          echo "=== 2) TTS 模型（hf-mirror: sherpa-onnx-vits-zh-ll）==="
           DEST=app/src/main/assets/tts
           mkdir -p "$DEST"
-          gh release download models-v1 -R 1984929786/ywzj-voice -p 'vits-zh-ll.zip' -D /tmp/model --clobber
-          cd /tmp/model && unzip -o -q vits-zh-ll.zip && cd - >/dev/null
-          cp /tmp/model/vits-zh-ll/* "$DEST"/
+          T=https://hf-mirror.com/csukuangfj/sherpa-onnx-vits-zh-ll/resolve/main
+          for f in model.onnx lexicon.txt tokens.txt G_multisperaker_latest.json; do
+            curl -fL --retry 5 --retry-delay 3 --max-time 1800 -o "$DEST/$f" "$T/$f"
+          done
           M=$(stat -c%s "$DEST/model.onnx"); echo "model.onnx=$M"
-          [ "$M" -eq 121100803 ] || { echo "FATAL: model.onnx 大小不符（期望 121100803）"; exit 1; }
+          [ "$M" -eq 121100803 ] || { echo "FATAL: model.onnx 大小不符（期望 121100803，实际 $M）"; exit 1; }
 
           echo "=== 3) ASR + VAD 模型（hf-mirror）==="
           A=app/src/main/assets/asr
@@ -393,8 +394,11 @@ jobs:
           done
           curl -fL --retry 5 --retry-delay 3 --max-time 300 -o "$V/silero_vad.onnx" \
             https://hf-mirror.com/R4kSo1997/sherpa-onnx-silero-vad-v5/resolve/main/silero_vad.onnx
-          [ "$(stat -c%s "$A/encoder-epoch-99-avg-1.int8.onnx") " -eq 21621684 ] || { echo "FATAL: encoder 大小不符"; exit 1; }
-          [ "$(stat -c%s "$V/silero_vad.onnx") " -eq 643854 ] || { echo "FATAL: vad 大小不符"; exit 1; }
+          # 2026-12-07 修正：原来 "$(stat -c%s ...) " 多了空格，比较失败。去掉内层空格。
+          ES=$(stat -c%s "$A/encoder-epoch-99-avg-1.int8.onnx"); echo "encoder=$ES"
+          [ "$ES" -eq 21621684 ] || { echo "FATAL: encoder 大小不符（实际 $ES）"; exit 1; }
+          VS=$(stat -c%s "$V/silero_vad.onnx"); echo "vad=$VS"
+          [ "$VS" -eq 643854 ] || { echo "FATAL: vad 大小不符（实际 $VS）"; exit 1; }
           echo "模型就绪"; ls -l "$DEST" "$A" "$V"
 
       - name: 准备签名密钥（固定 keystore，不存在才生成）

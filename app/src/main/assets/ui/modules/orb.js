@@ -2,7 +2,7 @@
  * orb.js — 悬浮球（太极八卦，持续缓慢旋转）
  *  - 完整八卦八象 + 太极，整体匀速慢转
  *  - 网关状态决定配色：就绪=青铜，启动中=琥珀，停=灰
- *  - 可拖动换边；轻点打开「脑」
+ *  - 可拖动换边；轻点开关语音听（桌宠，不再进「脑」）
  */
 (function () {
   'use strict';
@@ -145,18 +145,15 @@
     host.style.top = y + 'px';
   }
 
-  // 桌宠语音：点球开始听；再说一句时若在“说/想”则打断。长按开“脑”。
+  // 桌宠语音：点球开始听；若在“说/想”则打断。不保留“开脑”功能（道友 2026-12-07 定）。
   function voiceToggle() {
     var act = (voiceState === 'LISTENING') ? 'stop' : 'start';
     if (voiceState === 'SPEAKING' || voiceState === 'PROCESSING') act = 'interrupt';
     try {
       var r = C.call('voice', act, {});
-      // 未授权麦克风时原生会弹系统授权，这里不需要额外处理。
       return r;
     } catch (e) { return { ok: false }; }
   }
-
-  var pressTimer = null, longPressed = false;
 
   function init() {
     host = C.$('#orb');
@@ -171,37 +168,29 @@
 
     host.addEventListener('touchstart', function (e) {
       var t0 = e.touches[0];
-      dragging = true; moved = false; longPressed = false;
+      dragging = true; moved = false;
       sx = t0.clientX; sy = t0.clientY;
       var rect = host.getBoundingClientRect();
       ox = rect.left; oy = rect.top;
       host.style.transition = '';
-      // 长按 500ms → 打开“脑”—（保留原功能）
-      pressTimer = setTimeout(function () {
-        if (!moved) { longPressed = true; try { Y.pages.openBrain(); } catch (e) { } }
-      }, 500);
     }, { passive: true });
 
     host.addEventListener('touchmove', function (e) {
       if (!dragging) return;
       var t0 = e.touches[0];
       var dx = t0.clientX - sx, dy = t0.clientY - sy;
-      if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
-        moved = true;
-        if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
-      }
+      if (Math.abs(dx) > 6 || Math.abs(dy) > 6) moved = true;
       setPos(ox + dx, oy + dy);
       e.preventDefault();
     }, { passive: false });
 
     host.addEventListener('touchend', function () {
-      if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
       if (!dragging) return;
       dragging = false;
-      if (!moved && !longPressed) {
+      if (!moved) {
         // 轻点 → 开始/停止语音听
         voiceToggle();
-      } else if (moved) {
+      } else {
         var rect = host.getBoundingClientRect();
         try { localStorage.setItem('ywzj_orb_pos', JSON.stringify({ x: rect.left, y: rect.top })); } catch (e) { }
       }
