@@ -42,7 +42,16 @@ chk('搜索 provider = searxng', /searchCfg\.put\("provider",\s*"searxng"\)/.tes
 chk('配置写了模型白名单 models', /defaults\.put\("models"/.test(body));
 chk('配置写了 primary 模型', /put\("primary"/.test(body));
 chk('配置写了 workspace', /defaults\.put\("workspace"/.test(body));
-chk('模型白名单只补不改（有 has 判断）', /if\s*\(!models\.has\(/.test(body));
+// 2026-12-07 改：原先只认 `if (!models.has(...))` 字面写法，后来为了让模型 thinking=adaptive
+// 能补进「已经存在的模型条目」，改成了 ensure(id, alias) 辅助函数（同样只补不改，更正确）。
+// 判据换成考「不覆盖用户选择」这个本质，而不是死认某一种写法。两条任一成立即通过：
+//   (a) 旧写法：if (!models.has("...")) models.put(...)
+//   (b) 新写法：ensure(...) 辅助函数，且函数体里对已存在字段做 has 判断（不盲写 alias/thinking）
+const onlyAddNeverOverride =
+  /if\s*\(!models\.has\(/.test(body) ||
+  (/fun\s+ensure\(/.test(body) && /if\s*\(!m\.has\(\"alias\"\)\)/.test(body) && /if\s*\(!p\.has\(\"thinking\"\)\)/.test(body));
+chk('模型白名单只补不改（有 has 判断）', onlyAddNeverOverride);
+chk('模型 thinking 默认 adaptive（让模型自己判断思考深度）', /put\(\"thinking\",\s*\"adaptive\"\)/.test(body));
 
 // 反面：不能无条件覆盖用户选择
 chk('没有无条件覆盖 models（不能直接 defaults.put("models", 固定值)）',
