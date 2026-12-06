@@ -17,7 +17,8 @@
 <script type="importmap">
 { "imports": {
     "three": "./lib/three.module.min.js",
-    "three/addons/": "./lib/"
+    "three/addons/loaders/GLTFLoader.js": "./lib/GLTFLoader.js",
+    "three-vrm": "./lib/three-vrm.module.min.js"
 } }
 </script>
 <script type="module">
@@ -27,119 +28,80 @@ function line(t){ log.push(t); hud.innerHTML = log.join('\n'); }
 function ok(t){ line('<span class="ok">✓ '+t+'</span>'); }
 function bad(t){ line('<span class="bad">✗ '+t+'</span>'); }
 function warn(t){ line('<span class="warn">△ '+t+'</span>'); }
+function report(k,v){ try{ if(window.Native && Native.invoke) Native.invoke('diag','probe3d',JSON.stringify({k,v})); }catch(e){} }
 
-// 上报给原生（如果有 Native 桥）
-function report(key,val){ try{ if(window.Native && Native.invoke){ Native.invoke('diag','probe3d',JSON.stringify({k:key,v:val})); } }catch(e){} }
+// 静态 import —— 浏览器原生，最可靠
+import * as THREE from 'three';
+ok('three.js 加载成功 r'+(THREE.REVISION||'?'));
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+ok('GLTFLoader 加载成功');
+import { VRMLoaderPlugin, VRMUtils } from 'three-vrm';
+ok('three-vrm 加载成功');
 
-(async function(){
-  // 1. WebGL 能力
-  const canvas = document.getElementById('c');
-  let gl = null;
-  try { gl = canvas.getContext('webgl2') || canvas.getContext('webgl') || canvas.getContext('experimental-webgl'); } catch(e){}
-  if(!gl){ bad('WebGL 不可用：无法创建 context'); report('webgl','none'); return; }
-  const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-  const renderer = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : (gl.getParameter(gl.RENDERER)||'?');
-  const ver = gl.getParameter(gl.VERSION)||'?';
-  ok('WebGL 可用');
-  line('  renderer: '+renderer);
-  line('  version: '+ver);
-  report('webgl','ok'); report('renderer',String(renderer));
+(function run(){
+  const canvas=document.getElementById('c');
+  let gl=null; try{ gl=canvas.getContext('webgl2')||canvas.getContext('webgl'); }catch(e){}
+  if(!gl){ bad('WebGL 不可用'); return; }
+  const dbg=gl.getExtension('WEBGL_debug_renderer_info');
+  ok('WebGL 可用'); line('  renderer: '+(dbg?gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL):'?')); line('  version: '+gl.getParameter(gl.VERSION));
 
-  // 2. 加载 three
-  let THREE;
-  try { THREE = await import('three'); ok('three.js 加载成功 r'+(THREE.REVISION||'?')); }
-  catch(e){ bad('three.js 加载失败: '+e.message); report('three','fail'); return; }
-
-  // 3. 加载 three-vrm
-  let VRM_LIB = null;
-  try { VRM_LIB = await import('./lib/three-vrm.module.min.js'); ok('three-vrm 加载成功'); }
-  catch(e){ bad('three-vrm 加载失败: '+e.message); report('threevrm','fail'); /* 继续试裸渲染 */ }
-
-  // 4. 渲染器
   let renderer3;
-  try {
-    renderer3 = new THREE.WebGLRenderer({canvas, antialias:true, alpha:true, powerPreference:'high-performance'});
-    renderer3.setPixelRatio(Math.min(window.devicePixelRatio||1, 2));
-    renderer3.setSize(window.innerWidth, window.innerHeight, false);
-    renderer3.outputColorSpace = THREE.SRGBColorSpace;
-    ok('WebGLRenderer 创建成功');
-  } catch(e){ bad('WebGLRenderer 失败: '+e.message); report('renderer3','fail'); return; }
+  try{ renderer3=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true,powerPreference:'high-performance'});
+    renderer3.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+    renderer3.setSize(window.innerWidth,window.innerHeight,false);
+    renderer3.outputColorSpace=THREE.SRGBColorSpace; ok('WebGLRenderer 创建成功');
+  }catch(e){ bad('WebGLRenderer 失败: '+e.message); return; }
 
-  const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x10141c);
-  const camera = new THREE.PerspectiveCamera(30, window.innerWidth/window.innerHeight, 0.1, 100);
-  camera.position.set(0, 1.1, 3.2);
-
-  // 光照（测真光影）
-  const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(1.5,2.5,2); scene.add(key);
-  const fill = new THREE.DirectionalLight(0x88aaff, 0.8); fill.position.set(-2,1,-1); scene.add(fill);
-  scene.add(new THREE.AmbientLight(0xffffff, 0.6));
-  // 一个地面参考
-  const grid = new THREE.GridHelper(6, 12, 0x4488aa, 0x223344);
-  grid.position.y = 0; scene.add(grid);
-
-  // 先放个备用方块，证明渲染管线通（即使 VRM 挂了）
-  const box = new THREE.Mesh(new THREE.BoxGeometry(0.4,0.4,0.4), new THREE.MeshStandardMaterial({color:0x66ccff, metalness:0.6, roughness:0.25}));
+  const scene=new THREE.Scene(); scene.background=new THREE.Color(0x10141c);
+  const camera=new THREE.PerspectiveCamera(30, window.innerWidth/window.innerHeight,0.1,100);
+  camera.position.set(0,1.1,3.2);
+  const key=new THREE.DirectionalLight(0xffffff,2.2); key.position.set(1.5,2.5,2); scene.add(key);
+  const fill=new THREE.DirectionalLight(0x88aaff,0.8); fill.position.set(-2,1,-1); scene.add(fill);
+  scene.add(new THREE.AmbientLight(0xffffff,0.6));
+  const grid=new THREE.GridHelper(6,12,0x4488aa,0x223344); scene.add(grid);
+  const box=new THREE.Mesh(new THREE.BoxGeometry(0.4,0.4,0.4),new THREE.MeshStandardMaterial({color:0x66ccff,metalness:0.6,roughness:0.25}));
   box.position.set(1.2,0.5,-0.3); scene.add(box);
 
-  // 5. 加载 GLTFLoader + VRM
-  if(VRM_LIB){
-    try {
-      const { GLTFLoader } = await import('./lib/GLTFLoader.js');
-      const loader = new GLTFLoader();
-      if(VRM_LIB.VRMLoaderPlugin){ loader.register(p=>new VRM_LIB.VRMLoaderPlugin(p)); gvrm=true; }
-      line('正在加载 VRM 模型(10MB)…');
-      loader.load('./model/test.vrm', (gltf)=>{
-        const vrm = gltf.userData.vrm;
-        if(vrm){
-          if(VRM_LIB.VRMUtils && VRM_LIB.VRMUtils.rotateVRM0) VRM_LIB.VRMUtils.rotateVRM0(vrm);
-          scene.add(vrm.scene);
-          ok('VRM 加载成功，表情数='+(vrm.expressionManager?vrm.expressionManager.expressions.length:0));
-          report('vrm','ok');
-          window.__vrm = vrm;
-        } else {
-          warn('gltf 加载但无 vrm 扩展，按普通模型加');
-          scene.add(gltf.scene);
-        }
-      }, (p)=>{ if(p.total) line('  下载 '+Math.round(p.loaded/p.total*100)+'%'); },
-         (err)=>{ bad('VRM 加载失败: '+(err&&err.message||err)); report('vrm','fail'); });
-    } catch(e){ bad('GLTFLoader 失败: '+e.message); report('gltfloader','fail'); }
-  }
-  let gvrm=false;
+  try{
+    const loader=new GLTFLoader();
+    loader.register(p=>new VRMLoaderPlugin(p));
+    line('正在加载 VRM 模型(10MB)…');
+    loader.load('./model/test.vrm',(gltf)=>{
+      const vrm=gltf.userData.vrm;
+      if(vrm){
+        if(VRMUtils&&VRMUtils.rotateVRM0) VRMUtils.rotateVRM0(vrm);
+        scene.add(vrm.scene);
+        ok('VRM 加载成功，表情数='+(vrm.expressionManager?vrm.expressionManager.expressions.length:0));
+        report('vrm','ok'); window.__vrm=vrm;
+      }else{ warn('gltf 加载但无 vrm 扩展，按普通模型加'); scene.add(gltf.scene); }
+    },(p)=>{ if(p.total) line('  下载 '+Math.round(p.loaded/p.total*100)+'%'); },
+      (err)=>{ bad('VRM 加载失败: '+(err&&err.message||err)); report('vrm','fail'); });
+  }catch(e){ bad('GLTFLoader 使用失败: '+e.message); }
 
-  // 6. 渲染循环 + 帧率采样
-  let frames=0, t0=performance.now(), fps=0;
+  let frames=0,t0=performance.now();
   function animate(){
     requestAnimationFrame(animate);
-    box.rotation.y += 0.02;
-    if(window.__vrm){ // 头部轻转动，证明骨骼可控
-      window.__vrm.scene.rotation.y = Math.sin(performance.now()*0.0006)*0.25;
-    }
-    renderer3.render(scene, camera);
-    frames++;
+    box.rotation.y+=0.02;
+    if(window.__vrm) window.__vrm.scene.rotation.y=Math.sin(performance.now()*0.0006)*0.25;
+    renderer3.render(scene,camera); frames++;
     const now=performance.now();
     if(now-t0>=1000){
-      fps=frames*1000/(now-t0); frames=0; t0=now;
-      const tag = fps>=50?'ok':(fps>=30?'warn':'bad');
-      // 只更新最后一行 fps
-      window.__fps = fps; report('fps', Math.round(fps));
-      let base = log.filter(l=>!l.includes('FPS')).join('\n');
-      hud.innerHTML = base + '\n<span class="'+tag+'">FPS: '+fps.toFixed(1)+'</span>';
+      const fps=frames*1000/(now-t0); frames=0; t0=now;
+      const tag=fps>=50?'ok':(fps>=30?'warn':'bad');
+      report('fps',Math.round(fps));
+      let base=log.filter(l=>!l.includes('FPS')).join('\n');
+      hud.innerHTML=base+'\n<span class="'+tag+'">FPS: '+fps.toFixed(1)+'</span>';
     }
   }
   animate();
 })();
 </script>
 <script>
-// 测完回主界面：长按屏幕 2 秒 → 加载正式首页
-(function(){
-  var t=null;
+(function(){ var t=null;
   function down(){ t=setTimeout(function(){ try{ location.href='file:///android_asset/ui/index.html'; }catch(e){} },2000); }
   function up(){ if(t){ clearTimeout(t); t=null; } }
   document.addEventListener('touchstart',down,{passive:true});
   document.addEventListener('touchend',up,{passive:true});
-  document.addEventListener('mousedown',down);
-  document.addEventListener('mouseup',up);
 })();
 </script>
 </body>
