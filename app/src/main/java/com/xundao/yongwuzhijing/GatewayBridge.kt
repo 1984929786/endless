@@ -44,11 +44,11 @@ class GatewayBridge : ContentProvider() {
             val port = g.port()
             val cursor = MatrixCursor(arrayOf("url", "token", "port", "version", "running"))
             cursor.addRow(
-                arrayOf(
+                arrayOf<Any>(
                     "http://127.0.0.1:$port",
                     token,
                     port,
-                    NativeBridge.appVersion(),
+                    NativeBridge.VERSION,
                     g.isRunning()
                 )
             )
@@ -70,7 +70,7 @@ class GatewayBridge : ContentProvider() {
                     out.putString("url", "http://127.0.0.1:${g.port()}")
                     out.putString("token", g.token())
                     out.putInt("port", g.port())
-                    out.putString("version", NativeBridge.appVersion())
+                    out.putString("version", NativeBridge.VERSION)
                     out.putBoolean("running", g.isRunning())
                     out
                 }
