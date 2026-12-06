@@ -31,7 +31,7 @@
   } catch (e) { }
 
   function stateKey() {
-    if (voiceState === 'LISTENING' || voiceState === 'LOADING') return 'listen';
+    if (voiceState === 'LISTENING' || voiceState === 'LOADING' || voiceState === 'INTERRUPTED') return 'listen';
     if (voiceState === 'PROCESSING') return 'think';
     if (voiceState === 'SPEAKING') return 'speak';
     if (S.gw.running) return 'on';

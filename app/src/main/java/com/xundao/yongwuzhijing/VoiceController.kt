@@ -54,6 +54,7 @@ object VoiceController {
         VoiceState.LISTENING -> "LISTENING"
         VoiceState.PROCESSING -> "PROCESSING"
         VoiceState.SPEAKING -> "SPEAKING"
+        VoiceState.INTERRUPTED -> "INTERRUPTED"
         null -> if (loading) "LOADING" else "IDLE"
     }
 
