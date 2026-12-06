@@ -1,6 +1,9 @@
 pluginManagement {
     repositories {
         google()
+        // 2026-12-07：Maven Central 偶尔 429 限流（拉 jsr305 时实测挂过），加国内镜像兵底。
+        maven { url 'https://maven.aliyun.com/repository/public' }
+        maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }
         mavenCentral()
         gradlePluginPortal()
     }
@@ -16,6 +19,8 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
+        // 2026-12-07：Maven Central 429 限流兵底，优先走阿里云镜像。
+        maven { url 'https://maven.aliyun.com/repository/public' }
         mavenCentral()
     }
 }

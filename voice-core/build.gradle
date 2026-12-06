@@ -46,12 +46,10 @@ android {
 }
 
 dependencies {
-    // 刻意不引任何第三方依赖。
-    // 协程/Flow 用 kotlinx-coroutines-core 属"常用基础设施"，等阶段 B 接 TTS 时再评估；
-    // 现在接口层用纯 Kotlin 回调，避免一上来就绑死协程版本。
-    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1'
+    // 2026-12-07 修 CI：原来引了 kotlinx-coroutines-core，但代码里根本没用协程（全用纯 Kotlin 回调），
+    // 这个依赖引入了传递依赖 jsr305 等，触发 Maven Central 新拉取 → 429 Too Many Requests → 构建挂。
+    // 删掉。真需要协程时再加，并配镜像。
 
     // 阶段 B：离线 TTS。官方 AAR 自带 jni/arm64-v8a/*.so 与 Kotlin API。
-    // 用 libs 目录放进来的本地 AAR（不依赖网络仓库，版本固定可复现）。
     api files('libs/sherpa-onnx-2.0.3.aar')
 }
