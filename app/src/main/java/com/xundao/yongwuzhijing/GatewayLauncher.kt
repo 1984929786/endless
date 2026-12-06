@@ -828,10 +828,24 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         // 不在名单里的模型一律 400。App 的「脑」页要能选模型，就得有名单。
         // 用户自己选过的不覆盖（只补不改）。
         val models = defaults.optJSONObject("models") ?: JSONObject()
-        if (!models.has("deepseek/deepseek-chat")) models.put("deepseek/deepseek-chat", JSONObject().put("alias", "DeepSeek"))
-        if (!models.has("stepfun/step-3.7")) models.put("stepfun/step-3.7", JSONObject().put("alias", "Step 3.7"))
-        if (!models.has("stepfun/step-3.7-flash")) models.put("stepfun/step-3.7-flash", JSONObject().put("alias", "Step 3.7 Flash"))
-        if (!models.has("stepfun/step-3.5-flash")) models.put("stepfun/step-3.5-flash", JSONObject().put("alias", "Step 3.5 Flash"))
+        // 2026-12-07 道友定：模型自己判断该聊天还是深思 → 用网关的 thinking=adaptive。
+        // 机制（读 dist/model-selection-*.js resolveThinkingDefault）：
+        //   agents.defaults.models["provider/model"].params.thinking 优先于一切；
+        //   合法值 off/minimal/low/medium/high/adaptive，adaptive=模型自己决定思考深度。
+        // 以前这里只在模型不存在时补一条，已有配置就永远改不进去 → 现在必补 params（不动 alias/其他键）。
+        fun ensure(id: String, alias: String) {
+            val m = models.optJSONObject(id) ?: JSONObject()
+            if (!m.has("alias")) m.put("alias", alias)
+            val p = m.optJSONObject("params") ?: JSONObject()
+            // 用户自己改过 thinking 就不动（只补不覆盖）
+            if (!p.has("thinking")) p.put("thinking", "adaptive")
+            m.put("params", p)
+            models.put(id, m)
+        }
+        ensure("deepseek/deepseek-chat", "DeepSeek")
+        ensure("stepfun/step-3.7", "Step 3.7")
+        ensure("stepfun/step-3.7-flash", "Step 3.7 Flash")
+        ensure("stepfun/step-3.5-flash", "Step 3.5 Flash")
         defaults.put("models", models)
         if (defaults.optJSONObject("model")?.optString("primary").isNullOrBlank()) {
             defaults.put("model", JSONObject().put("primary", "deepseek/deepseek-chat"))

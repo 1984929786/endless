@@ -42,20 +42,28 @@ class GatewayBridge : ContentProvider() {
             val g = GatewayLauncher.get(ctx)
             val token = g.token()
             val port = g.port()
-            val cursor = MatrixCursor(arrayOf("url", "token", "port", "version", "running"))
+            // 2026-12-07 道友定：模型名不许手填，改成自动跟着主 App 当前模型走。
+            // 格式和界面发请求完全一致：provider/model（如 stepfun/step-3.7-flash）。
+            val store = BrainStore.get(ctx)
+            val activeId = store.activeId()
+            val activeModel = store.activeModel()
+            val model = if (activeId.isNotBlank() && activeModel.isNotBlank()) "$activeId/$activeModel" else ""
+            val cursor = MatrixCursor(arrayOf("url", "token", "port", "version", "running", "model", "provider"))
             cursor.addRow(
                 arrayOf<Any>(
                     "http://127.0.0.1:$port",
                     token,
                     port,
                     NativeBridge.VERSION,
-                    g.isRunning()
+                    g.isRunning(),
+                    model,
+                    activeId
                 )
             )
             cursor
         } catch (t: Throwable) {
             // 网关没起来或配置缺失时返回空 cursor，而不是让插件崩
-            MatrixCursor(arrayOf("url", "token", "port", "version", "running"))
+            MatrixCursor(arrayOf("url", "token", "port", "version", "running", "model", "provider"))
         }
     }
 
@@ -72,6 +80,12 @@ class GatewayBridge : ContentProvider() {
                     out.putInt("port", g.port())
                     out.putString("version", NativeBridge.VERSION)
                     out.putBoolean("running", g.isRunning())
+                    // 模型跟着主 App 当前选择走，插件不用再手填（道友 2026-12-07）
+                    val st = BrainStore.get(ctx)
+                    val pid = st.activeId()
+                    val mid = st.activeModel()
+                    out.putString("provider", pid)
+                    out.putString("model", if (pid.isNotBlank() && mid.isNotBlank()) "$pid/$mid" else "")
                     out
                 }
                 "token" -> { out.putString("token", g.token()); out }
