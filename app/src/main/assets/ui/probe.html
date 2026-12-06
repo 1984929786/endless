@@ -66,11 +66,20 @@ ok('three-vrm 加载成功');
     const loader=new GLTFLoader();
     loader.register(p=>new VRMLoaderPlugin(p));
     line('正在加载 VRM 模型(10MB)…');
-    loader.load('./model/test.vrm',(gltf)=>{
+    loader.load('./model/luna.vrm',(gltf)=>{
       const vrm=gltf.userData.vrm;
       if(vrm){
         if(VRMUtils&&VRMUtils.rotateVRM0) VRMUtils.rotateVRM0(vrm);
         scene.add(vrm.scene);
+        // 自动按包围盒调相机，任何模型都能完整入镜
+        try{
+          const bb=new THREE.Box3().setFromObject(vrm.scene);
+          const size=bb.getSize(new THREE.Vector3());
+          const center=bb.getCenter(new THREE.Vector3());
+          const h=size.y||1.5;
+          camera.position.set(center.x, center.y+h*0.05, center.z + h*1.9);
+          camera.lookAt(center.x, center.y, center.z);
+        }catch(_){}
         ok('VRM 加载成功，表情数='+(vrm.expressionManager?vrm.expressionManager.expressions.length:0));
         report('vrm','ok'); window.__vrm=vrm;
       }else{ warn('gltf 加载但无 vrm 扩展，按普通模型加'); scene.add(gltf.scene); }
