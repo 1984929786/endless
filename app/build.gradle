@@ -101,5 +101,7 @@ android {
 }
 
 dependencies {
-    // 刻意留空
+    // 桌宠语音内核（原独立 App com.xundao.ywzj.voice 的 voice-core）。
+    // 进程内直接跑 ASR/TTS/VAD，语音对话不再跨 App 走 IPC —— 这是「超时不回复」的根治。
+    implementation project(':voice-core')
 }

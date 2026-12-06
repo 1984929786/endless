@@ -15,10 +15,25 @@
   var COLORS = {
     on: { ring: '205,127,50', fish: '#f4f2e8', fishDark: '#141414', lit: '#E8DCC4' },
     wait: { ring: '251,191,36', fish: '#f8ecd2', fishDark: '#2a2013', lit: '#f7e3b8' },
-    off: { ring: '120,130,145', fish: '#cdd2da', fishDark: '#2b3038', lit: '#aeb6c2' }
+    off: { ring: '120,130,145', fish: '#cdd2da', fishDark: '#2b3038', lit: '#aeb6c2' },
+    // 桌宠语音态：听=青，想=紫，说=暖金
+    listen: { ring: '64,196,200', fish: '#e8fbfb', fishDark: '#0d2022', lit: '#bff3f4' },
+    think: { ring: '150,130,240', fish: '#f0ebff', fishDark: '#1a152e', lit: '#d8ccff' },
+    speak: { ring: '240,196,80', fish: '#fff4d8', fishDark: '#2a2310', lit: '#ffe6a8' }
   };
 
+  // 桌宠语音状态（由原生 VoiceController.onState → window 事件 ywzj-voice-state 推来）
+  var voiceState = '';
+  try {
+    window.addEventListener('ywzj-voice-state', function (e) {
+      voiceState = (e && e.detail) || '';
+    });
+  } catch (e) { }
+
   function stateKey() {
+    if (voiceState === 'LISTENING' || voiceState === 'LOADING') return 'listen';
+    if (voiceState === 'PROCESSING') return 'think';
+    if (voiceState === 'SPEAKING') return 'speak';
     if (S.gw.running) return 'on';
     if (S.gw.starting) return 'wait';
     return 'off';
@@ -130,6 +145,19 @@
     host.style.top = y + 'px';
   }
 
+  // 桌宠语音：点球开始听；再说一句时若在“说/想”则打断。长按开“脑”。
+  function voiceToggle() {
+    var act = (voiceState === 'LISTENING') ? 'stop' : 'start';
+    if (voiceState === 'SPEAKING' || voiceState === 'PROCESSING') act = 'interrupt';
+    try {
+      var r = C.call('voice', act, {});
+      // 未授权麦克风时原生会弹系统授权，这里不需要额外处理。
+      return r;
+    } catch (e) { return { ok: false }; }
+  }
+
+  var pressTimer = null, longPressed = false;
+
   function init() {
     host = C.$('#orb');
     cvs = C.$('#orbC');
@@ -143,36 +171,45 @@
 
     host.addEventListener('touchstart', function (e) {
       var t0 = e.touches[0];
-      dragging = true; moved = false;
+      dragging = true; moved = false; longPressed = false;
       sx = t0.clientX; sy = t0.clientY;
       var rect = host.getBoundingClientRect();
       ox = rect.left; oy = rect.top;
       host.style.transition = '';
+      // 长按 500ms → 打开“脑”—（保留原功能）
+      pressTimer = setTimeout(function () {
+        if (!moved) { longPressed = true; try { Y.pages.openBrain(); } catch (e) { } }
+      }, 500);
     }, { passive: true });
 
     host.addEventListener('touchmove', function (e) {
       if (!dragging) return;
       var t0 = e.touches[0];
       var dx = t0.clientX - sx, dy = t0.clientY - sy;
-      if (Math.abs(dx) > 6 || Math.abs(dy) > 6) moved = true;
+      if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
+        moved = true;
+        if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
+      }
       setPos(ox + dx, oy + dy);
       e.preventDefault();
     }, { passive: false });
 
     host.addEventListener('touchend', function () {
+      if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
       if (!dragging) return;
       dragging = false;
-      if (!moved) {
-        try { Y.pages.openBrain(); } catch (e) { }
-      } else {
+      if (!moved && !longPressed) {
+        // 轻点 → 开始/停止语音听
+        voiceToggle();
+      } else if (moved) {
         var rect = host.getBoundingClientRect();
         try { localStorage.setItem('ywzj_orb_pos', JSON.stringify({ x: rect.left, y: rect.top })); } catch (e) { }
       }
     });
 
-    // 桌面端点击
+    // 桌面端点击 → 语音开关
     host.addEventListener('click', function () {
-      if (!moved) { try { Y.pages.openBrain(); } catch (e) { } }
+      if (!moved) { voiceToggle(); }
       moved = false;
     });
   }

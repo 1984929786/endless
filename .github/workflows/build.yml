@@ -15,6 +15,10 @@ on:
       - 'app/src/main/res/**'
       - 'app/src/main/AndroidManifest.xml'
       - 'app/build.gradle'
+      - 'voice-core/src/**'
+      - 'voice-core/build.gradle'
+      - 'settings.gradle'
+      - 'build.gradle'
       - 'app/settings.gradle'
       - 'app/gradle.properties'
       - '.github/workflows/build.yml'
@@ -260,8 +264,10 @@ jobs:
           echo "--- ELF 校验通过 ---"
           # 3b) 个数硬校验：少一个名字就是 AGP 认不出来会丢的，构建期就报错（不再等到装机）
           n=$(ls "$OUT"/*.so | wc -l)
-          [ "$n" -eq 11 ] || { echo "FATAL: jniLibs 应有 11 个 .so，实际 $n 个"; ls -l "$OUT"; exit 1; }
-          echo "--- 11 个 .so 齐全 ---"
+          # 2026-12-07：合入桌宠语音后，jniLibs 还有 11 个 node 依赖 .so；
+          # sherpa/onnxruntime 的 .so 由 AAR 自动并入（不在这个目录），所以这里只校验 node 那 11 个“ присутствует”，不强求总数恰好 11。
+          [ "$n" -ge 11 ] || { echo "FATAL: jniLibs 应有 ≥11 个 .so，实际 $n 个"; ls -l "$OUT"; exit 1; }
+          echo "--- node 依赖 .so 齐（$n 个）---"
 
           # GatewayLauncher 仍然照着 assets/node_dir/libnode.so 找节点（老代码兼容保留）
           cp -f "$OUT/libnode.so" app/src/main/assets/node_dir/libnode.so
@@ -348,6 +354,49 @@ jobs:
           #    这一步就是“能用”与“看着构建成功”的分界线 —— 打包完直接查 APK 索引。
           #    （打包后查，见下面的构建步骤）
 
+      - name: 准备桌宠语音依赖（sherpa AAR + ASR/TTS/VAD 模型）
+        # 2026-12-07 主 App 合入桌宠语音（voice-core）。三块大二进制都不进 git：
+        #   1) sherpa-onnx AAR 52MB（gh-proxy 镜像）
+        #   2) vits 中文模型 116MB（从 ywzj-voice 仓库 models-v1 Release 缓存取）
+        #   3) ASR + VAD 25MB（hf-mirror 拉）
+        # 落到 voice-core/libs 与 app/src/main/assets —— 与插件版 build.yml 完全一致。
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "=== 1) sherpa-onnx AAR ==="
+          OUT=voice-core/libs/sherpa-onnx-2.0.3.aar
+          mkdir -p voice-core/libs
+          for i in 1 2 3; do
+            curl -fL --retry 2 --max-time 900 -o "$OUT" \
+              https://gh-proxy.com/https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar && break || sleep 5
+          done
+          SZ=$(stat -c%s "$OUT" || echo 0); echo "AAR 大小 $SZ"
+          [ "$SZ" -gt 40000000 ] || { echo "FATAL: AAR 下载不完整"; exit 1; }
+
+          echo "=== 2) TTS 模型（来自 ywzj-voice models-v1）==="
+          DEST=app/src/main/assets/tts
+          mkdir -p "$DEST"
+          gh release download models-v1 -R 1984929786/ywzj-voice -p 'vits-zh-ll.zip' -D /tmp/model --clobber
+          cd /tmp/model && unzip -o -q vits-zh-ll.zip && cd - >/dev/null
+          cp /tmp/model/vits-zh-ll/* "$DEST"/
+          M=$(stat -c%s "$DEST/model.onnx"); echo "model.onnx=$M"
+          [ "$M" -eq 121100803 ] || { echo "FATAL: model.onnx 大小不符（期望 121100803）"; exit 1; }
+
+          echo "=== 3) ASR + VAD 模型（hf-mirror）==="
+          A=app/src/main/assets/asr
+          V=app/src/main/assets/vad
+          mkdir -p "$A" "$V"
+          R=https://hf-mirror.com/csukuangfj/sherpa-onnx-streaming-zipformer-zh-14M-2023-02-23/resolve/main
+          for f in encoder-epoch-99-avg-1.int8.onnx decoder-epoch-99-avg-1.int8.onnx joiner-epoch-99-avg-1.int8.onnx tokens.txt; do
+            curl -fL --retry 5 --retry-delay 3 --max-time 900 -o "$A/$f" "$R/$f"
+          done
+          curl -fL --retry 5 --retry-delay 3 --max-time 300 -o "$V/silero_vad.onnx" \
+            https://hf-mirror.com/R4kSo1997/sherpa-onnx-silero-vad-v5/resolve/main/silero_vad.onnx
+          [ "$(stat -c%s "$A/encoder-epoch-99-avg-1.int8.onnx") " -eq 21621684 ] || { echo "FATAL: encoder 大小不符"; exit 1; }
+          [ "$(stat -c%s "$V/silero_vad.onnx") " -eq 643854 ] || { echo "FATAL: vad 大小不符"; exit 1; }
+          echo "模型就绪"; ls -l "$DEST" "$A" "$V"
+
       - name: 准备签名密钥（固定 keystore，不存在才生成）
         env:
           SIGN_STORE_B64: ${{ vars.SIGN_STORE_B64 }}
@@ -412,12 +461,15 @@ jobs:
           unzip -l "$APK" | grep -E 'lib/arm64-v8a/' | tee /tmp/apklibs.txt
           n=$(grep -c 'lib/arm64-v8a/.*\.so$' /tmp/apklibs.txt || true)
           echo "lib/arm64-v8a .so 个数 = $n"
-          [ "$n" -eq 11 ] || { echo "FATAL: APK 里只有 $n 个 .so，应为 11（AGP 把带版本号的库名丢了）"; exit 1; }
+          # 2026-12-07：桌宠语音（sherpa-onnx）额外带入 libsherpa-onnx-jni.so + libonnxruntime.so，
+          # 总数从 11 变 13。不再卡“恰好 11”，改成：≥11 且下面逐个点名必须都在。
+          [ "$n" -ge 11 ] || { echo "FATAL: APK 里只有 $n 个 .so，应 ≥11"; exit 1; }
           for f in libnode.so libc++_shared.so libcares.so libffi.so libsqlite3.so \
-                   libcrypto3.so libssl3.so libz1.so libicui18n79.so libicuuc79.so libicudata79.so; do
+                   libcrypto3.so libssl3.so libz1.so libicui18n79.so libicuuc79.so libicudata79.so \
+                   libsherpa-onnx-jni.so libonnxruntime.so; do
             grep -q "lib/arm64-v8a/$f$" /tmp/apklibs.txt || { echo "FATAL: APK 缺 $f"; exit 1; }
           done
-          echo "--- APK 原生库校验通过：11/11 ---"
+          echo "--- APK 原生库校验通过：$n 个（含 sherpa/onnxruntime）---"
 
       - name: 保存签名密钥指纹（校对用）
         if: always()

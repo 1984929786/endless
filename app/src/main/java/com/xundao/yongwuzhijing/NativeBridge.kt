@@ -68,6 +68,7 @@ class NativeBridge(private val context: Context) {
                 "kb" -> kb(action, args)
                 "search" -> search(action, args)
                 "launch" -> launch(action, args, context)
+                "voice" -> voice(action, args, context)
                 "mem" -> mem(action, args)
                 "tool" -> tool(action, args)
                 "proj" -> proj(action, args)
@@ -965,6 +966,30 @@ class NativeBridge(private val context: Context) {
         }
     }
 
+
+    // ================= 桌宠语音（进程内 voice-core） =================
+    //
+    // 起因：独立 App 跨进程调网关，不开分屏就回复超时。内核已搬进主 App（voice-core），
+    // 这里用 Native.invoke("voice", ...) 驱动。麦克风权限要运行时申请，start 时若未授权会返回 needMic，
+    // 由宿主 Activity 去请求（见 MainActivity 的权限链）。
+    private fun voice(action: String, a: JSONObject, ctx: android.content.Context): String {
+        return when (action) {
+            "start" -> {
+                if (ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    VoiceMic.request?.invoke()
+                    ok(JSONObject().put("needMic", true))
+                } else {
+                    ok(JSONObject().put("began", VoiceController.start(ctx)))
+                }
+            }
+            "stop" -> { VoiceController.stop(); ok(JSONObject().put("stopped", true)) }
+            "interrupt" -> { VoiceController.interrupt(); ok(JSONObject().put("interrupted", true)) }
+            "status" -> ok(VoiceController.infoJson())
+            "info" -> ok(VoiceController.infoJson())
+            else -> err("未知 voice 动作: " + action)
+        }
+    }
 
     private fun err(msg: String): String = JSONObject().put("ok", false).put("err", msg).toString()
 

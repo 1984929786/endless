@@ -12,6 +12,17 @@
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- 桌宠语音（voice-core）：麦克风收音 + 前台 Service 持续听。运行时申请 RECORD_AUDIO。 -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+
+    <!-- 系统 TTS 兜底：Android 11+ 必须声明 <queries> 才能查询到语音引擎。 -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
     <!--
       桥权限：签名级。只有用同一张证书签名的 App（桌宠语音）能拿到网关的端口和 token。
       protectionLevel=signature 是关键：别的 App 即使声明了这条权限也拿不到，

@@ -1,0 +1,57 @@
+plugins {
+    id 'com.android.library'
+    id 'org.jetbrains.kotlin.android'
+}
+
+// ============================================================
+// voice-core —— 桌宠语音内核（可搬迁）
+//
+// 硬约束（见 桌宠语音-总计划-v2.md §2.1）：
+//  1. 本模块不能依赖宿主的任何类（不 import GatewayClient / 不依赖 WebView）。
+//  2. 与 LLM 的接缝只走 LlmStream 接口，宿主提供实现。
+//  3. 渲染层不在本模块，只通过 VoiceEngine 的状态回调驱动宿主。
+//  4. 模型/资源路径从 VoiceConfig 传入，不写死 assets 或私有目录。
+// 目的：终局合入永无止境时整个 module 拷过去，只换 LlmStream 实现与渲染宿主。
+// ============================================================
+
+android {
+    namespace 'com.xundao.voice.core'
+    compileSdk 34
+
+    defaultConfig {
+        minSdk 26
+        targetSdk 34
+        ndk { abiFilters 'arm64-v8a' }
+    }
+
+    buildTypes {
+        debug { minifyEnabled false }
+        release { minifyEnabled false }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+
+    // sherpa-onnx 的 native .so 将来落在这里：
+    //   voice-core/src/main/jniLibs/arm64-v8a/*.so
+    // 现阶段还没有，保持目录存在即可。
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    // 刻意不引任何第三方依赖。
+    // 协程/Flow 用 kotlinx-coroutines-core 属"常用基础设施"，等阶段 B 接 TTS 时再评估；
+    // 现在接口层用纯 Kotlin 回调，避免一上来就绑死协程版本。
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1'
+
+    // 阶段 B：离线 TTS。官方 AAR 自带 jni/arm64-v8a/*.so 与 Kotlin API。
+    // 用 libs 目录放进来的本地 AAR（不依赖网络仓库，版本固定可复现）。
+    api files('libs/sherpa-onnx-2.0.3.aar')
+}

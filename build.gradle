@@ -1,1 +1,7 @@
 // 插件版本声明已移到 settings.gradle 的 pluginManagement.plugins（CI 才能解析）
+// 这里也要 apply false 声明，否则被 include 的子工程（:voice-core）用 library 插件时找不到。
+plugins {
+    id 'com.android.application' apply false
+    id 'com.android.library' apply false
+    id 'org.jetbrains.kotlin.android' apply false
+}

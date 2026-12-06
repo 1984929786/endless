@@ -48,6 +48,37 @@ class MainActivity : Activity() {
         GatewayService.start(this)
         requestNotifPermission()
         requestBatteryExemptionOnce()
+        // 桌宠语音：引擎状态变化推给太极球（orb.js 监听 window 的 ywzj-voice-state 事件）
+        VoiceController.onState = { st ->
+            val js = "try{window.dispatchEvent(new CustomEvent('ywzj-voice-state',{detail:" +
+                org.json.JSONObject.quote(st.name) + "}))}catch(e){}"
+            runOnUiThread {
+                try { main?.evaluateJavascript(js, null) } catch (_: Throwable) {}
+            }
+        }
+        // 语音麦克风权限：JS 调 VoiceController.start 发现未授权 → 弹系统授权。
+        // NativeBridge 只有 context 没有 Activity，所以这里装一个请求器给它用。
+        VoiceMic.request = {
+            runOnUiThread {
+                if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 4401)
+                } else {
+                    VoiceController.start(applicationContext)
+                }
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 4401) {
+            if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                VoiceController.start(applicationContext)
+            } else {
+                Boot.trace(this, "语音麦克风权限被拒")
+            }
+        }
     }
 
     /**

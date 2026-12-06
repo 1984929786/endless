@@ -1,0 +1,217 @@
+package com.xundao.yongwuzhijing
+
+import android.content.Context
+import android.util.Log
+import com.xundao.voice.core.VoiceConfig
+import com.xundao.voice.core.VoiceEngineListen
+import com.xundao.voice.core.VoiceState
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** 麦克风权限请求器：由宿主 Activity 装进来（NativeBridge 只有 context，不能弹权限）。 */
+object VoiceMic {
+    @Volatile var request: (() -> Unit)? = null
+}
+
+/**
+ * 桌宠语音总控（主 App 内进程运行）。
+ *
+ * 起因：独立 App com.xundao.ywzj.voice 跨 App 走 IPC 调网关，实测「不开分屏就回复超时」。
+ * 根治：内核（voice-core）直接搬进主 App，同进程跑 ASR/TTS/VAD，只通过本机回环 HTTP
+ * 调自己的 :18800 网关（localhost 一跳，不跨进程通信）。
+ *
+ * 与 UI 的接缝：WebView 里的太极球（orb.js）通过 Native.invoke("voice", ...) 驱动：
+ *   - start   开始听（释放模型 → 建引擎 → listen）
+ *   - stop    停
+ *   - interrupt 打断当前说话
+ *   - status  取当前状态（IDLE/LISTENING/PROCESSING/SPEAKING）
+ *   - info    引擎是否就绪 / 报错原因
+ *
+ * 状态回推：引擎状态变化 → 通过 WebView.evaluateJavascript 推一个 CustomEvent 给 orb.js。
+ *
+ * 模型释放：assets/{tts,asr,vad} 首次启动拷到 filesDir/voice/，按哨兵文件大小判断是否重拷。
+ * 拷 141MB 走后台线程（主线程必 ANR）。绝不在 onCreate 同步拷。
+ */
+object VoiceController {
+    private const val TAG = "VoiceController"
+    private const val ASSET_TTS = "tts"
+    private const val ASSET_ASR = "asr"
+    private const val ASSET_VAD = "vad"
+    // 网关入口名（body.model 填 openclaw；真实模型靠 x-openclaw-model 头，这是 GatewayLlmStream 内部逻辑）
+    private const val DEFAULT_MODEL = "openclaw"
+
+    @Volatile private var engine: VoiceEngineListen? = null
+    @Volatile private var loading = false
+    @Volatile private var lastError: String? = null
+    @Volatile private var lastPartial = ""
+    @Volatile private var lastUtterance = ""
+
+    /** 状态变化回调（线程可能是工作线程；宿主负责切主线程）。 */
+    @Volatile var onState: ((VoiceState) -> Unit)? = null
+
+    fun stateName(): String = when (engine?.state) {
+        VoiceState.IDLE -> "IDLE"
+        VoiceState.LISTENING -> "LISTENING"
+        VoiceState.PROCESSING -> "PROCESSING"
+        VoiceState.SPEAKING -> "SPEAKING"
+        null -> if (loading) "LOADING" else "IDLE"
+    }
+
+    fun infoJson(): org.json.JSONObject = org.json.JSONObject()
+        .put("ready", engine != null)
+        .put("loading", loading)
+        .put("state", stateName())
+        .put("error", lastError ?: "")
+        .put("partial", lastPartial)
+        .put("utterance", lastUtterance)
+
+    /**
+     * 开始听。第一次会释放模型 + 建引擎（后台线程，几秒到十几秒）。
+     * 已就绪就直接 listen()。
+     */
+    fun start(ctx: Context): String {
+        val e = engine
+        if (e != null) {
+            e.listen()
+            return "listening"
+        }
+        if (loading) return "loading"
+        loading = true
+        lastError = null
+        Thread {
+            try {
+                val app = ctx.applicationContext
+                val ttsDir = releaseAssets(app, ASSET_TTS, "model.onnx")
+                val asrDir = releaseAssets(app, ASSET_ASR, "encoder-epoch-99-avg-1.int8.onnx")
+                val vadPath = releaseSingle(app, ASSET_VAD, "silero_vad.onnx", asrDir)
+                if (ttsDir.isEmpty() || asrDir.isEmpty() || vadPath.isEmpty()) {
+                    throw IllegalStateException("模型释放失败（tts=$ttsDir asr=$asrDir vad=$vadPath）")
+                }
+                val llm = buildLlm(app)
+                val built = VoiceEngineListen(
+                    ctx = app,
+                    config = VoiceConfig(
+                        vadModelPath = vadPath,
+                        asrModelDir = asrDir,
+                        ttsModelDir = ttsDir,
+                        sampleRate = 16000
+                    ),
+                    llm = llm
+                )
+                built.setOnPartial { t -> lastPartial = t; notifyState() }
+                built.setOnUtterance { t -> lastUtterance = t; notifyState() }
+                built.setOnLog { m -> Log.i(TAG, m) }
+                built.setStateListener { st -> onState?.invoke(st); notifyState() }
+                built.start()
+                engine = built
+                loading = false
+                built.listen()
+                notifyState()
+            } catch (t: Throwable) {
+                loading = false
+                lastError = t.message ?: t.javaClass.simpleName
+                Log.e(TAG, "引擎初始化失败", t)
+                notifyState()
+            }
+        }.start()
+        return "loading"
+    }
+
+    fun stop() {
+        try { engine?.stop() } catch (_: Throwable) {}
+    }
+
+    fun interrupt() {
+        try { engine?.interrupt() } catch (_: Throwable) {}
+    }
+
+    fun destroy() {
+        try { engine?.stop() } catch (_: Throwable) {}
+        engine = null
+    }
+
+    private fun notifyState() {
+        onState?.invoke(engine?.state ?: VoiceState.IDLE)
+    }
+
+    /**
+     * LLM：走本机回环 HTTP 到自己的 :18800 网关。
+     * 直接复用 voice-core 的 GatewayLlmStream（插件版实测跑通的实现），
+     * 只是把端点从 ContentProvider 桥换成进程内 GatewayLauncher 取（同 App，不必跨进程）。
+     * 真实模型名：从 BrainStore 当前 provider 取，填进 x-openclaw-model 头。
+     */
+    private fun buildLlm(app: Context): com.xundao.voice.core.LlmStream {
+        val gw = GatewayLauncher.get(app)
+        val port = gw.port()
+        val token = gw.token()
+        val model = currentModelName(app)
+        val ep = com.xundao.voice.core.GatewayBridgeClient.Endpoint(
+            url = "http://127.0.0.1:$port",
+            token = token,
+            port = port,
+            version = NativeBridge.VERSION,
+            model = model
+        )
+        return com.xundao.voice.core.GatewayLlmStream(
+            appContext = app,
+            bridge = com.xundao.voice.core.GatewayBridgeClient("", ""),  // 不走桥：fixedEndpoint 已给定
+            model = model,
+            fixedEndpoint = ep
+        )
+    }
+
+    /** 从 BrainStore 取当前主模型的完整 id（provider/model 形式，与网关 x-openclaw-model 头一致）。 */
+    private fun currentModelName(app: Context): String = try {
+        val act = BrainStore.get(app).active()
+        val m = act.optString("model").trim()
+        if (m.isNotEmpty()) m else DEFAULT_MODEL
+    } catch (_: Throwable) { DEFAULT_MODEL }
+
+    // ---------------- 模型释放 ----------------
+
+    private fun voiceRoot(ctx: Context) = File(ctx.filesDir, "voice")
+
+    private fun releaseAssets(ctx: Context, assetDir: String, sentinel: String): String {
+        val root = voiceRoot(ctx)
+        val dest = File(root, assetDir)
+        val marker = File(dest, sentinel)
+        val assetSize = assetSize(ctx, "$assetDir/$sentinel")
+        if (assetSize <= 0) {
+            Log.w(TAG, "assets/$assetDir 为空")
+            return ""
+        }
+        if (marker.exists() && marker.length() == assetSize) {
+            Log.i(TAG, "$assetDir 已是最新，跳过拷贝")
+            return dest.absolutePath
+        }
+        dest.mkdirs()
+        val names = ctx.assets.list(assetDir) ?: emptyArray()
+        Log.i(TAG, "拷贝 $assetDir（${names.size} 个文件）→ $dest")
+        for (n in names) {
+            copyAsset(ctx, "$assetDir/$n", File(dest, n))
+        }
+        return dest.absolutePath
+    }
+
+    private fun releaseSingle(ctx: Context, assetDir: String, fileName: String, intoDir: String): String {
+        val out = File(intoDir, fileName)
+        val assetSize = assetSize(ctx, "$assetDir/$fileName")
+        if (assetSize <= 0) return ""
+        if (out.exists() && out.length() == assetSize) return out.absolutePath
+        out.parentFile?.mkdirs()
+        copyAsset(ctx, "$assetDir/$fileName", out)
+        return out.absolutePath
+    }
+
+    private fun assetSize(ctx: Context, path: String): Long = try {
+        ctx.assets.openFd(path).use { it.length }
+    } catch (e: Exception) {
+        try { ctx.assets.open(path).use { it.available().toLong() } } catch (e2: Exception) { -1L }
+    }
+
+    private fun copyAsset(ctx: Context, assetPath: String, dest: File) {
+        ctx.assets.open(assetPath).use { ins ->
+            dest.outputStream().use { outs -> ins.copyTo(outs, 64 * 1024) }
+        }
+    }
+}

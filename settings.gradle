@@ -7,6 +7,7 @@ pluginManagement {
     plugins {
         // 必须在 settings 里声明版本：根 build.gradle 的 plugins 块对被 include 的子工程无效
         id 'com.android.application' version '8.5.2'
+        id 'com.android.library' version '8.5.2'
         id 'org.jetbrains.kotlin.android' version '1.9.24'
     }
 }
@@ -21,3 +22,6 @@ dependencyResolutionManagement {
 
 rootProject.name = "endless"
 include ':app'
+// voice-core：桌宠语音内核（VAD/ASR/TTS/AEC/状态机）。
+// 从插件 App com.xundao.ywzj.voice 搬来，终局就是在主 App 内进程内运行，消灭跨 App 超时。
+include ':voice-core'
