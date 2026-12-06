@@ -12,6 +12,16 @@
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!--
+      桥权限：签名级。只有用同一张证书签名的 App（桌宠语音）能拿到网关的端口和 token。
+      protectionLevel=signature 是关键：别的 App 即使声明了这条权限也拿不到，
+      因为系统会比对签名证书。
+    -->
+    <permission
+        android:name="com.xundao.yongwuzhijing.permission.GATEWAY_BRIDGE"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="com.xundao.yongwuzhijing.permission.GATEWAY_BRIDGE" />
+
     <application
         android:name=".YwzjApp"
         android:label="@string/app_name"
@@ -106,6 +116,18 @@
                 android:name="android.service.wallpaper"
                 android:resource="@xml/wallpaper" />
         </service>
+
+        <!--
+          桥：向同签名 App 发布网关的 url / token / port。
+          exported=true 是必须的（跨 App 访问），安全靠 android:permission 拦。
+          grantUriPermissions=false：不需要临时授权，读一次就走了。
+        -->
+        <provider
+            android:name=".GatewayBridge"
+            android:authorities="com.xundao.yongwuzhijing.bridge"
+            android:exported="true"
+            android:permission="com.xundao.yongwuzhijing.permission.GATEWAY_BRIDGE"
+            android:grantUriPermissions="false" />
 
     </application>
 </manifest>
