@@ -47,8 +47,8 @@ let petReady=false, talking=false;
 
 pet.load(p=>{ hud.textContent='人物加载 '+p+'%'; }).then(info=>{
   petReady=true; hud.textContent='人物就绪 表情'+info.expressions+' · 点太极球进通话';
-  // 待机随机小动作池：只用真动画（VRMA_0x），排除 VRMA_02（蹲起幅度大易怪）
-  pet.setIdleActions(['peace','pose','shoot','spin','squat']);
+  // 待机随机小动作池：只用轻幅度真动画（挥手/思考/换重心/害羞/耸肩/点头）
+  pet.setIdleActions(['wave','shift','think','shrug','nod','bashful']);
   buildButtons();
 }).catch(e=>{ hud.textContent='✗ '+e.message; });
 
@@ -182,11 +182,10 @@ pet.setYawDeg(0);
 function buildButtons(){
   const bar=document.getElementById('bar');
   // [标签, 动作, 表情, 是否循环]
-  const defs=[['🆕招手','n_greeting','happy',0],['🆕换脚','n_weightshift','relaxed',0],
-    ['👋','greeting','happy',0],['✌️','peace','happy',0],['🔄','spin','happy',0],['💃','pose','relaxed',0],
-    ['🧘','squat','neutral',0],['🔫','shoot','relaxed',0],['🧍','',null,0],['😠','angry','angry',0],
-    ['😊','blush','happy',0],['👋再','goodbye','neutral',0],['🦘','jump','happy',0],['👀','look','neutral',0],
-    ['😌','relax','relaxed',0],['😴','sleepy','relaxed',0],['😲','surprised','surprised',0],['🤔','thinking','neutral',0]];
+  const defs=[['👋挥手','wave','happy',0],['✌️','peace','happy',0],['🔄','spin','happy',0],['💃','pose','relaxed',0],
+    ['👏鼓掌','clap','happy',0],['🤔思考','think','neutral',0],['🙂点头','nod','happy',0],['🤷耸肩','shrug','surprised',0],
+    ['🎉兴奋','excited','happy',0],['🙋举手','handraise','happy',0],['🙅摇头','shakehead','neutral',0],['🙏感谢','thanks','happy',0],
+    ['🙇害羞','bashful','relaxed',0],['🧘','squat','neutral',0],['🔫','shoot','relaxed',0],['🧍','',null,0]];
   defs.forEach(([t,act,emo,loop])=>{
     const b=document.createElement('button');b.textContent=t;
     b.onclick=()=>{

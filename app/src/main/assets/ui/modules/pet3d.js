@@ -24,6 +24,7 @@ import { VRMLoaderPlugin } from 'three-vrm';
 import { VRMAnimationLoaderPlugin, createVRMAnimationClip } from 'three-vrm-animation';
 
 // 动作短名 → 文件（相对于 basePath/model/）
+// 只保留真动画：ARPAHLS(VRMA_01~07) + MayaVE(GL B)，全部有真实时长
 const ACTION_FILES = {
   idle:      'VRMA_01.vrma',
   greeting:  'VRMA_02.vrma',
@@ -32,18 +33,18 @@ const ACTION_FILES = {
   spin:      'VRMA_05.vrma',
   pose:      'VRMA_06.vrma',
   squat:     'VRMA_07.vrma',
-  angry:     'anim_Angry.vrma',
-  blush:     'anim_Blush.vrma',
-  goodbye:   'anim_Goodbye.vrma',
-  jump:      'anim_Jump.vrma',
-  look:      'anim_LookAround.vrma',
-  relax:     'anim_Relax.vrma',
-  sleepy:    'anim_Sleepy.vrma',
-  surprised: 'anim_Surprised.vrma',
-  thinking:  'anim_Thinking.vrma',
-  // 新真动画（MayaVE，GLB，已验证非静态）
-  n_greeting:    'anim_greeting.vrma',
-  n_weightshift: 'anim_weightshift.vrma',
+  // MayaVE 真动画（GLB，53 通道，已验证）
+  wave:      'anim_waving.vrma',
+  clap:      'anim_clapping.vrma',
+  think:     'anim_cute_think.vrma',
+  nod:       'anim_hard_nod.vrma',
+  shrug:     'anim_shrug.vrma',
+  excited:   'anim_excited.vrma',
+  handraise: 'anim_hand_raise.vrma',
+  shakehead: 'anim_head_shake.vrma',
+  thanks:    'anim_thankful.vrma',
+  shift:     'anim_weight_shift.vrma',
+  bashful:   'anim_bashful.vrma',
 };
 
 // three-vrm 标准表情名（VRM1，不是 VRM0 presetName）
