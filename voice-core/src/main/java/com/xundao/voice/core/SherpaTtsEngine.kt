@@ -38,8 +38,12 @@ class SherpaTtsEngine(
     private var track: AudioTrack? = null
     private var sampleRate = 16000
     @Volatile private var stopFlag = false
-    private var playThread: Thread? = null
     @Volatile private var closed = false
+    // 2026-12-07 闪退根因：speak 每次开新线程写同一个 AudioTrack，而 stop()/release()
+    // 在另一条线程 pause/flush/release 同一对象 → AudioTrack native 并发使用 SIGSEGV，
+    // 进程直接死、不进 Java crash（正好对应道友「有时闪退无痕」）。
+    // 一把锁把「构建 track / 写 track / stop / release」全串行化。
+    private val lock = Any()
 
     override fun init(): Boolean = try {
         val dir = File(modelDir)
@@ -126,79 +130,79 @@ class SherpaTtsEngine(
     }
 
     private fun speakInner(text: String) {
-        val t = tts ?: throw IllegalStateException("TTS 未初始化")
-        stopFlag = false
-        val audio = if (speakerId >= 0) t.generate(text, speakerId, speed)
-                    else t.generate(text, 0, speed)
-        val samples = audio.samples
-        val sr = audio.sampleRate
-        if (samples == null || samples.isEmpty()) return
-        if (sr != sampleRate) {
-            // 采样率与 AudioTrack 不符：重建
-            sampleRate = sr
-            track?.release()
-            track = buildTrack(sr)
-        }
-        val at = track ?: return
-        if (at.state != AudioTrack.STATE_INITIALIZED) {
-            android.util.Log.w("SherpaTts", "AudioTrack state=${at.state}，重建")
-            track?.release()
-            track = buildTrack(sampleRate)
-        }
-        val at2 = track ?: return
-        // 2026-12-07：把媒体音量开满（系统媒体音量如果被调到很低，TTS 就小）。
-        ctx?.let { c ->
-            try {
-                val am = c.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager
-                val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                am.setStreamVolume(AudioManager.STREAM_MUSIC, max, 0)
-            } catch (_: Throwable) {}
-        }
-        val playRet = at2.play()
-        android.util.Log.i("SherpaTts", "开始播：${samples.size} 样本 @ ${sr}Hz，play()=$playRet")
-        var i = 0
-        val pcm = FloatArray(sr / 10)  // 每块 100ms
-        var n = 0
-        while (i < samples.size) {
-            if (stopFlag) break
-            n = minOf(pcm.size, samples.size - i)
-            System.arraycopy(samples, i, pcm, 0, n)
-            i += n
-            // Float[-1,1] → PCM16
-            val bytes = ByteArray(n * 2)
-            for (k in 0 until n) {
-                // 2026-12-07：加增益（默认 2.2×）再限幅。vits 模型输出 PCM 幅度普遍偏小，
-                // 直接 *32767 听着音量不足。coerceIn 防削波暴音。
-                val v = (pcm[k] * gain).coerceIn(-1f, 1f) * 32767f
-                val iv = v.toInt()
-                bytes[k * 2] = (iv and 0xFF).toByte()
-                bytes[k * 2 + 1] = ((iv shr 8) and 0xFF).toByte()
+        // 整个合成+写入全程持锁：防止 stop/release 在另一线程改同一 AudioTrack。
+        synchronized(lock) {
+            val t = tts ?: throw IllegalStateException("TTS 未初始化")
+            if (closed) return
+            stopFlag = false
+            val audio = if (speakerId >= 0) t.generate(text, speakerId, speed)
+                        else t.generate(text, 0, speed)
+            val samples = audio.samples
+            val sr = audio.sampleRate
+            if (samples == null || samples.isEmpty()) return
+            if (sr != sampleRate) {
+                sampleRate = sr
+                try { track?.release() } catch (_: Throwable) {}
+                track = buildTrack(sr)
             }
-            // 2026-12-06：write 返回负值是错误（未写到、已死、对象失效），旧代码忽略它
-            // 会直接死循环刷屏。写进去的字节数不对就丢掉这轮，不要把线程噎死。
-            val wrote = at2.write(bytes, 0, bytes.size)
-            if (wrote <= 0) {
-                android.util.Log.w("SherpaTts", "write 返回 $wrote（at.state=${at2.state}），中止本轮播放")
-                break
+            val at = track ?: return
+            if (at.state != AudioTrack.STATE_INITIALIZED) {
+                android.util.Log.w("SherpaTts", "AudioTrack state=${at.state}，重建")
+                try { track?.release() } catch (_: Throwable) {}
+                track = buildTrack(sampleRate)
             }
+            val at2 = track ?: return
+            ctx?.let { c ->
+                try {
+                    val am = c.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager
+                    val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, max, 0)
+                } catch (_: Throwable) {}
+            }
+            val playRet = at2.play()
+            android.util.Log.i("SherpaTts", "开始播：${samples.size} 样本 @ ${sr}Hz，play()=$playRet")
+            var i = 0
+            val pcm = FloatArray(sr / 10)
+            var n = 0
+            while (i < samples.size) {
+                if (stopFlag || closed) break
+                n = minOf(pcm.size, samples.size - i)
+                System.arraycopy(samples, i, pcm, 0, n)
+                i += n
+                val bytes = ByteArray(n * 2)
+                for (k in 0 until n) {
+                    val v = (pcm[k] * gain).coerceIn(-1f, 1f) * 32767f
+                    val iv = v.toInt()
+                    bytes[k * 2] = (iv and 0xFF).toByte()
+                    bytes[k * 2 + 1] = ((iv shr 8) and 0xFF).toByte()
+                }
+                val wrote = at2.write(bytes, 0, bytes.size)
+                if (wrote <= 0) {
+                    android.util.Log.w("SherpaTts", "write 返回 $wrote（at.state=${at2.state}），中止本轮播放")
+                    break
+                }
+            }
+            try { at2.stop() } catch (_: Throwable) {}
+            android.util.Log.i("SherpaTts", "播完，共 $i/${samples.size} 样本")
+            if (stopFlag) throw InterruptedException("tts stopped")
         }
-        try { at2.stop() } catch (_: Throwable) {}
-        android.util.Log.i("SherpaTts", "播完，共 $i/${samples.size} 样本")
-        if (stopFlag) throw InterruptedException("tts stopped")
     }
 
     override fun stop() {
+        // 只设标志：正在写的 speakInner 会在下个 100ms 块看到它主动 break，
+        // 绝不在另线程 write 时 pause/flush 同一 AudioTrack（那是闪退根因）。
         stopFlag = true
-        try { track?.pause(); track?.flush() } catch (_: Throwable) {}
     }
 
     override fun release() {
-        closed = true
-        stopFlag = true
-        try { track?.stop() } catch (_: Throwable) {}
-        try { track?.release() } catch (_: Throwable) {}
-        track = null
-        releaseNative()
+        synchronized(lock) {
+            closed = true
+            stopFlag = true
+            try { track?.stop() } catch (_: Throwable) {}
+            try { track?.release() } catch (_: Throwable) {}
+            track = null
+            releaseNative()
+        }
     }
 
     private fun releaseNative() {
