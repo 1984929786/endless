@@ -398,6 +398,7 @@ class VoiceEngineListen(
             log("TTS 引擎：${tts.name} 就绪=${if (ttsReady) "是" else "否"}")
         }
         val sb = StringBuilder()
+        var spoken = 0              // 已经交给 TTS 的字符下标
         speaking.set(true)
         bargeBlocks = 0
         echoDropped = 0
@@ -435,39 +436,49 @@ class VoiceEngineListen(
             }
             append(userText)
         }
+        // 2026-12-07 道友报「回复要十秒、两个声音叠在一起」。根因：「等整个回复生成完再一次性 speak」。
+        // 改成**边收边按句播**：LLM 每吐出一句就马上交给 TTS，第一声延迟从「整段生成完」降到「第一句生成完」。
+        // TTS 串行播放用独立队列（speakQ），不会两句叠在一起。
+        val sentTerm = charArrayOf('。', '！', '？', '\n', '；', '…', '，')
+        fun flushSentence(force: Boolean) {
+            val pending = sb.substring(spoken)
+            if (pending.isBlank()) return
+            // 找最后一个句末/顿号位置断句；force 时全部吐出（onDone 尾部）
+            var cut = -1
+            if (!force) {
+                for (i in pending.length - 1 downTo 0) {
+                    if (pending[i] in sentTerm) { cut = i; break }
+                }
+                if (cut < 0 && pending.length < 18) return   // 没断点且还短，等更多
+                if (cut < 0) cut = pending.length - 1          // 没标点但够长，硬切
+            } else cut = pending.length - 1
+            val piece = pending.substring(0, cut + 1).trim()
+            spoken += cut + 1
+            if (piece.isEmpty()) return
+            enqueueSpeak(myTurn, piece)
+        }
         llmHandle = llm.send(
             promptWithHistory,
             onChunk = { c ->
-                // 只在第一个字到达时切状态，不反复设
                 if (sb.isEmpty()) {
                     log("模型开口了，边收边播")
                     setState(VoiceState.SPEAKING)
                 }
                 sb.append(c)
+                speakingText = sb.toString()   // 边收边更新台词参照，供自听过滤（流式下否则 echoOverlap 拿不到参照）
+                flushSentence(false)
             },
             onDone = {
                 if (myTurn != turnSeq.get()) { log("本轮已作废（被插话），丢弃回复"); return@send }
+                flushSentence(true)   // 尾部剩余一次性发出
                 val reply = sb.toString()
                 log("回答收到，${reply.length} 字")
-                if (reply.isBlank()) {
-                    log("模型回了空内容")
-                } else {
+                if (reply.isNotBlank()) {
                     recentTurns.addLast(userText to reply)
                     while (recentTurns.size > 2) recentTurns.removeFirst()
                     speakingText = reply
-                    if (ttsReady) {
-                        // 标记「现在真的开始出声」——到这才能插话。
-                        // 重上之前必须先把 speakingText 赋值，否则自听重合判据拿不到参照。
-                        ttsAudible.set(true)
-                        try { tts.speak(reply) } catch (_: Throwable) {}
-                        ttsAudible.set(false)
-                    } else {
-                        log("TTS 没就绪，无法出声")
-                    }
-                }
-                // 被打断时 tts.speak 会抛，这旲不能再 finishSpeaking 踩状态
-                if (myTurn == turnSeq.get()) finishSpeaking()
-                else log("本轮播放被插话中止，保持收音")
+                } else log("模型回了空内容")                // 所有句子已入队；speakQ 播完最后一 句后自己 finishSpeaking（见 enqueueSpeak）
+                markSpeakEnd(myTurn)
             },
             onError = { e ->
                 log("LLM 错误：${e.javaClass.simpleName} ${e.message}")
@@ -475,6 +486,40 @@ class VoiceEngineListen(
                 else log("旧轮错误（已被插话替代），忽略")
             }
         )
+    }
+
+    // ---------------- 边收边播（句级 TTS 队列） ----------------
+    // 专一播放执行器：保证同一时刻只有一句在出声，多句排队不叠加。
+    private val speakQ = Executors.newSingleThreadExecutor { r -> Thread(r, "voice-speak") }
+    private val speakPending = java.util.concurrent.atomic.AtomicInteger(0)
+
+    private fun enqueueSpeak(myTurn: Int, text: String) {
+        speakPending.incrementAndGet()
+        speakQ.execute {
+            try {
+                if (myTurn != turnSeq.get()) return@execute   // 已被插话，丢弃
+                if (!ttsReady) { ttsReady = tts.init() }
+                if (!ttsReady) return@execute
+                ttsAudible.set(true)
+                try { tts.speak(text) } catch (_: Throwable) {}
+                ttsAudible.set(false)
+            } finally {
+                speakPending.decrementAndGet()
+                maybeFinishAfterSpeak(myTurn)
+            }
+        }
+    }
+
+    @Volatile private var speakEndMarked = 0
+    private fun markSpeakEnd(myTurn: Int) { speakEndMarked = myTurn }
+
+    /** 当已入队结束标记、且队列播空、且没被插话 → 收尾回 IDLE。 */
+    private fun maybeFinishAfterSpeak(myTurn: Int) {
+        if (myTurn != turnSeq.get()) return
+        if (speakEndMarked == myTurn && speakPending.get() == 0) {
+            speakEndMarked = 0
+            work.execute { if (myTurn == turnSeq.get()) finishSpeaking() }
+        }
     }
 
     /** 播放结束（或被 LLM 错误终止）：解除屏蔽、清识别残留、回 IDLE。 */

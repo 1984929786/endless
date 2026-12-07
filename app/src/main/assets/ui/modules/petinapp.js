@@ -95,34 +95,36 @@ function enterCall() {
  */
 let vpoll = null;
 function startVoice() {
-  let r;
+  let r = null;
   try { r = C.call('voice', 'start', {}); } catch (e) { setStatus('语音调用失败: ' + (e && e.message)); return; }
-  if (r && r.needMic) { setStatus('需要麦克风权限'); }
-  // 轮询只做两件事：①报错立降 ②长时间停在“启动”时给个说明；状态文案交给事件
-  if (vpoll) clearInterval(vpoll);
-  let ticks = 0, gotState = false;
-  vpoll = setInterval(function () {
-    if (!talking) { clearInterval(vpoll); vpoll = null; return; }
-    ticks++;
-    let info;
-    try { info = C.call('voice', 'info', {}); } catch (e) { return; }
-    if (info && info.error) { setStatus('语音错误: ' + info.error); return; }
-    if (info && info.ready) {
-      gotState = true;
-      // 已就绪：按当前状态刷新，顶掉“需要麦克风权限/启动中”残留
-      const s = info.state || '';
-      if (info.partial) setStatus('听到：' + info.partial);
-      else if (s === 'PROCESSING') setStatus('在想…');
-      else if (s === 'SPEAKING') setStatus('在说话…');
-      else if (s === 'LISTENING') setStatus('在听…');
-      else setStatus('');
-      return;
-    }
-    // 还没就绪：说清楚在忙什么
-    if (ticks >= 3) {
-      setStatus(info && info.loading ? '模型加载中…（首次较慢）' : '启动中…');
-    }
-  }, 700);
+  // 不管 needMic 与否，都起轮询；needMic 时首次 tick 会提示，授权完成后自动刷新
+  if (vpoll) { clearInterval(vpoll); vpoll = null; }
+  // 立即拉一次，不等 700ms
+  pollOnce(0);
+  vpoll = setInterval(function () { pollOnce(1); }, 600);
+}
+
+// 根据 info 刷新脚下文字。stop=true 表示 talking 已结束，停轮询。
+function pollOnce(isTick) {
+  if (!talking) { if (vpoll) { clearInterval(vpoll); vpoll = null; } return; }
+  let info;
+  try { info = C.call('voice', 'info', {}); } catch (e) { return; }
+  if (!info) return;
+  if (info.error) { setStatus('语音错误: ' + info.error); return; }
+  if (info.ready) {
+    const s = info.state || '';
+    if (info.partial) setStatus('听到：' + info.partial);
+    else if (s === 'PROCESSING') setStatus('在想…');
+    else if (s === 'SPEAKING') setStatus('在说话…');
+    else if (s === 'LISTENING') setStatus('在听…');
+    else setStatus('');
+    return;
+  }
+  // 未就绪：needMic / loading / 启动中
+  if (info.needMic) { setStatus('需要麦克风权限'); return; }
+  if (info.loading) { setStatus('模型加载中…（首次较慢）'); return; }
+  // 只在轮询若干次后才报“启动中”，避免闪
+  if (isTick) setStatus('启动中…');
 }
 
 function setStatus(t) {

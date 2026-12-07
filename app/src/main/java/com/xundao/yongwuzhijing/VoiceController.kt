@@ -41,6 +41,7 @@ object VoiceController {
     private const val DEFAULT_MODEL = "openclaw"
 
     @Volatile private var engine: VoiceEngineListen? = null
+    @Volatile private var lastCtx: Context? = null
     @Volatile private var loading = false
     @Volatile private var lastError: String? = null
     @Volatile private var lastPartial = ""
@@ -60,13 +61,20 @@ object VoiceController {
         null -> if (loading) "LOADING" else "IDLE"
     }
 
-    fun infoJson(): org.json.JSONObject = org.json.JSONObject()
-        .put("ready", engine != null)
-        .put("loading", loading)
-        .put("state", stateName())
-        .put("error", lastError ?: "")
-        .put("partial", lastPartial)
-        .put("utterance", lastUtterance)
+    fun infoJson(): org.json.JSONObject {
+        val needMic = try {
+            lastCtx?.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        } catch (_: Throwable) { false }
+        return org.json.JSONObject()
+            .put("ready", engine != null)
+            .put("loading", loading)
+            .put("needMic", needMic)
+            .put("state", stateName())
+            .put("error", lastError ?: "")
+            .put("partial", lastPartial)
+            .put("utterance", lastUtterance)
+    }
 
     /**
      * 开始听。第一次会释放模型 + 建引擎（后台线程，几秒到十几秒）。
@@ -79,6 +87,7 @@ object VoiceController {
             return "listening"
         }
         if (loading) return "loading"
+        lastCtx = ctx
         loading = true
         lastError = null
         Thread {
