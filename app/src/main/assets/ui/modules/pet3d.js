@@ -41,6 +41,9 @@ const ACTION_FILES = {
   sleepy:    'anim_Sleepy.vrma',
   surprised: 'anim_Surprised.vrma',
   thinking:  'anim_Thinking.vrma',
+  // 新真动画（MayaVE，GLB，已验证非静态）
+  n_greeting:    'anim_greeting.vrma',
+  n_weightshift: 'anim_weightshift.vrma',
 };
 
 // three-vrm 标准表情名（VRM1，不是 VRM0 presetName）
