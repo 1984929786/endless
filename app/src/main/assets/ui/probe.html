@@ -148,11 +148,13 @@ function loop(){
     if(vrm){
       root.rotation.y += (yaw-root.rotation.y)*(1-Math.exp(-8*dt));
       if(talkMode){
-        const vw=['a','i','u','e','o']; const idx=Math.floor(t*7)%5;
-        vw.forEach(v=>{try{em.setValue(v,v===vw[idx]?0.9:0)}catch(_){}});
+        const vw=['a','i','u','e','o']; const idx=Math.floor(t*4)%5;
+        vw.forEach(v=>{try{em.setValue(v,v===vw[idx]?1.0:0)}catch(_){}});
+        if(!hud._tm){hud._tm=1;}
       }
       if(mixer) mixer.update(dt);
       vrm.update(dt);
+      if(talkMode && em){ hud.textContent='口型:'+['a','i','u','e','o'].map(v=>{try{return v+'='+(em.getValue(v)||0).toFixed(1)}catch(_){return v+'=?'}}).join(' '); }
     }
     renderer.render(scene,camera);
   }catch(e){
