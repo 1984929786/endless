@@ -88,39 +88,30 @@ function enterCall() {
   });
 }
 
-/* ===== 语音启动 + 状态可视化（道友 2026-12-07：点球“没反应没出声”） ===== */
+/* ===== 语音启动 + 状态可视化（道友 2026-12-07） =====
+ * 状态主要靠原生推送的 ywzj-voice-state 事件（每次引擎状态变都推，最可靠）；
+ * 不依赖轮询 info 的字段解析（那个容易卡在初始文案）。
+ * 文字显示在人物脚下（紧贴 #petStage）。
+ */
 let vpoll = null;
 function startVoice() {
-  setStatus('语音启动中…');
   let r;
   try { r = C.call('voice', 'start', {}); } catch (e) { setStatus('语音调用失败: ' + (e && e.message)); return; }
-  if (r && r.needMic) {
-    setStatus('需要麦克风权限，请在弹窗允许');
-    // 授权后 MainActivity 会自动重启引擎；这里过会再拉状态轮询，确保能看到后续
-    setTimeout(function () { if (talking) startVoicePollOnly(); }, 1500);
-    return;
-  }
-  startVoicePollOnly();
-}
-
-function startVoicePollOnly() {
-  let ticks = 0;
+  if (r && r.needMic) { setStatus('需要麦克风权限'); }
+  // 轮询只做两件事：①报错立降 ②长时间停在“启动”时给个说明；状态文案交给事件
   if (vpoll) clearInterval(vpoll);
+  let ticks = 0, gotState = false;
   vpoll = setInterval(function () {
     if (!talking) { clearInterval(vpoll); vpoll = null; return; }
     ticks++;
     let info;
     try { info = C.call('voice', 'info', {}); } catch (e) { return; }
-    if (!info) return;
-    if (info.error) { setStatus('语音错误: ' + info.error); return; }
-    if (info.loading) { setStatus('模型加载中…（首次较慢）'); return; }
-    if (!info.ready) { setStatus('语音未就绪'); return; }
-    const s = info.state || '';
-    if (info.partial) setStatus('听到：' + info.partial);
-    else if (s === 'LISTENING') setStatus('在听…请说话');
-    else if (s === 'PROCESSING') setStatus('在想…');
-    else if (s === 'SPEAKING') setStatus('在说话…');
-    else setStatus('就绪');
+    if (info && info.error) { setStatus('语音错误: ' + info.error); return; }
+    if (info && info.ready) { gotState = true; }
+    // 超过 3 秒还没就绪且没收到状态事件 → 说清楚在忙什么
+    if (!gotState && ticks >= 5) {
+      setStatus(info && info.loading ? '模型加载中…（首次较慢）' : '启动中…');
+    }
   }, 700);
 }
 
@@ -130,11 +121,12 @@ function setStatus(t) {
   if (!el) {
     el = document.createElement('div');
     el.id = 'petStatus';
-    el.style.cssText = 'position:fixed;left:50%;bottom:8px;transform:translateX(-50%);' +
-      'max-width:92%;font-size:12px;line-height:1.3;color:#f0e6d2;background:rgba(30,24,16,.82);' +
-      'border:1px solid rgba(205,127,50,.4);border-radius:10px;padding:4px 10px;z-index:60;' +
-      'text-align:center;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
-    document.body.appendChild(el);
+    // 绝对定位在 #petStage 内部底部（脚下），不遮聊天条
+    el.style.cssText = 'position:absolute;left:50%;bottom:0;transform:translateX(-50%);' +
+      'max-width:200px;font-size:11px;line-height:1.25;color:#f0e6d2;background:rgba(30,24,16,.78);' +
+      'border-radius:8px;padding:2px 8px;z-index:2;text-align:center;' +
+      'pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+    stage.appendChild(el);
   }
   el.textContent = t || '';
   el.style.display = t ? 'block' : 'none';
@@ -186,10 +178,16 @@ function init() {
   // 原生 ASR 检测「再见/结束/挂断」→ 挂断
   addEventListener('ywzj-hangup', function () { if (talking) exitCall(); });
 
-  // 语音态驱动 3D：听/想/说 → 表情（S4 语音接好后自动生效）
+  // 语音态驱动 3D + 脚下状态文字（事件靠谱，引擎每次变都推）
   addEventListener('ywzj-voice-state', function (e) {
-    if (!pet || !petReady) return;
     const st = (e && e.detail) || '';
+    if (talking) {
+      if (st === 'LISTENING') setStatus('在听…');
+      else if (st === 'PROCESSING') setStatus('在想…');
+      else if (st === 'SPEAKING') setStatus('在说话…');
+      else if (st === 'IDLE') setStatus('');
+    }
+    if (!pet || !petReady) return;
     if (st === 'LISTENING') pet.setEmotion('relaxed');
     else if (st === 'PROCESSING') pet.setEmotion('neutral');
     else if (st === 'SPEAKING') pet.setEmotion('happy');

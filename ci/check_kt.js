@@ -7,6 +7,16 @@ let fail = 0;
 
 function scan(src, name) {
   const issues = [];
+  // 2026-12-07 F54：非 lambda 标签的 return@ 非法（return@try/if/for/while/when/catch），
+  // 本地扫描以前漏检，真 kotlinc 才报。这里先抓一道，别留到 CI 白跑。
+  {
+    const re = /return@(try|if|for|while|when|catch)\b/g;
+    let m;
+    while ((m = re.exec(src)) !== null) {
+      const ln = src.slice(0, m.index).split('\n').length;
+      issues.push('L' + ln + ' 非法标签 return@' + m[1] + '（try/if/for 等不是 lambda，不能用 return@）');
+    }
+  }
   let i = 0, depth = 0, depthJs = 0;
   let line = 1;
   // 状态：0 普通, 1 字符串, 2 三引号, 3 行注释, 4 块注释(可嵌套)
