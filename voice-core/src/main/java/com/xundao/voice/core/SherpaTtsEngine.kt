@@ -25,7 +25,11 @@ class SherpaTtsEngine(
     /** 说话人 id，-1 = 用模型默认 */
     private val speakerId: Int = -1,
     /** 语速，1.0 正常 */
-    private val speed: Float = 1.0f
+    private val speed: Float = 1.0f,
+    /** 音量增益（道友 2026-12-07“声音比较小”）。模型输出通常偏小，乘一个系数再限幅到 [-1,1]。 */
+    private val gain: Float = 2.2f,
+    /** 宿主 Context（播前把媒体音量拉满用），可空 */
+    private val ctx: android.content.Context? = null
 ) : TtsEngine {
 
     override val name: String = "sherpa-vits"
@@ -142,6 +146,13 @@ class SherpaTtsEngine(
             track = buildTrack(sampleRate)
         }
         val at2 = track ?: return
+        // 2026-12-07：把媒体音量开满（系统媒体音量如果被调到很低，TTS 就小）。
+        try {
+            val c = ctx ?: return@try
+            val am = c.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, max, 0)
+        } catch (_: Throwable) {}
         val playRet = at2.play()
         android.util.Log.i("SherpaTts", "开始播：${samples.size} 样本 @ ${sr}Hz，play()=$playRet")
         var i = 0
@@ -155,9 +166,12 @@ class SherpaTtsEngine(
             // Float[-1,1] → PCM16
             val bytes = ByteArray(n * 2)
             for (k in 0 until n) {
-                val v = (pcm[k].coerceIn(-1f, 1f) * 32767f).toInt()
-                bytes[k * 2] = (v and 0xFF).toByte()
-                bytes[k * 2 + 1] = ((v shr 8) and 0xFF).toByte()
+                // 2026-12-07：加增益（默认 2.2×）再限幅。vits 模型输出 PCM 幅度普遍偏小，
+                // 直接 *32767 听着音量不足。coerceIn 防削波暴音。
+                val v = (pcm[k] * gain).coerceIn(-1f, 1f) * 32767f
+                val iv = v.toInt()
+                bytes[k * 2] = (iv and 0xFF).toByte()
+                bytes[k * 2 + 1] = ((iv shr 8) and 0xFF).toByte()
             }
             // 2026-12-06：write 返回负值是错误（未写到、已死、对象失效），旧代码忽略它
             // 会直接死循环刷屏。写进去的字节数不对就丢掉这轮，不要把线程噎死。

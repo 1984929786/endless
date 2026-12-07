@@ -20,7 +20,7 @@ object TtsFactory {
     fun create(ctx: Context, modelDir: String, preferOffline: Boolean = true): TtsEngine {
         val failures = StringBuilder()
         if (preferOffline && modelDir.isNotBlank() && File(modelDir, "model.onnx").exists()) {
-            val e = SherpaTtsEngine(modelDir)
+            val e = SherpaTtsEngine(modelDir, ctx = ctx)
             if (e.init()) {
                 Log.i(TAG, "使用离线 TTS: sherpa-vits ($modelDir)")
                 return e
