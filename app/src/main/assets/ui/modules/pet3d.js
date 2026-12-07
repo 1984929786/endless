@@ -64,6 +64,9 @@ export function createPet(opt) {
   let running = false, raf = null;
   let lipAuto = 0;         // >0 时自动口型强度
   let talkMode = false;
+  let idleMode = true;     // 待机微呼吸（不播 clip 时生效）
+  let idleNodes = null;    // {spine,chest,head,hips} 归一化骨节点
+  let idleT = 0;
   let errCb = null;
 
   const animCache = new Map();
@@ -120,14 +123,18 @@ export function createPet(opt) {
         const isVRM0 = meta === '0' || meta === 0 || !(vrm.meta && vrm.meta.metaVersion);
         if (isVRM0) vrm.scene.rotation.y = Math.PI;
         root.add(vrm.scene);
+        // 缓存待机微动需要的人化骨节点
+        try {
+          const hn = (n) => vrm.humanoid.getNormalizedBoneNode(n);
+          idleNodes = { spine: hn('spine'), chest: hn('chest'), head: hn('head'), hips: hn('hips') };
+        } catch (_) { idleNodes = null; }
         try {
           const bb = new THREE.Box3().setFromObject(root);
           modelH = bb.getSize(new THREE.Vector3()).y || 1.5;
         } catch (_) { }
         fitCamera();
         mixer = new THREE.AnimationMixer(vrm.scene);
-        // 默认待机循环
-        play('idle').catch(() => {});
+        // 不自动播 idle clip：待机走程序化呼吸微动（避免循环播全身动作显得机械）
         resolve({ expressions: em.expressions.length });
       },
         (p) => { if (onProgress && p.total) onProgress(Math.round(p.loaded / p.total * 100)); },
@@ -195,6 +202,17 @@ export function createPet(opt) {
           VISEMES.forEach((v, i) => { try { em.setValue(v, i === idx ? lipAuto : 0); } catch (_) { } });
         }
         if (mixer) mixer.update(dt);
+        // 待机微呼吸：仅在 idleMode 且没有正在跑的全身 clip 动作时施加（正弦微动，不机械重复）
+        const clipRunning = currentAction && currentAction.isRunning && currentAction.isRunning();
+        if (idleMode && idleNodes && !clipRunning) {
+          idleT += dt;
+          const br = Math.sin(idleT * 1.6) * 0.018;         // 胸胅呼吸
+          const sway = Math.sin(idleT * 0.7) * 0.03;         // 整体微摆
+          const bob = Math.sin(idleT * 1.1) * 0.04;          // 头轻点头
+          try { if (idleNodes.chest) idleNodes.chest.rotation.x += br; } catch (_) { }
+          try { if (idleNodes.spine) idleNodes.spine.rotation.z += sway; } catch (_) { }
+          try { if (idleNodes.head) { idleNodes.head.rotation.x += bob; idleNodes.head.rotation.y += sway * 0.6; } } catch (_) { }
+        }
         vrm.update(dt);
       }
       renderer.render(scene, camera);
@@ -212,6 +230,8 @@ export function createPet(opt) {
   }
   function stopBlink() { if (blinkTimer) { clearInterval(blinkTimer); blinkTimer = null; } }
 
+  function setIdleMode(on) { idleMode = on !== false; }
+
   function start() {
     if (running) return;
     running = true; clock.start(); startBlink(); tick();
@@ -222,7 +242,7 @@ export function createPet(opt) {
   }
 
   return {
-    load, play, setEmotion, setLip, setLipAuto, setYawDeg, start, stop, resize,
+    load, play, setEmotion, setLip, setLipAuto, setYawDeg, start, stop, resize, setIdleMode,
     onError(cb) { errCb = cb; },
     get ready() { return !!vrm; },
     get height() { return modelH; },

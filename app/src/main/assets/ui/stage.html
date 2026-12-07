@@ -125,7 +125,7 @@ function enterCall(){
   burstTo({x:r.left,y:r.top,w:r.width,h:r.height}, true, ()=>{});
   stage.classList.add('on'); orbWrap.classList.add('hidden');
   pet.start();
-  pet.play('greeting');
+  pet.play('greeting', {once:true});   // 打个招呼放一次，之后回到微呼吸待机
   pet.setEmotion('happy');
   // 模拟开麦：通知原生
   try{ window.YWZJ.core.call('voice','start',{}); }catch(e){}
@@ -179,12 +179,23 @@ pet.setYawDeg(0);
 
 function buildButtons(){
   const bar=document.getElementById('bar');
-  const defs=[['👋','greeting','happy'],['✌️','peace','happy'],['🔄','spin','happy'],['💃','pose','relaxed'],
-    ['🧘','squat','neutral'],['🔫','shoot','relaxed'],['🧍','idle','neutral'],['😠','angry','angry'],
-    ['😊','blush','happy'],['👋再','goodbye','neutral'],['🦘','jump','happy'],['👀','look','neutral'],
-    ['😌','relax','relaxed'],['😴','sleepy','relaxed'],['😲','surprised','surprised'],['🤔','thinking','neutral']];
-  defs.forEach(([t,act,emo])=>{const b=document.createElement('button');b.textContent=t;
-    b.onclick=()=>{pet.play(act);if(emo)pet.setEmotion(emo)};bar.appendChild(b)});
+  // [标签, 动作, 表情, 是否循环]
+  const defs=[['👋','greeting','happy',0],['✌️','peace','happy',0],['🔄','spin','happy',0],['💃','pose','relaxed',0],
+    ['🧘','squat','neutral',0],['🔫','shoot','relaxed',0],['🧍','',null,0],['😠','angry','angry',0],
+    ['😊','blush','happy',0],['👋再','goodbye','neutral',0],['🦘','jump','happy',0],['👀','look','neutral',0],
+    ['😌','relax','relaxed',0],['😴','sleepy','relaxed',0],['😲','surprised','surprised',0],['🤔','thinking','neutral',0]];
+  defs.forEach(([t,act,emo,loop])=>{
+    const b=document.createElement('button');b.textContent=t;
+    b.onclick=()=>{
+      if(!act){ // 🧍 回到待机呼吸
+        pet.setIdleMode(true);pet.setEmotion('neutral');hud.textContent='待机（呼吸微动）';return;
+      }
+      pet.play(act,{once:!loop});
+      if(emo)pet.setEmotion(emo);
+      hud.textContent=t+' · 播一次回待机';
+    };
+    bar.appendChild(b);
+  });
   const lb=document.createElement('button');lb.textContent='💬口型';
   let on=false;lb.onclick=()=>{on=!on;pet.setEmotion('neutral');pet.setLipAuto(on?1:0);hud.textContent=on?'口型开':'口型关'};
   bar.appendChild(lb);
