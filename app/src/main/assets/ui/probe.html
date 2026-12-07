@@ -8,8 +8,8 @@
   html,body{margin:0;height:100%;background:radial-gradient(circle at 50% 25%,#1b2436,#0a0c11);overflow:hidden;font:13px/1.5 monospace;color:#eee}
   #c{display:block;width:100vw;height:100vh}
   #hud{position:fixed;left:8px;top:8px;z-index:10;background:rgba(0,0,0,.5);padding:5px 8px;border-radius:8px;font-size:11px;white-space:pre-wrap;opacity:.9;max-width:80vw}
-  #bar{position:fixed;left:0;right:0;bottom:0;z-index:10;display:flex;flex-wrap:wrap;gap:6px;padding:8px;background:rgba(0,0,0,.72)}
-  #bar button{flex:1 1 22%;padding:12px 4px;border:0;border-radius:8px;background:#2a3142;color:#eee;font-size:13px}
+  #bar{position:fixed;left:0;right:0;bottom:0;z-index:10;display:grid;grid-template-columns:repeat(4,1fr);gap:5px;padding:6px;background:rgba(0,0,0,.78);max-height:42vh;overflow-y:auto}
+  #bar button{padding:11px 2px;border:0;border-radius:8px;background:#2a3142;color:#eee;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 </style>
 </head>
 <body>
@@ -116,8 +116,19 @@ function buildButtons(){
     ['💃 摆pose',()=>{play('./model/VRMA_06.vrma');setEmotion('fun');talkMode=false}],
     ['🧘 蹲下',()=>{play('./model/VRMA_07.vrma');setEmotion('neutral');talkMode=false}],
     ['🔫 手势',()=>{play('./model/VRMA_04.vrma');setEmotion('fun');talkMode=false}],
-    ['💬 说话口型',()=>{setEmotion('neutral');talkMode=!talkMode;hud.textContent=talkMode?'说话口型: 开':'说话口型: 关'}],
     ['🧍 待机',()=>{play('./model/VRMA_01.vrma');setEmotion('neutral');talkMode=false}],
+    ['😠 生气',()=>{play('./model/anim_Angry.vrma');setEmotion('angry');talkMode=false}],
+    ['😊 脸红',()=>{play('./model/anim_Blush.vrma');setEmotion('joy');talkMode=false}],
+    ['👏 鼓掌',()=>{play('./model/anim_Clapping.vrma');setEmotion('joy');talkMode=false}],
+    ['👋 再见',()=>{play('./model/anim_Goodbye.vrma');setEmotion('neutral');talkMode=false}],
+    ['🦘 跳',()=>{play('./model/anim_Jump.vrma');setEmotion('joy');talkMode=false}],
+    ['👀 环顾',()=>{play('./model/anim_LookAround.vrma');setEmotion('neutral');talkMode=false}],
+    ['😌 放松',()=>{play('./model/anim_Relax.vrma');setEmotion('neutral');talkMode=false}],
+    ['😢 悲伤',()=>{play('./model/anim_Sad.vrma');setEmotion('sorrow');talkMode=false}],
+    ['😴 困',()=>{play('./model/anim_Sleepy.vrma');setEmotion('neutral');talkMode=false}],
+    ['😲 惊讶',()=>{play('./model/anim_Surprised.vrma');setEmotion('fun');talkMode=false}],
+    ['🤔 思考',()=>{play('./model/anim_Thinking.vrma');setEmotion('neutral');talkMode=false}],
+    ['💬 说话口型',()=>{setEmotion('neutral');talkMode=!talkMode;hud.textContent=talkMode?'说话口型: 开':'说话口型: 关'}],
   ];
   defs.forEach(([t,fn])=>{const b=document.createElement('button');b.textContent=t;b.onclick=fn;bar.appendChild(b)});
 }
