@@ -47,6 +47,8 @@ let petReady=false, talking=false;
 
 pet.load(p=>{ hud.textContent='人物加载 '+p+'%'; }).then(info=>{
   petReady=true; hud.textContent='人物就绪 表情'+info.expressions+' · 点太极球进通话';
+  // 待机随机小动作池：只用真动画（VRMA_0x），排除 VRMA_02（蹲起幅度大易怪）
+  pet.setIdleActions(['peace','pose','shoot','spin','squat']);
   buildButtons();
 }).catch(e=>{ hud.textContent='✗ '+e.message; });
 

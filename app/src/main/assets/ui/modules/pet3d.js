@@ -67,6 +67,9 @@ export function createPet(opt) {
   let idleMode = true;     // 待机微呼吸（不播 clip 时生效）
   let idleNodes = null;    // {spine,chest,head,hips} 归一化骨节点
   let idleT = 0;
+  let idle2Idle = true;    // 当前是否处于待机（自动插播小动作的前提）
+  let idlePool = [];       // 待机随机小动作候选（真动画名）
+  let idleTimer = null;
   let errCb = null;
 
   const animCache = new Map();
@@ -151,6 +154,7 @@ export function createPet(opt) {
   async function play(name, o) {
     o = o || {};
     if (!vrm || !mixer) return;
+    idle2Idle = (name === 'idle');   // 只有播 idle 才算“在待机”，否则暂停自动插播
     try {
       const anim = await loadAnim(name);
       const clip = createVRMAnimationClip(anim, vrm);
@@ -238,17 +242,37 @@ export function createPet(opt) {
 
   function setIdleMode(on) { idleMode = on !== false; }
 
+  // 待机自动插播：每隔 8~20s 从池里随机挑一个真动画播一次，播完回 idle
+  function setIdleActions(pool) {
+    idlePool = (pool || []).slice();
+    scheduleIdleAction();
+  }
+  function scheduleIdleAction() {
+    if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+    if (!idlePool.length) return;
+    const wait = 8000 + Math.random() * 12000;
+    idleTimer = setTimeout(() => {
+      if (idle2Idle && !talkMode) {
+        const pick = idlePool[Math.floor(Math.random() * idlePool.length)];
+        play(pick, { once: true, then: () => { play('idle', { once: false }); scheduleIdleAction(); } });
+      } else {
+        scheduleIdleAction();
+      }
+    }, wait);
+  }
+  function stopIdleActions() { if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; } }
+
   function start() {
     if (running) return;
     running = true; clock.start(); startBlink(); tick();
   }
   function stop() {
     running = false; if (raf) { cancelAnimationFrame(raf); raf = null; }
-    stopBlink();
+    stopBlink(); stopIdleActions();
   }
 
   return {
-    load, play, setEmotion, setLip, setLipAuto, setYawDeg, start, stop, resize, setIdleMode,
+    load, play, setEmotion, setLip, setLipAuto, setYawDeg, start, stop, resize, setIdleMode, setIdleActions, stopIdleActions,
     onError(cb) { errCb = cb; },
     get ready() { return !!vrm; },
     get height() { return modelH; },
