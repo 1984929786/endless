@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>桌宠pet3d-模块验证</title>
+<style>
+  html,body{margin:0;height:100%;background:radial-gradient(circle at 50% 25%,#1b2436,#0a0c11);overflow:hidden;font:13px/1.5 monospace;color:#eee}
+  #c{display:block;width:100vw;height:100vh}
+  #hud{position:fixed;left:8px;top:8px;z-index:10;background:rgba(0,0,0,.5);padding:5px 8px;border-radius:8px;font-size:11px;white-space:pre-wrap;opacity:.9;max-width:80vw}
+  #bar{position:fixed;left:0;right:0;bottom:0;z-index:10;display:grid;grid-template-columns:repeat(4,1fr);gap:5px;padding:6px;background:rgba(0,0,0,.78);max-height:42vh;overflow-y:auto}
+  #bar button{padding:11px 2px;border:0;border-radius:8px;background:#2a3142;color:#eee;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">加载中…</div>
+<div id="bar"></div>
+<script type="importmap">
+{ "imports": {
+    "three": "./lib/three.module.min.js",
+    "three/addons/loaders/GLTFLoader.js": "./lib/GLTFLoader.js",
+    "three-vrm": "./lib/three-vrm.module.min.js",
+    "three-vrm-animation": "./lib/three-vrm-animation.module.min.js"
+} }
+</script>
+<script type="module">
+import { createPet } from './modules/pet3d.js';
+const hud=document.getElementById('hud');
+const canvas=document.getElementById('c');
+const pet=createPet({ canvas, basePath:'./' });
+pet.onError(m=>{ hud.textContent=m; });
+
+let lipOn=false;
+pet.load(p=>{ hud.textContent='下载 '+p+'%'; }).then(info=>{
+  hud.textContent='表情'+info.expressions+' · pet3d 模块就绪';
+  pet.start();
+  pet.play('greeting');
+  buildButtons();
+}).catch(e=>{ hud.textContent='✗ '+e.message; });
+
+function buildButtons(){
+  const bar=document.getElementById('bar');
+  const defs=[
+    ['👋 打招呼','greeting','happy'],['✌️ 比耶','peace','happy'],['🔄 转圈','spin','happy'],
+    ['💃 摆pose','pose','relaxed'],['🧘 蹲下','squat','neutral'],['🔫 手势','shoot','relaxed'],
+    ['🧍 待机','idle','neutral'],['😠 生气','angry','angry'],['😊 脸红','blush','happy'],
+    ['👋 再见','goodbye','neutral'],['🦘 跳','jump','happy'],['👀 环顾','look','neutral'],
+    ['😌 放松','relax','relaxed'],['😴 困','sleepy','relaxed'],['😲 惊讶','surprised','surprised'],
+    ['🤔 思考','thinking','neutral'],
+  ];
+  defs.forEach(([t,act,emo])=>{
+    const b=document.createElement('button');b.textContent=t;
+    b.onclick=()=>{ pet.play(act); if(emo)pet.setEmotion(emo); if(lipOn){lipOn=false;pet.setLipAuto(0);} };
+    bar.appendChild(b);
+  });
+  const lb=document.createElement('button');lb.textContent='💬 说话口型';
+  lb.onclick=()=>{ lipOn=!lipOn; pet.setEmotion('neutral'); pet.setLipAuto(lipOn?1:0); hud.textContent=lipOn?'说话口型: 开':'说话口型: 关'; };
+  bar.appendChild(lb);
+}
+
+addEventListener('resize',()=>pet.resize());
+let drag=false,lx=0,yaw=0;
+canvas.addEventListener('touchstart',e=>{drag=true;lx=e.touches[0].clientX},{passive:true});
+canvas.addEventListener('touchmove',e=>{if(!drag)return;const dx=e.touches[0].clientX-lx;lx=e.touches[0].clientX;yaw+=dx*0.6;pet.setYawDeg(yaw);},{passive:true});
+canvas.addEventListener('touchend',()=>{drag=false},{passive:true});
+</script>
+</body>
+</html>
