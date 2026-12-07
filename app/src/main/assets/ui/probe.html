@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title>动作演示</title>
+<title>动作演示v2</title>
 <style>
   html,body{margin:0;height:100%;background:radial-gradient(circle at 50% 25%,#1b2436,#0a0c11);overflow:hidden;font:13px/1.5 monospace;color:#eee}
   #c{display:block;width:100vw;height:100vh}
@@ -43,134 +43,155 @@ const rim=new THREE.DirectionalLight(0xffddaa,1.2); rim.position.set(0,2,-3); sc
 scene.add(new THREE.AmbientLight(0xffffff,0.9));
 
 const loader=new GLTFLoader(); loader.register(p=>new VRMLoaderPlugin(p));
-let vrm=null, root=new THREE.Group(); scene.add(root);
-let em=null; // expressionManager
-const M={}; // bone map shorthand
-let basePose=null, yaw=0, headYaw=0, headPitch=0;
-let armPhase='idle'; // idle | wave
-let state={ breathe:true, blink:true, motion:'idle' };
+let vrm=null, em=null;
+const root=new THREE.Group(); scene.add(root);
+const B={};      // raw bone node
+const BIND={};   // 每根骨初始 quaternion
+let yaw=0;
+let motion='idle', motionT=0, curEmotion='neutral';
+let waveArm=0; // 0=放下,1=举起 平滑
+
+function getRaw(name){ try{ return vrm.humanoid.getRawBoneNode(name); }catch(_){ return null; } }
 
 loader.load('./model/avA.vrm',(g)=>{
-  vrm=g.userData.vrm;
+  vrm=g.userData.vrm; em=vrm.expressionManager;
   const meta=vrm.meta&&vrm.meta.metaVersion;
   const isVRM0 = meta==='0' || meta===0 || !(vrm.meta&&vrm.meta.metaVersion);
   if(isVRM0) vrm.scene.rotation.y=Math.PI;
   root.add(vrm.scene);
-  em=vrm.expressionManager;
-  const B=n=>vrm.humanoid.getNormalizedBoneNode(n);
-  ['hips','spine','chest','neck','head','leftUpperArm','rightUpperArm','leftLowerArm','rightLowerArm','leftHand','rightHand','leftShoulder','rightShoulder','leftEye','rightEye','leftUpperLeg','rightUpperLeg'].forEach(k=>M[k]=B(k));
+
+  ['hips','spine','chest','upperChest','neck','head',
+   'leftShoulder','rightShoulder','leftUpperArm','rightUpperArm',
+   'leftLowerArm','rightLowerArm','leftHand','rightHand',
+   'leftUpperLeg','rightUpperLeg','leftLowerLeg','rightLowerLeg',
+   'leftEye','rightEye'].forEach(n=>{
+    const b=getRaw(n); if(b){ B[n]=b; BIND[n]=b.quaternion.clone(); }
+  });
+  // 初始姿势：手臂放下（VRM 默认 T-pose，需把上臂绕 Z 轴内收到身侧）
+  // 左臂：绕 +Z 约 1.15rad 往内下；右臂：绕 -Z
+  setBaseArms();
   try{const bb=new THREE.Box3().setFromObject(root);const s=bb.getSize(new THREE.Vector3());const c=bb.getCenter(new THREE.Vector3());const h=s.y||1.5;
-    camera.position.set(c.x,c.y+h*0.04,c.z+h*1.75);camera.lookAt(c.x,c.y+h*0.02,c.z);}catch(_){}
-  hud.textContent='表情'+em.expressions.length+' · 骨骼就绪';
+    camera.position.set(c.x,c.y+h*0.05,c.z+h*1.7);camera.lookAt(c.x,c.y+h*0.02,c.z);}catch(_){}
+  hud.textContent='表情'+em.expressions.length+' · 骨骼'+Object.keys(B).length;
   buildButtons();
 },(p)=>{if(p.total)hud.textContent='下载 '+Math.round(p.loaded/p.total*100)+'%'},(e)=>{hud.textContent='✗ '+e.message});
 
-// ===== 动作控制 =====
+// 把默认 T-pose 改成自然下垂：在 bind 基础上叠加旋转
+function setBaseArms(){
+  // 左臂 inward。VRM0 骨骼轴向各异，经验值：绕 Z 内收 ~1.1, 绕 Y 前带 ~0.1
+  applyBoneBase('leftUpperArm', 0.06, 0.0, 1.10);
+  applyBoneBase('rightUpperArm', 0.06, 0.0, -1.10);
+  applyBoneBase('leftLowerArm', 0.10, 0.0, 0.12);
+  applyBoneBase('rightLowerArm', 0.10, 0.0, -0.12);
+}
+function applyBoneBase(name,x,y,z){
+  if(!B[name]||!BIND[name])return;
+  const q=new THREE.Quaternion().setFromEuler(new THREE.Euler(x,y,z,'XYZ'));
+  B[name].quaternion.copy(BIND[name]).multiply(q);
+  B[name].__base = {x,y,z};
+}
+
 const EMOTIONS=['neutral','joy','angry','sorrow','fun'];
 function setEmotion(name){
+  curEmotion=name;
   EMOTIONS.forEach(e=>{try{em.setValue(e,0)}catch(_){}});
+  // 脸上放大：joy 配嘴巴 + 眨眼微眯
   try{em.setValue(name,1)}catch(_){}
-  state.emotion=name;
   hud.textContent='表情: '+name;
 }
-function startWave(){ state.motion='wave'; state.motionT=0; hud.textContent='动作: 挥手'; }
-function startNod(){ state.motion='nod'; state.motionT=0; hud.textContent='动作: 点头'; }
-function startShake(){ state.motion='shake'; state.motionT=0; hud.textContent='动作: 摇头'; }
-function startTalk(){ state.motion='talk'; state.motionT=0; hud.textContent='动作: 说话口型'; }
-function startBow(){ state.motion='bow'; state.motionT=0; hud.textContent='动作: 鞠躬'; }
-function startIdle(){ state.motion='idle'; hud.textContent='动作: 待机'; EMOTIONS.forEach(e=>{try{em.setValue(e,0)}catch(_){}}); try{em.setValue('neutral',1)}catch(_){}}
-
+function go(m){ motion=m; motionT=0; if(m==='idle'){ setEmotion('neutral'); hud.textContent='动作: 待机';} }
 function buildButtons(){
   const bar=document.getElementById('bar');
   const defs=[
-    ['😊 高兴',()=>setEmotion('joy')],
-    ['😠 生气',()=>setEmotion('angry')],
-    ['😢 悲伤',()=>setEmotion('sorrow')],
-    ['😜 俏皮',()=>setEmotion('fun')],
-    ['👋 挥手',startWave],
-    ['🙇 鞠躬',startBow],
-    ['👍 点头',startNod],
-    ['🙅 摇头',startShake],
-    ['💬 说话',startTalk],
-    ['🧍 待机',startIdle],
+    ['😊 高兴',()=>{go('idle');setEmotion('joy')}],
+    ['😠 生气',()=>{go('idle');setEmotion('angry')}],
+    ['😢 悲伤',()=>{go('idle');setEmotion('sorrow')}],
+    ['😜 俏皮',()=>{go('idle');setEmotion('fun')}],
+    ['👋 挥手',()=>{go('wave');setEmotion('joy')}],
+    ['🙇 鞠躬',()=>{go('bow');setEmotion('joy')}],
+    ['👍 点头',()=>{go('nod')}],
+    ['🙅 摇头',()=>{go('shake')}],
+    ['💬 说话',()=>{go('talk')}],
+    ['🧍 待机',()=>{go('idle')}],
   ];
   defs.forEach(([t,fn])=>{const b=document.createElement('button');b.textContent=t;b.onclick=fn;bar.appendChild(b)});
 }
-
-// 眨眼
 setInterval(()=>{ if(!em)return; try{em.setValue('blink',1);setTimeout(()=>em.setValue('blink',0),110);}catch(_){} }, 3200);
 
-// 拖动转视角
 let drag=false,lx=0;
 canvas.addEventListener('touchstart',e=>{drag=true;lx=e.touches[0].clientX},{passive:true});
 canvas.addEventListener('touchmove',e=>{if(!drag)return;const dx=e.touches[0].clientX-lx;lx=e.touches[0].clientX;yaw+=dx*0.01},{passive:true});
 canvas.addEventListener('touchend',()=>{drag=false},{passive:true});
 
-// 平滑插值助手
-function lerp(a,b,t){return a+(b-a)*t;}
-function damp(cur,target,lambda,dt){return lerp(cur,target,1-Math.exp(-lambda*dt));}
+const lerp=(a,b,t)=>a+(b-a)*t;
+const damp=(c,t,l,dt)=>lerp(c,t,1-Math.exp(-l*dt));
+
+// 在 bind pose 上设定某骨的欧拉（增量），返回使当前平滑靠近
+function setBoneEuler(name,x,y,z,dt,lambda){
+  const b=B[name]; if(!b||!BIND[name])return;
+  const target=new THREE.Quaternion().setFromEuler(new THREE.Euler(x,y,z,'XYZ'));
+  const goal=BIND[name].clone().multiply(target);
+  if(lambda){ b.quaternion.slerp(goal, 1-Math.exp(-lambda*dt)); } else { b.quaternion.copy(goal); }
+}
 
 const clock=new THREE.Clock();
-let emotionTimer=0;
 function loop(){
   requestAnimationFrame(loop);
   const dt=Math.min(clock.getDelta(),0.05), t=clock.elapsedTime;
   if(vrm){
-    // 呼吸：胸/脊柱轻微起伏
-    const br=Math.sin(t*1.6)*0.02;
-    if(M.spine) M.spine.rotation.x = damp(M.spine.rotation.x, br, 6, dt);
-    if(M.chest) M.chest.rotation.x = damp(M.chest.rotation.x, br*0.6, 6, dt);
+    root.rotation.y=damp(root.rotation.y,yaw,8,dt);
+    motionT+=dt;
+    const br=Math.sin(t*1.6)*0.025; // 呼吸
 
-    // 基础转身
-    root.rotation.y = damp(root.rotation.y, yaw, 8, dt);
+    // 默认各部位增量
+    let spineX=br, chestX=br*0.5, hipsX=0, headX=0, headY=0, neckX=0;
+    let rUAx=0.06,rUAy=0,rUAz=-1.10; // 右臂基础（放下）
+    let rLAx=0.10,rLAy=0,rLAz=-0.12;
+    let lUAx=0.06,lUAy=0,lUAz=1.10;
+    let lLAx=0.10,lLAy=0,lLAz=0.12;
 
-    // 动作状态机
-    state.motionT=(state.motionT||0)+dt;
-    let tgtHeadYaw=0,tgtHeadPitch=0;
-    let tgtRUA=[0,0,0], tgtRLA=[0,0,0], tgtRSh=[0,0,0]; // 右臂 upperArm/lowerArm/shoulder xyz
-    let tgtSpineX=br;
-
-    if(state.motion==='wave'){
-      // 右臂抬起挥手：上臂抬到侧前方 + 肘部前后摆
-      tgtRUA=[-0.2, 0.3, 1.15]; // z 抬起手臂
-      tgtRLA=[0,0,0.6];
-      const wv=Math.sin(t*9)*0.35;
-      tgtRLA=[0,wv,0.6];
-      state.emotion='joy';
-      if(state.motionT>4) startIdle();
-    } else if(state.motion==='nod'){
-      tgtHeadPitch=Math.sin(t*6)*0.28; // 前后点
-      if(state.motionT>2.2) startIdle();
-    } else if(state.motion==='shake'){
-      tgtHeadYaw=Math.sin(t*7)*0.4; // 左右摇
-      if(state.motionT>2.2) startIdle();
-    } else if(state.motion==='bow'){
-      const p=Math.min(state.motionT/1.2,1);
-      const dip=Math.sin(p*Math.PI); // 下去再回来
-      tgtSpineX=br+ dip*0.65;
-      tgtHeadPitch=dip*0.3;
-      if(state.motionT>2.4) startIdle();
-    } else if(state.motion==='talk'){
-      // 口型在 a/i/u/e/o 间扫，配合头部微动
-      const vowels=['a','i','u','e','o'];
-      const idx=Math.floor(t*8)%vowels.length;
-      vowels.forEach(v=>{try{em.setValue(v,v===vowels[idx]?0.8:0)}catch(_){}});
-      tgtHeadPitch=Math.sin(t*3)*0.05;
-      tgtHeadYaw=Math.sin(t*1.3)*0.06;
-      if(state.motionT>5){vowels.forEach(v=>{try{em.setValue(v,0)}catch(_){}});startIdle();}
+    if(motion==='wave'){
+      // 右臂举起：上臂绕 Z 从 -1.10 → ~0.0（抬平），再绕 X 前伸；前臂来回摆
+      const up=Math.min(motionT/0.4,1); // 0.4s 抬起
+      rUAz=damp(-1.10, 0.15, 10, dt);
+      rUAx=0.3;
+      rUAy=-0.2;
+      rLAz=0.7+Math.sin(t*10)*0.35;
+      headX=-0.06;
+      if(motionT>4.2) go('idle');
+    } else if(motion==='bow'){
+      const p=Math.min(motionT/1.3,1);
+      const dip=Math.sin(p*Math.PI); // 下去回
+      hipsX=dip*0.35; spineX=br+dip*0.55; chestX=br*0.5+dip*0.35; headX=dip*0.25; neckX=dip*0.15;
+      if(motionT>2.6) go('idle');
+    } else if(motion==='nod'){
+      headX=Math.sin(t*6)*0.32; neckX=Math.sin(t*6)*0.12;
+      if(motionT>2.2) go('idle');
+    } else if(motion==='shake'){
+      headY=Math.sin(t*7)*0.42; neckX=0;
+      if(motionT>2.2) go('idle');
+    } else if(motion==='talk'){
+      const vw=['a','i','u','e','o']; const idx=Math.floor(t*7)%5;
+      vw.forEach(v=>{try{em.setValue(v,v===vw[idx]?0.9:0)}catch(_){}});
+      headX=Math.sin(t*3)*0.05; headY=Math.sin(t*1.3)*0.06;
+      if(motionT>5){vw.forEach(v=>{try{em.setValue(v,0)}catch(_){}}); go('idle');}
     }
 
-    // 应用头部
-    if(M.neck){ M.neck.rotation.y=damp(M.neck.rotation.y,tgtHeadYaw*0.5,8,dt); M.neck.rotation.x=damp(M.neck.rotation.x,tgtHeadPitch*0.4,8,dt); }
-    if(M.head){ M.head.rotation.y=damp(M.head.rotation.y,tgtHeadYaw*0.5,8,dt); M.head.rotation.x=damp(M.head.rotation.x,tgtHeadPitch*0.6,8,dt); }
-
-    // 应用右臂（归一化骨骼，rotation 是相对默认姿势的增量）
-    if(M.rightUpperArm){ M.rightUpperArm.rotation.x=damp(M.rightUpperArm.rotation.x,tgtRUA[0],7,dt); M.rightUpperArm.rotation.y=damp(M.rightUpperArm.rotation.y,tgtRUA[1],7,dt); M.rightUpperArm.rotation.z=damp(M.rightUpperArm.rotation.z,tgtRUA[2],7,dt); }
-    if(M.rightLowerArm){ M.rightLowerArm.rotation.x=damp(M.rightLowerArm.rotation.x,tgtRLA[0],7,dt); M.rightLowerArm.rotation.y=damp(M.rightLowerArm.rotation.y,tgtRLA[1],7,dt); M.rightLowerArm.rotation.z=damp(M.rightLowerArm.rotation.z,tgtRLA[2],7,dt); }
-
-    // 眼球跟随轻微飘动
-    if(M.leftEye&&M.rightEye){ const ey=Math.sin(t*0.8)*0.15; M.leftEye.rotation.y=damp(M.leftEye.rotation.y,ey,5,dt); M.rightEye.rotation.y=damp(M.rightEye.rotation.y,ey,5,dt); }
-
+    // 应用（平滑）
+    setBoneEuler('hips',hipsX,0,0,dt,10);
+    setBoneEuler('spine',spineX,0,0,dt,10);
+    setBoneEuler('chest',chestX,0,0,dt,10);
+    setBoneEuler('neck',neckX,headY*0.4,0,dt,10);
+    setBoneEuler('head',headX,headY*0.6,0,dt,10);
+    setBoneEuler('rightUpperArm',rUAx,rUAy,rUAz,dt,10);
+    setBoneEuler('rightLowerArm',rLAx,rLAy,rLAz,dt,10);
+    setBoneEuler('leftUpperArm',lUAx,lUAy,lUAz,dt,10);
+    setBoneEuler('leftLowerArm',lLAx,lLAy,lLAz,dt,10);
+    // 眼球微动
+    if(B.leftEye&&B.rightEye){ const ey=Math.sin(t*0.8)*0.15;
+      B.leftEye.quaternion.copy(BIND.leftEye).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0,ey,0)));
+      B.rightEye.quaternion.copy(BIND.rightEye).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0,ey,0)));
+    }
     vrm.update(dt);
   }
   renderer.render(scene,camera);
