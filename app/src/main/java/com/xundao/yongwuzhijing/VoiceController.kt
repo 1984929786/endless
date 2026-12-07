@@ -48,6 +48,8 @@ object VoiceController {
 
     /** 状态变化回调（线程可能是工作线程；宿主负责切主线程）。 */
     @Volatile var onState: ((VoiceState) -> Unit)? = null
+    /** 识别到告别词 → 通知 UI 散回太极球（宿主负责发 ywzj-hangup 事件）。 */
+    @Volatile var onHangup: (() -> Unit)? = null
 
     fun stateName(): String = when (engine?.state) {
         VoiceState.IDLE -> "IDLE"
@@ -101,6 +103,7 @@ object VoiceController {
                 )
                 built.setOnPartial { t -> lastPartial = t; notifyState() }
                 built.setOnUtterance { t -> lastUtterance = t; notifyState() }
+                built.setOnHangup { try { onHangup?.invoke() } catch (_: Throwable) {} }
                 built.setOnLog { m -> Log.i(TAG, m) }
                 built.setStateListener { st -> onState?.invoke(st); notifyState() }
                 built.start()

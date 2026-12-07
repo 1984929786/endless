@@ -53,11 +53,11 @@ class StreamingAsr(modelDir: String, sampleRate: Int = 16000) {
             ),
             // 三条端点规则（各条独立生效，命中即判句尾）：
             //  rule1: 已识别出字 + 静音 2.4s  → 说完了（慢一点，防打断思考）
-            //  rule2: 已识别出字 + 静音 0.8s  → 说完一句（主用）
+            //  rule2: 已识别出字 + 静音 1.4s  → 说完一句（2026-12-07 道友报“识别不全”，0.8s 太短、句中稍停顿就切→改 1.4s）
             //  rule3: 没识别出字 + 静音 2.4s  → 纯噪音，丢弃
             endpointConfig = EndpointConfig(
                 rule1 = EndpointRule(true, 2.4f, 0.0f),
-                rule2 = EndpointRule(true, 0.8f, 0.0f),
+                rule2 = EndpointRule(true, 1.4f, 0.0f),
                 rule3 = EndpointRule(false, 2.4f, 0.0f)
             ),
             enableEndpoint = true,

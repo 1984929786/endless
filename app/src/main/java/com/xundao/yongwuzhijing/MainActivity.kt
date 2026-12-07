@@ -67,6 +67,14 @@ class MainActivity : Activity() {
                 try { main?.evaluateJavascript(js, null) } catch (_: Throwable) {}
             }
         }
+        // 识别到告别词 → 散回太极球（派发 ywzj-hangup 给前端 exitCall，并停引擎）
+        VoiceController.onHangup = {
+            runOnUiThread {
+                try { main?.evaluateJavascript(
+                    "try{window.dispatchEvent(new CustomEvent('ywzj-hangup'))}catch(e){}", null) } catch (_: Throwable) {}
+            }
+            VoiceController.stop()
+        }
         // 语音麦克风权限：JS 调 VoiceController.start 发现未授权 → 弹系统授权。
         // NativeBridge 只有 context 没有 Activity，所以这里装一个请求器给它用。
         VoiceMic.request = {

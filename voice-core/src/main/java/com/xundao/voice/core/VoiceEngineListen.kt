@@ -114,7 +114,20 @@ class VoiceEngineListen(
 
     private var partialCb: ((String) -> Unit)? = null
     private var utteranceCb: ((String) -> Unit)? = null
+    private var hangupCb: (() -> Unit)? = null
     private var log: (String) -> Unit = {}
+
+    /** 挂断关键词（道友 2026-12-07：说「再见/结束/挂断」应该散回太极球，而不是继续聊或关 App）。 */
+    private val HANGUP_WORDS = arrayOf("再见", "挂了", "挂断", "拜拜", "退下", "不聊了", "结束吧", "关了吧")
+    private fun isHangup(text: String): Boolean {
+        val t = text.replace(" ", "")
+        if (t.isEmpty()) return false
+        // 必须很短，避免「再见识一下」这种误判；或整句就是告别词
+        if (t.length > 12) return false
+        return HANGUP_WORDS.any { t.contains(it) }
+    }
+
+    fun setOnHangup(cb: (() -> Unit)?) { hangupCb = cb }
 
     // ---------------- 状态 ----------------
 
@@ -351,6 +364,17 @@ class VoiceEngineListen(
     private fun onPartial(t: String) { try { partialCb?.invoke(t) } catch (_: Throwable) {} }
 
     private fun onUtterance(text: String) {
+        // 挂断词：不送 LLM，直接通知宿主散回太极球
+        if (isHangup(text)) {
+            log("识别到告别词「$text」，挂断")
+            turnSeq.incrementAndGet()
+            try { llmHandle?.cancel() } catch (_: Throwable) {}
+            speaking.set(false)
+            ttsAudible.set(false)
+            try { if (ttsReady) tts.stop() } catch (_: Throwable) {}
+            try { hangupCb?.invoke() } catch (_: Throwable) {}
+            return
+        }
         try { utteranceCb?.invoke(text) } catch (_: Throwable) {}
         // 2026-12-06 道友实测：每说一句都新开一轮，旧的还挂在 readLine 上等网关，
         // 几轮同时挂着 = 日志里好几条「已等 45 秒」，永远等不到回答。

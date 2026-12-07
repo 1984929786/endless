@@ -107,9 +107,19 @@ function startVoice() {
     let info;
     try { info = C.call('voice', 'info', {}); } catch (e) { return; }
     if (info && info.error) { setStatus('语音错误: ' + info.error); return; }
-    if (info && info.ready) { gotState = true; }
-    // 超过 3 秒还没就绪且没收到状态事件 → 说清楚在忙什么
-    if (!gotState && ticks >= 5) {
+    if (info && info.ready) {
+      gotState = true;
+      // 已就绪：按当前状态刷新，顶掉“需要麦克风权限/启动中”残留
+      const s = info.state || '';
+      if (info.partial) setStatus('听到：' + info.partial);
+      else if (s === 'PROCESSING') setStatus('在想…');
+      else if (s === 'SPEAKING') setStatus('在说话…');
+      else if (s === 'LISTENING') setStatus('在听…');
+      else setStatus('');
+      return;
+    }
+    // 还没就绪：说清楚在忙什么
+    if (ticks >= 3) {
       setStatus(info && info.loading ? '模型加载中…（首次较慢）' : '启动中…');
     }
   }, 700);

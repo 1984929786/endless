@@ -94,8 +94,10 @@ class GatewayLlmStream(
                     // 真实模型名：主 App 就是靠这个头把请求转给 stepfun/step-3.7-flash 的。
                     // 不传 → 网关退默认模型（慢 + 时有时无），2026-12-06 实测对证。
                     if (model.isNotBlank()) setRequestProperty("x-openclaw-model", model)
-                    // 固定会话键：不带的话网关每条消息造一个新会话，语音场景下毫无记忆且多一层开销
-                    setRequestProperty("x-openclaw-session-key", sessionKey + "-" + System.currentTimeMillis() + "-" + (seq.incrementAndGet()))
+                    // 固定会话键：同一通电话内用同一个 key，网关侧只会是一个会话（不会每句新建一堆），
+                    // 记忆由我们自己在 promptWithHistory 里拼，不靠网关跨会话记。
+                    // 串行化风险：新一句来时 onUtterance 已 llmHandle.cancel() 作废旧轮，不会堆队。
+                    setRequestProperty("x-openclaw-session-key", sessionKey)
                 }
 
                 val body = JSONObject().apply {
