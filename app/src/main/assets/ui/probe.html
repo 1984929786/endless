@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title>桌宠v4</title>
+<title>桌宠v8-VRMA</title>
 <style>
   html,body{margin:0;height:100%;background:radial-gradient(circle at 50% 25%,#1b2436,#0a0c11);overflow:hidden;font:13px/1.5 monospace;color:#eee}
   #c{display:block;width:100vw;height:100vh}
@@ -20,13 +20,15 @@
 { "imports": {
     "three": "./lib/three.module.min.js",
     "three/addons/loaders/GLTFLoader.js": "./lib/GLTFLoader.js",
-    "three-vrm": "./lib/three-vrm.module.min.js"
+    "three-vrm": "./lib/three-vrm.module.min.js",
+    "three-vrm-animation": "./lib/three-vrm-animation.module.min.js"
 } }
 </script>
 <script type="module">
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin } from 'three-vrm';
+import { VRMAnimationLoaderPlugin, createVRMAnimationClip } from 'three-vrm-animation';
 const hud=document.getElementById('hud');
 const canvas=document.getElementById('c');
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true,powerPreference:'high-performance'});
@@ -44,12 +46,14 @@ scene.add(new THREE.AmbientLight(0xffffff,0.9));
 const loader=new GLTFLoader(); loader.register(p=>new VRMLoaderPlugin(p));
 let vrm=null, em=null, modelH=1.5;
 const root=new THREE.Group(); scene.add(root);
-const B={}, BIND={};
 let yaw=0;
+let mixer=null, currentAction=null;
+const cache=new Map(); // url -> vrmAnimation
+const animLoader=new GLTFLoader(); animLoader.register(p=>new VRMAnimationLoaderPlugin(p));
 
 function fitCamera(){
   const vFov=camera.fov*Math.PI/180;
-  const fillRatio = innerHeight>=innerWidth ? 0.82 : 0.72;
+  const fillRatio = innerHeight>=innerWidth ? 0.86 : 0.74;
   const dist=(modelH/fillRatio)/(2*Math.tan(vFov/2));
   const cy=modelH*0.50;
   camera.position.set(0, cy, dist);
@@ -57,27 +61,7 @@ function fitCamera(){
 }
 addEventListener('resize',()=>{ renderer.setSize(innerWidth,innerHeight,false); camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix(); fitCamera(); });
 
-// VRoid/VRM0 bone name map
-const BONEMAP={
-  hips:'J_Bip_C_Hips', spine:'J_Bip_C_Spine', chest:'J_Bip_C_Chest', upperChest:'J_Bip_C_UpperChest',
-  neck:'J_Bip_C_Neck', head:'J_Bip_C_Head',
-  lShoulder:'J_Bip_L_Shoulder', rShoulder:'J_Bip_R_Shoulder',
-  lUpperArm:'J_Bip_L_UpperArm', rUpperArm:'J_Bip_R_UpperArm',
-  lLowerArm:'J_Bip_L_LowerArm', rLowerArm:'J_Bip_R_LowerArm',
-  lHand:'J_Bip_L_Hand', rHand:'J_Bip_R_Hand',
-  lUpperLeg:'J_Bip_L_UpperLeg', rUpperLeg:'J_Bip_R_UpperLeg',
-  lLowerLeg:'J_Bip_L_LowerLeg', rLowerLeg:'J_Bip_R_LowerLeg',
-  lEye:'J_Adj_L_FaceEye', rEye:'J_Adj_R_FaceEye',
-};
 const E=(x,y,z)=>new THREE.Quaternion().setFromEuler(new THREE.Euler(x,y,z,'XYZ'));
-// normalized bone 表（three-vrm 官方姿势驱动通道，update 会自动同步到 raw）
-const N={};
-const NBONES=['hips','spine','chest','upperChest','neck','head',
-  'leftShoulder','rightShoulder','leftUpperArm','rightUpperArm',
-  'leftLowerArm','rightLowerArm','leftHand','rightHand',
-  'leftUpperLeg','rightUpperLeg','leftLowerLeg','rightLowerLeg',
-  'leftFoot','rightFoot','leftToes','rightToes',
-  'leftEye','rightEye'];
 
 loader.load('./model/avA.vrm',(g)=>{
   vrm=g.userData.vrm; em=vrm.expressionManager;
@@ -85,197 +69,78 @@ loader.load('./model/avA.vrm',(g)=>{
   const isVRM0 = meta==='0' || meta===0 || !(vrm.meta&&vrm.meta.metaVersion);
   if(isVRM0) vrm.scene.rotation.y=Math.PI;
   root.add(vrm.scene);
-  // 用 humanoid 归一化骨骼通道
-  NBONES.forEach(n=>{ try{ const b=vrm.humanoid.getNormalizedBoneNode(n); if(b) N[n]=b; }catch(_){} });
   try{const bb=new THREE.Box3().setFromObject(root);modelH=(bb.getSize(new THREE.Vector3()).y)||1.5;}catch(_){}
   fitCamera();
-  hud.textContent='表情'+em.expressions.length+' · 归一化骨骼 '+Object.keys(N).length+'/'+NBONES.length;
+  mixer=new THREE.AnimationMixer(vrm.scene);
+  hud.textContent='表情'+em.expressions.length+' · VRMA 就绪';
   buildButtons();
+  // 默认播 Greeting 循环
+  play('./model/VRMA_02.vrma','loop');
 },(p)=>{if(p.total)hud.textContent='下载 '+Math.round(p.loaded/p.total*100)+'%'},(e)=>{hud.textContent='✗ '+e.message});
+
+// ===== VRMA 播放核心 =====
+async function loadAnim(url){
+  if(cache.has(url)) return cache.get(url);
+  const gltf=await animLoader.loadAsync(url);
+  const anim=gltf.userData.vrmAnimations&&gltf.userData.vrmAnimations[0];
+  if(!anim) throw new Error('no vrmAnimation in '+url);
+  cache.set(url, anim);
+  return anim;
+}
+async function play(url, playback='loop'){
+  if(!vrm||!mixer) return;
+  try{
+    const anim=await loadAnim(url);
+    const clip=createVRMAnimationClip(anim, vrm);
+    const action=mixer.clipAction(clip);
+    action.reset();
+    if(playback==='once'){ action.setLoop(THREE.LoopOnce,1); action.clampWhenFinished=true; }
+    else { action.setLoop(THREE.LoopRepeat, Infinity); action.clampWhenFinished=false; }
+    // 交叉淡入
+    if(currentAction && currentAction!==action){ currentAction.fadeOut(0.5); }
+    action.setEffectiveWeight(1).fadeIn(0.5).play();
+    currentAction=action;
+  }catch(e){ hud.textContent='VRMA ERR: '+e.message; }
+}
 
 const EMOTIONS=['neutral','joy','angry','sorrow','fun'];
 function setEmotion(name){ EMOTIONS.forEach(e=>{try{em.setValue(e,0)}catch(_){}}); try{em.setValue(name,1)}catch(_){} }
+let talkMode=false;
 
-let action='idle', actT=0;
-function go(m){ action=m; actT=0; if(m==='idle') setEmotion('neutral'); }
 function buildButtons(){
   const bar=document.getElementById('bar');
   const defs=[
-    ['😊 高兴',()=>{go('happy');setEmotion('joy')}],
-    ['😢 悲伤',()=>{go('sad');setEmotion('sorrow')}],
-    ['👋 挥手',()=>{go('wave');setEmotion('joy')}],
-    ['🙇 鞠躬',()=>{go('bow');setEmotion('neutral')}],
-    ['👍 点头',()=>{go('nod');setEmotion('neutral')}],
-    ['🙅 摇头',()=>{go('shake')}],
-    ['💬 说话',()=>{go('talk');setEmotion('neutral')}],
-    ['🧍 待机',()=>{go('idle')}],
-    ['🏃 跑步',()=>{go('run');setEmotion('joy')}],
-    ['🦘 蹦跳',()=>{go('jump');setEmotion('joy')}],
-    ['🔄 转圈',()=>{go('spin');setEmotion('joy')}],
-    ['🚶 走路',()=>{go('walk')}],
+    ['👋 打招呼',()=>{play('./model/VRMA_02.vrma');setEmotion('joy');talkMode=false}],
+    ['✌️ 比耶',()=>{play('./model/VRMA_03.vrma');setEmotion('joy');talkMode=false}],
+    ['🔄 转圈',()=>{play('./model/VRMA_05.vrma');setEmotion('joy');talkMode=false}],
+    ['💃 摆pose',()=>{play('./model/VRMA_06.vrma');setEmotion('fun');talkMode=false}],
+    ['🧘 蹲下',()=>{play('./model/VRMA_07.vrma');setEmotion('neutral');talkMode=false}],
+    ['🔫 手势',()=>{play('./model/VRMA_04.vrma');setEmotion('fun');talkMode=false}],
+    ['💬 说话口型',()=>{setEmotion('neutral');talkMode=!talkMode;hud.textContent=talkMode?'说话口型: 开':'说话口型: 关'}],
+    ['🧍 待机',()=>{play('./model/VRMA_01.vrma');setEmotion('neutral');talkMode=false}],
   ];
   defs.forEach(([t,fn])=>{const b=document.createElement('button');b.textContent=t;b.onclick=fn;bar.appendChild(b)});
 }
-setInterval(()=>{ if(!em)return; try{em.setValue('blink',1);setTimeout(()=>em.setValue('blink',0),110);}catch(_){} }, 3400);
+setInterval(()=>{ if(!em||talkMode)return; try{em.setValue('blink',1);setTimeout(()=>em.setValue('blink',0),110);}catch(_){} }, 3400);
 
 let drag=false,lx=0;
 canvas.addEventListener('touchstart',e=>{drag=true;lx=e.touches[0].clientX},{passive:true});
 canvas.addEventListener('touchmove',e=>{if(!drag)return;const dx=e.touches[0].clientX-lx;lx=e.touches[0].clientX;yaw+=dx*0.012},{passive:true});
 canvas.addEventListener('touchend',()=>{drag=false},{passive:true});
 
-// 归一化骨骼：直接设 rotation（相对骨骼静止姿态的增量），update() 自动同步到 raw
-function setBone(k, eul, lambda, dt){
-  const b=N[k]; if(!b)return;
-  const goal=E(eul[0],eul[1],eul[2]);
-  if(lambda){ b.quaternion.slerp(goal, 1-Math.exp(-lambda*dt)); } else { b.quaternion.copy(goal); }
-}
 const clock=new THREE.Clock();
 let errShown=false;
-let rootY=0;          // 身体纵向偏移（跳跃/跑步腾空）
-let spinAdd=0;        // 转圈累计角度
-
 function loop(){
   requestAnimationFrame(loop);
   const dt=Math.min(clock.getDelta(),0.05), t=clock.elapsedTime;
   try{
     if(vrm){
-      actT+=dt;
-      const br=Math.sin(t*1.6)*0.022;
-      const sway=Math.sin(t*0.7)*0.012;
-
-      let hips=[sway,0,0], spine=[br,0,0], chest=[br*0.5,0,0], neck=[0,0,0], head=[Math.sin(t*0.6)*0.03,0,0];
-      const ARM=1.25;
-      let rUA=[0,0,-ARM], rLA=[0,0,-0.18], lUA=[0,0,ARM], lLA=[0,0,0.18];
-      // 腿：默认直立。hip=大腿根（+X 向前踢），knee=膝（-X 勾小腿），ankle=脚
-      let rUL=[0,0,0], rLL=[0,0,0], rFT=[0,0,0];
-      let lUL=[0,0,0], lLL=[0,0,0], lFT=[0,0,0];
-      let lambda=9;
-      let targetRootY=0, targetSpin=null;
-
-      if(action==='wave'){
-        const p=Math.min(actT/0.5,1);
-        rUA=[0,0,-ARM+1.55*p];
-        rLA=[0, Math.sin(t*10)*0.5*p, -0.18];
-        head=[0.05,0.05,0];
-        if(actT>4.5) go('idle');
-      } else if(action==='bow'){
-        const p=Math.sin(Math.min(actT/1.4,1)*Math.PI);
-        // 鞠躬：屈髋+屈膝+脚跟进，重心后移——自然弯腰
-        hips=[sway-p*0.30,0,0]; spine=[br-p*0.55,0,0]; chest=[br*0.5-p*0.35,0,0];
-        neck=[-p*0.12,0,0]; head=[-p*0.22,0,0];
-        rUL=[p*0.18,0,0]; lUL=[p*0.18,0,0];      // 大腿略后
-        rLL=[-p*0.35,0,0]; lLL=[-p*0.35,0,0];    // 屈膝
-        rFT=[p*0.15,0,0]; lFT=[p*0.15,0,0];      // 脚踝
-        lambda=6;
-        if(actT>2.8) go('idle');
-      } else if(action==='nod'){
-        const k=Math.sin(t*6)*0.30*Math.min(actT/0.3,1);
-        head=[-k,0,0]; neck=[-k*0.4,0,0];
-        if(actT>2.4) go('idle');
-      } else if(action==='shake'){
-        const k=Math.sin(t*7)*0.40*Math.min(actT/0.3,1);
-        head=[0,k,0]; neck=[0,k*0.4,0];
-        if(actT>2.4) go('idle');
-      } else if(action==='talk'){
+      root.rotation.y += (yaw-root.rotation.y)*(1-Math.exp(-8*dt));
+      if(talkMode){
         const vw=['a','i','u','e','o']; const idx=Math.floor(t*7)%5;
         vw.forEach(v=>{try{em.setValue(v,v===vw[idx]?0.9:0)}catch(_){}});
-        head=[Math.sin(t*2.8)*0.05, Math.sin(t*1.3)*0.07, 0];
-        const gg=Math.max(0,Math.sin(t*1.5));
-        rLA=[0,0,-0.18-0.4*gg]; rUA=[0,0,-ARM+0.25*gg];
-        if(actT>8){vw.forEach(v=>{try{em.setValue(v,0)}catch(_){}}); go('idle');}
-      } else if(action==='happy'){
-        head=[0.08, Math.sin(t*3)*0.08, 0]; spine=[br-0.03,0,0];
-        const hop=Math.max(0,Math.sin(t*4))*0.04; targetRootY=hop;
-        if(actT>3.5) go('idle');
-      } else if(action==='sad'){
-        neck=[-0.15,0,0]; head=[-0.22,0,0]; spine=[br-0.10,0,0]; chest=[br*0.5-0.08,0,0];
-        rUA=[0,0,-(ARM-0.12)]; lUA=[0,0,ARM-0.12]; lambda=5;
-        if(actT>3.5) go('idle');
-      } else if(action==='walk'){
-        // 走路：双腿交替前后摆，手臂反向摆
-        const ph=t*3.0;
-        const s=Math.sin(ph), c=Math.cos(ph);
-        rUL=[s*0.45,0,0]; lUL=[-s*0.45,0,0];
-        rLL=[Math.max(0,-s)*0.5,0,0]; lLL=[Math.max(0,s)*0.5,0,0];
-        rFT=[-s*0.2,0,0]; lFT=[s*0.2,0,0];
-        rUA=[0,0,-ARM+0.15]; lUA=[0,0,ARM-0.15];
-        rLA=[s*0.4,0,-0.18]; lLA=[-s*0.4,0,0.18];
-        targetRootY=Math.abs(c)*0.02; head=[0,0,0];
-        if(actT>7) go('idle');
-      } else if(action==='run'){
-        // 跑步：幅度大+身体前倾+腾空
-        const ph=t*6.5;
-        const s=Math.sin(ph), c=Math.cos(ph);
-        rUL=[s*0.9,0,0]; lUL=[-s*0.9,0,0];
-        rLL=[(0.4+Math.max(0,-s)*0.9),0,0]; lLL=[(0.4+Math.max(0,s)*0.9),0,0];
-        rFT=[-s*0.3,0,0]; lFT=[s*0.3,0,0];
-        spine=[br-0.20,0,0]; chest=[br*0.5-0.10,0,0]; hips=[sway-0.08,0,0];
-        // 手臂大幅前后摆
-        rUA=[0,0,-ARM+0.35]; lUA=[0,0,ARM-0.35];
-        rLA=[s*1.1,0,-0.5]; lLA=[-s*1.1,0,0.5];
-        targetRootY=Math.max(0,c)*0.08;   // 腾空
-        head=[-0.1,0,0];
-        if(actT>8) go('idle');
-      } else if(action==='jump'){
-        // 蹦跳：下蹲蓄力→腾空→落地下蹲(循环)
-        const ph=(actT%1.3)/1.3;     // 单周期
-        let squat=0, air=0;
-        if(ph<0.25){ squat=Math.sin(ph/0.25*Math.PI)*1.0; }          // 蓄力下蹲
-        else if(ph<0.75){ const q=(ph-0.25)/0.5; air=Math.sin(q*Math.PI); } // 腾空
-        else { squat=Math.sin((ph-0.75)/0.25*Math.PI)*1.0; }         // 落地缓冲
-        const knee=squat*0.9;
-        rUL=[-knee*0.5,0,0]; lUL=[-knee*0.5,0,0];
-        rLL=[knee,0,0]; lLL=[knee,0,0];
-        rFT=[-knee*0.5,0,0]; lFT=[-knee*0.5,0,0];
-        targetRootY=air*0.28;
-        // 腿在腾空时微收
-        if(air>0){ rUL[0]-=air*0.3; lUL[0]-=air*0.3; rLL[0]+=air*0.5; lLL[0]+=air*0.5; }
-        // 手臂随跳摆动上扬
-        rUA=[0,0,-ARM+air*1.0]; lUA=[0,0,ARM-air*1.0];
-        spine=[br-squat*0.1,0,0];
-        if(actT>6.5) go('idle');
-      } else if(action==='spin'){
-        // 转圈：root 持续旋转 + 手平举 + 微弹跳
-        targetSpin=(spinAdd += dt*4.2);
-        rUA=[0,0,-ARM+0.9]; lUA=[0,0,ARM-0.9];   // 手臂展开平衡
-        rUL=[0.1*Math.sin(t*6),0,0]; lUL=[-0.1*Math.sin(t*6),0,0];
-        targetRootY=Math.abs(Math.sin(t*6))*0.03;
-        head=[0,0.2*Math.sin(t*4),0]; spine=[br-0.05,0,0];
-        if(actT>4.5){ spinAdd=0; go('idle'); }
       }
-
-      // 转圈时把 yaw 改为自动累加，否则跟手拖动
-      if(targetSpin!==null){
-        root.rotation.y = targetSpin;
-      } else {
-        root.rotation.y += (yaw-root.rotation.y)*(1-Math.exp(-8*dt));
-      }
-      // 身体纵向偏移
-      rootY += (targetRootY-rootY)*(1-Math.exp(-14*dt));
-      root.position.y = rootY;
-
-      setBone('hips',hips,lambda,dt);
-      setBone('spine',spine,lambda,dt);
-      setBone('chest',chest,lambda,dt);
-      setBone('neck',neck,lambda,dt);
-      setBone('head',head,lambda+2,dt);
-      setBone('rightUpperArm',rUA,lambda,dt);
-      setBone('rightLowerArm',rLA,lambda,dt);
-      setBone('leftUpperArm',lUA,lambda,dt);
-      setBone('leftLowerArm',lLA,lambda,dt);
-      // 下肢
-      const llambda = (action==='run'||action==='walk'||action==='jump') ? 20 : 10;
-      setBone('rightUpperLeg',rUL,llambda,dt);
-      setBone('rightLowerLeg',rLL,llambda,dt);
-      setBone('rightFoot',rFT,llambda,dt);
-      setBone('leftUpperLeg',lUL,llambda,dt);
-      setBone('leftLowerLeg',lLL,llambda,dt);
-      setBone('leftFoot',lFT,llambda,dt);
-      if(N.leftEye&&N.rightEye){
-        const ey=Math.sin(t*0.8)*0.15;
-        N.leftEye.quaternion.slerp(E(0,ey,0), 1-Math.exp(-5*dt));
-        N.rightEye.quaternion.slerp(E(0,ey,0), 1-Math.exp(-5*dt));
-      }
+      if(mixer) mixer.update(dt);
       vrm.update(dt);
     }
     renderer.render(scene,camera);
