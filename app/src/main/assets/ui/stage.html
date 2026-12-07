@@ -129,7 +129,7 @@ function enterCall(){
   pet.setEmotion('happy');
   // 模拟开麦：通知原生
   try{ window.YWZJ.core.call('voice','start',{}); }catch(e){}
-  talking=true; hud.textContent='通话中 · 说“再见/结束”或长按人物挂断';
+  talking=true; hud.textContent='通话中 · 说“再见/结束/挂断”自动挂断';
 }
 function exitCall(){
   stage.classList.remove('on');
@@ -139,6 +139,9 @@ function exitCall(){
   try{ window.YWZJ.core.call('voice','stop',{}); }catch(e){}
   talking=false; hud.textContent='已挂断 · 点太极球重新进入';
 }
+
+/* 挂断信号：由原生/ASR 检测到用户说“再见/结束/挂断”时派发（S4 接入） */
+window.addEventListener('ywzj-hangup', ()=>{ if(talking) exitCall(); });
 
 /* 点太极球 → 进通话 */
 let moved=false,sx=0,sy=0;
@@ -150,17 +153,29 @@ orbWrap.addEventListener('touchend',e=>{
 });
 orbWrap.addEventListener('click',()=>{ if(!talking) enterCall(); });
 
-/* 长按人物2秒强制挂断（暗门） */
-let lt=null;
-stage.addEventListener('touchstart',()=>{ lt=setTimeout(()=>{ if(talking) exitCall(); },2000); },{passive:true});
-stage.addEventListener('touchend',()=>{ if(lt){clearTimeout(lt);lt=null;} },{passive:true});
-stage.addEventListener('touchmove',()=>{ if(lt){clearTimeout(lt);lt=null;} },{passive:true});
+/* 长按拖动 = 移动人物窗口位置（跟太极球一样） */
+let pdrag=false, pmoved=false, psx=0, psy=0, pox=0, poy=0;
+function petSetPos(x,y){
+  const W=innerWidth, H=innerHeight;
+  x=Math.max(4,Math.min(W-104,x)); y=Math.max(60,Math.min(H-154,y));
+  stage.style.right='auto';stage.style.bottom='auto';stage.style.left=x+'px';stage.style.top=y+'px';
+  orbWrap.style.right='auto';orbWrap.style.bottom='auto';orbWrap.style.left=x+'px';orbWrap.style.top=(y+50)+'px';
+}
+stage.addEventListener('touchstart',e=>{
+  pdrag=true; pmoved=false;
+  const t0=e.touches[0]; psx=t0.clientX; psy=t0.clientY;
+  const r=stage.getBoundingClientRect(); pox=r.left; poy=r.top;
+},{passive:true});
+stage.addEventListener('touchmove',e=>{
+  if(!pdrag)return;
+  const t0=e.touches[0]; const dx=t0.clientX-psx, dy=t0.clientY-psy;
+  if(Math.abs(dx)>6||Math.abs(dy)>6) pmoved=true;
+  petSetPos(pox+dx, poy+dy);
+},{passive:true});
+stage.addEventListener('touchend',()=>{ pdrag=false; },{passive:true});
 
-/* 拖拽转人物朝向 */
-let drag=false,lx=0,yaw=0;
-petCanvas.addEventListener('touchstart',e=>{drag=true;lx=e.touches[0].clientX},{passive:true});
-petCanvas.addEventListener('touchmove',e=>{if(!drag)return;const dx=e.touches[0].clientX-lx;lx=e.touches[0].clientX;yaw+=dx*0.6;pet.setYawDeg(yaw)},{passive:true});
-petCanvas.addEventListener('touchend',()=>{drag=false},{passive:true});
+/* 人物朝向：自动缓慢回正面向用户（拖动已用于移窗，不再手动转头） */
+pet.setYawDeg(0);
 
 function buildButtons(){
   const bar=document.getElementById('bar');
