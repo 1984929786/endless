@@ -138,25 +138,25 @@ function loop(){
       const sway=Math.sin(t*0.7)*0.012;
 
       let hips=[sway,0,0], spine=[br,0,0], chest=[br*0.5,0,0], neck=[0,0,0], head=[Math.sin(t*0.6)*0.03,0,0];
-      // 归一化骨骼：T-pose 手臂沿 ±X。放下：左上臂绕 Z 负向、右上臂绕 Z 正向（约 70°=1.2rad）
+      // 归一化骨骼：符号已按实测反过。放下：右上臂 -Z、左上臂 +Z（约70°=1.25rad）
       const ARM=1.25;
-      let rUA=[0,0,ARM], rLA=[0,0,0.18], lUA=[0,0,-ARM], lLA=[0,0,-0.18];
+      let rUA=[0,0,-ARM], rLA=[0,0,-0.18], lUA=[0,0,ARM], lLA=[0,0,0.18];
       let lambda=9;
 
       if(action==='wave'){
         const p=Math.min(actT/0.5,1);
-        rUA=[0,0,ARM-1.55*p];            // 右臂抬到侧上
-        rLA=[0, Math.sin(t*10)*0.5*p, 0.18];
-        head=[-0.05,0.05,0];
+        rUA=[0,0,-ARM+1.55*p];            // 右臂抬到侧上（反向）
+        rLA=[0, Math.sin(t*10)*0.5*p, -0.18];
+        head=[0.05,0.05,0];
         if(actT>4.5) go('idle');
       } else if(action==='bow'){
         const p=Math.sin(Math.min(actT/1.4,1)*Math.PI);
-        hips=[sway+p*0.30,0,0]; spine=[br+p*0.50,0,0]; chest=[br*0.5+p*0.30,0,0];
-        neck=[p*0.12,0,0]; head=[p*0.22,0,0]; lambda=6;
+        hips=[sway-p*0.30,0,0]; spine=[br-p*0.50,0,0]; chest=[br*0.5-p*0.30,0,0];
+        neck=[-p*0.12,0,0]; head=[-p*0.22,0,0]; lambda=6;
         if(actT>2.8) go('idle');
       } else if(action==='nod'){
         const k=Math.sin(t*6)*0.30*Math.min(actT/0.3,1);
-        head=[k,0,0]; neck=[k*0.4,0,0];
+        head=[-k,0,0]; neck=[-k*0.4,0,0];
         if(actT>2.4) go('idle');
       } else if(action==='shake'){
         const k=Math.sin(t*7)*0.40*Math.min(actT/0.3,1);
@@ -167,14 +167,14 @@ function loop(){
         vw.forEach(v=>{try{em.setValue(v,v===vw[idx]?0.9:0)}catch(_){}});
         head=[Math.sin(t*2.8)*0.05, Math.sin(t*1.3)*0.07, 0];
         const gg=Math.max(0,Math.sin(t*1.5));
-        rLA=[0,0,0.18+0.4*gg]; rUA=[0,0,ARM-0.25*gg];
+        rLA=[0,0,-0.18-0.4*gg]; rUA=[0,0,-ARM+0.25*gg];
         if(actT>8){vw.forEach(v=>{try{em.setValue(v,0)}catch(_){}}); go('idle');}
       } else if(action==='happy'){
-        head=[-0.08, Math.sin(t*3)*0.08, 0]; spine=[br+0.03,0,0];
+        head=[0.08, Math.sin(t*3)*0.08, 0]; spine=[br-0.03,0,0];
         if(actT>3.5) go('idle');
       } else if(action==='sad'){
-        neck=[0.15,0,0]; head=[0.22,0,0]; spine=[br+0.10,0,0]; chest=[br*0.5+0.08,0,0];
-        rUA=[0,0,ARM-0.12]; lUA=[0,0,-(ARM-0.12)]; lambda=5;
+        neck=[-0.15,0,0]; head=[-0.22,0,0]; spine=[br-0.10,0,0]; chest=[br*0.5-0.08,0,0];
+        rUA=[0,0,-(ARM-0.12)]; lUA=[0,0,ARM-0.12]; lambda=5;
         if(actT>3.5) go('idle');
       }
 
