@@ -233,6 +233,14 @@ input,textarea{font:inherit;color:var(--text)}
   display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 3px 12px rgba(0,0,0,.55))}
 #orb canvas{width:100%;height:100%;display:block;border-radius:50%}
 #orb.hidden{display:none}
+#orb.pet-hidden{display:none}
+
+/* ---------- 桌宠 3D 形象层（petinapp.js） ---------- */
+#fx{position:fixed;inset:0;z-index:40;pointer-events:none}
+#petStage{position:fixed;right:10px;bottom:92px;width:100px;height:150px;z-index:45;
+  opacity:0;pointer-events:none;transition:opacity .2s}
+#petStage.on{opacity:1;pointer-events:auto}
+#petCanvas{width:100%;height:100%;display:block}
 
 /* 2026-11-30 添加模型：本机 / API 两选一卡片 */
 .kindcard{cursor:pointer;transition:transform .12s,border-color .12s}

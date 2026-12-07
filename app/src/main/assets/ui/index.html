@@ -50,6 +50,14 @@
   }, true);
 })();
 </script>
+<script type="importmap">
+{ "imports": {
+    "three": "./lib/three.module.min.js",
+    "three/addons/loaders/GLTFLoader.js": "./lib/GLTFLoader.js",
+    "three-vrm": "./lib/three-vrm.module.min.js",
+    "three-vrm-animation": "./lib/three-vrm-animation.module.min.js"
+} }
+</script>
 </head>
 <body>
 <div id="app">
@@ -220,6 +228,9 @@
 
   <!-- 悬浮球 -->
   <div id="orb"><canvas id="orbC" width="168" height="168"></canvas></div>
+  <!-- 桌宠 3D 形象（粒子转场 + 100×150 小窗） -->
+  <canvas id="fx"></canvas>
+  <div id="petStage"><canvas id="petCanvas"></canvas></div>
 </div>
 <script src="modules/core.js"></script>
 <script src="modules/md.js"></script>
@@ -228,5 +239,6 @@
 <script src="modules/pages.js"></script>
 <script src="modules/orb.js"></script>
 <script src="modules/app.js"></script>
+<script type="module" src="modules/petinapp.js"></script>
 </body>
 </html>

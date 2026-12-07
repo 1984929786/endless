@@ -183,7 +183,7 @@ class MainActivity : Activity() {
                 val w = newWebView()
                 main = w
                 root.addView(w, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-                w.loadUrl("https://appassets.androidplatform.net/assets/ui/stage.html")
+                w.loadUrl("https://appassets.androidplatform.net/assets/ui/index.html")
             }
             splash?.let { s ->
                 s.animate().alpha(0f).setDuration(380).withEndAction {

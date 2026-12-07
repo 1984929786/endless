@@ -145,14 +145,10 @@
     host.style.top = y + 'px';
   }
 
-  // 桌宠语音：点球开始听；若在“说/想”则打断。不保留“开脑”功能（道友 2026-12-07 定）。
+  // 桌宠语音：点球 → 派发 ywzj-orb-tap，由 petinapp.js 负责转场+开麦
+  // （不再直接调 voice start/stop；保留 voiceToggle 供其它入口备用）
   function voiceToggle() {
-    var act = (voiceState === 'LISTENING') ? 'stop' : 'start';
-    if (voiceState === 'SPEAKING' || voiceState === 'PROCESSING') act = 'interrupt';
-    try {
-      var r = C.call('voice', act, {});
-      return r;
-    } catch (e) { return { ok: false }; }
+    try { window.dispatchEvent(new CustomEvent('ywzj-orb-tap')); } catch (e) { }
   }
 
   function init() {

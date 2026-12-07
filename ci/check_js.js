@@ -14,16 +14,17 @@ const acorn = loadAcorn();
 
 const ui = process.argv[2];
 // 2026-12-02：md.js 是 Markdown 渲染器（独立文件，加载失败时 chat.js 回退到 esc）
-const files = ['core.js', 'md.js', 'steps.js', 'chat.js', 'pages.js', 'orb.js', 'app.js'];
+const files = ['core.js', 'md.js', 'steps.js', 'chat.js', 'pages.js', 'orb.js', 'app.js', 'pet3d.js', 'petinapp.js'];
 const parsed = {};
 let fail = 0;
 
 // 1) 语法
 for (const f of files) {
   const src = fs.readFileSync(path.join(ui, 'modules', f), 'utf8');
+  const st = /\b(import|export)\b/.test(src) ? 'module' : 'script';
   try {
-    parsed[f] = acorn.parse(src, { ecmaVersion: 2022, sourceType: 'script' });
-    console.log('OK   parse', f, src.length + 'B');
+    parsed[f] = acorn.parse(src, { ecmaVersion: 2022, sourceType: st });
+    console.log('OK   parse', f, src.length + 'B', st);
   } catch (e) {
     console.log('FAIL parse', f, e.message);
     fail++;
