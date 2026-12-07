@@ -70,6 +70,13 @@ const BONEMAP={
   lEye:'J_Adj_L_FaceEye', rEye:'J_Adj_R_FaceEye',
 };
 const E=(x,y,z)=>new THREE.Quaternion().setFromEuler(new THREE.Euler(x,y,z,'XYZ'));
+// normalized bone 表（three-vrm 官方姿势驱动通道，update 会自动同步到 raw）
+const N={};
+const NBONES=['hips','spine','chest','upperChest','neck','head',
+  'leftShoulder','rightShoulder','leftUpperArm','rightUpperArm',
+  'leftLowerArm','rightLowerArm','leftHand','rightHand',
+  'leftUpperLeg','rightUpperLeg','leftLowerLeg','rightLowerLeg',
+  'leftEye','rightEye'];
 
 loader.load('./model/avA.vrm',(g)=>{
   vrm=g.userData.vrm; em=vrm.expressionManager;
@@ -77,18 +84,11 @@ loader.load('./model/avA.vrm',(g)=>{
   const isVRM0 = meta==='0' || meta===0 || !(vrm.meta&&vrm.meta.metaVersion);
   if(isVRM0) vrm.scene.rotation.y=Math.PI;
   root.add(vrm.scene);
-  // 按名字遍历抓骨
-  const found={};
-  vrm.scene.traverse(o=>{
-    if(o.name){
-      for(const k in BONEMAP){ if(o.name===BONEMAP[k]) found[k]=o; }
-    }
-  });
-  for(const k in found){ B[k]=found[k]; BIND[k]=found[k].quaternion.clone(); }
-  const missing=Object.keys(BONEMAP).filter(k=>!B[k]);
+  // 用 humanoid 归一化骨骼通道
+  NBONES.forEach(n=>{ try{ const b=vrm.humanoid.getNormalizedBoneNode(n); if(b) N[n]=b; }catch(_){} });
   try{const bb=new THREE.Box3().setFromObject(root);modelH=(bb.getSize(new THREE.Vector3()).y)||1.5;}catch(_){}
   fitCamera();
-  hud.textContent='表情'+em.expressions.length+' · 骨骼抓到 '+Object.keys(B).length+'/18'+(missing.length?' 缺:'+missing.join(','):' ✓');
+  hud.textContent='表情'+em.expressions.length+' · 归一化骨骼 '+Object.keys(N).length+'/'+NBONES.length;
   buildButtons();
 },(p)=>{if(p.total)hud.textContent='下载 '+Math.round(p.loaded/p.total*100)+'%'},(e)=>{hud.textContent='✗ '+e.message});
 
@@ -118,10 +118,11 @@ canvas.addEventListener('touchstart',e=>{drag=true;lx=e.touches[0].clientX},{pas
 canvas.addEventListener('touchmove',e=>{if(!drag)return;const dx=e.touches[0].clientX-lx;lx=e.touches[0].clientX;yaw+=dx*0.012},{passive:true});
 canvas.addEventListener('touchend',()=>{drag=false},{passive:true});
 
-function blendBone(k, eul, lambda, dt){
-  const b=B[k]; if(!b||!BIND[k])return;
-  const goal=BIND[k].clone().multiply(E(eul[0],eul[1],eul[2]));
-  b.quaternion.slerp(goal, 1-Math.exp(-lambda*dt));
+// 归一化骨骼：直接设 rotation（相对骨骼静止姿态的增量），update() 自动同步到 raw
+function setBone(k, eul, lambda, dt){
+  const b=N[k]; if(!b)return;
+  const goal=E(eul[0],eul[1],eul[2]);
+  if(lambda){ b.quaternion.slerp(goal, 1-Math.exp(-lambda*dt)); } else { b.quaternion.copy(goal); }
 }
 const clock=new THREE.Clock();
 let errShown=false;
@@ -137,15 +138,15 @@ function loop(){
       const sway=Math.sin(t*0.7)*0.012;
 
       let hips=[sway,0,0], spine=[br,0,0], chest=[br*0.5,0,0], neck=[0,0,0], head=[Math.sin(t*0.6)*0.03,0,0];
-      // VRoid 手臂 T-pose 沿 X 伸出。放下：左臂绕 Z 负向转下，右臂绕 Z 正向。
-      let rUA=[0,0,1.15], rLA=[0,0,0.15], lUA=[0,0,-1.15], lLA=[0,0,-0.15];
+      // 归一化骨骼：T-pose 手臂沿 ±X。放下：左上臂绕 Z 负向、右上臂绕 Z 正向（约 70°=1.2rad）
+      const ARM=1.25;
+      let rUA=[0,0,ARM], rLA=[0,0,0.18], lUA=[0,0,-ARM], lLA=[0,0,-0.18];
       let lambda=9;
 
       if(action==='wave'){
         const p=Math.min(actT/0.5,1);
-        rUA=[0,0,1.15-1.30*p];          // 抬到侧上
-        rLA=[0, Math.sin(t*10)*0.5*p, 0.15];
-        rUA[1]=-0.15*p;
+        rUA=[0,0,ARM-1.55*p];            // 右臂抬到侧上
+        rLA=[0, Math.sin(t*10)*0.5*p, 0.18];
         head=[-0.05,0.05,0];
         if(actT>4.5) go('idle');
       } else if(action==='bow'){
@@ -166,30 +167,30 @@ function loop(){
         vw.forEach(v=>{try{em.setValue(v,v===vw[idx]?0.9:0)}catch(_){}});
         head=[Math.sin(t*2.8)*0.05, Math.sin(t*1.3)*0.07, 0];
         const gg=Math.max(0,Math.sin(t*1.5));
-        rLA=[0,0,0.15+0.4*gg]; rUA=[0,0,1.15-0.25*gg];
+        rLA=[0,0,0.18+0.4*gg]; rUA=[0,0,ARM-0.25*gg];
         if(actT>8){vw.forEach(v=>{try{em.setValue(v,0)}catch(_){}}); go('idle');}
       } else if(action==='happy'){
         head=[-0.08, Math.sin(t*3)*0.08, 0]; spine=[br+0.03,0,0];
         if(actT>3.5) go('idle');
       } else if(action==='sad'){
         neck=[0.15,0,0]; head=[0.22,0,0]; spine=[br+0.10,0,0]; chest=[br*0.5+0.08,0,0];
-        rUA=[0,0,1.05]; lUA=[0,0,-1.05]; lambda=5;
+        rUA=[0,0,ARM-0.12]; lUA=[0,0,-(ARM-0.12)]; lambda=5;
         if(actT>3.5) go('idle');
       }
 
-      blendBone('hips',hips,lambda,dt);
-      blendBone('spine',spine,lambda,dt);
-      blendBone('chest',chest,lambda,dt);
-      blendBone('neck',neck,lambda,dt);
-      blendBone('head',head,lambda+2,dt);
-      blendBone('rUpperArm',rUA,lambda,dt);
-      blendBone('rLowerArm',rLA,lambda,dt);
-      blendBone('lUpperArm',lUA,lambda,dt);
-      blendBone('lLowerArm',lLA,lambda,dt);
-      if(B.lEye&&B.rEye){
+      setBone('hips',hips,lambda,dt);
+      setBone('spine',spine,lambda,dt);
+      setBone('chest',chest,lambda,dt);
+      setBone('neck',neck,lambda,dt);
+      setBone('head',head,lambda+2,dt);
+      setBone('rightUpperArm',rUA,lambda,dt);
+      setBone('rightLowerArm',rLA,lambda,dt);
+      setBone('leftUpperArm',lUA,lambda,dt);
+      setBone('leftLowerArm',lLA,lambda,dt);
+      if(N.leftEye&&N.rightEye){
         const ey=Math.sin(t*0.8)*0.15;
-        B.lEye.quaternion.copy(BIND.lEye).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0,ey,0)));
-        B.rEye.quaternion.copy(BIND.rEye).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0,ey,0)));
+        N.leftEye.quaternion.slerp(E(0,ey,0), 1-Math.exp(-5*dt));
+        N.rightEye.quaternion.slerp(E(0,ey,0), 1-Math.exp(-5*dt));
       }
       vrm.update(dt);
     }
