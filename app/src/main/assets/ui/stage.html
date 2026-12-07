@@ -125,8 +125,8 @@ function enterCall(){
   burstTo({x:r.left,y:r.top,w:r.width,h:r.height}, true, ()=>{});
   stage.classList.add('on'); orbWrap.classList.add('hidden');
   pet.start();
-  pet.play('greeting', {once:true});   // 打个招呼放一次，之后回到微呼吸待机
   pet.setEmotion('happy');
+  pet.play('idle');   // 待机播 VRMA_01（真动画、原地不上下浮）
   // 模拟开麦：通知原生
   try{ window.YWZJ.core.call('voice','start',{}); }catch(e){}
   talking=true; hud.textContent='通话中 · 说“再见/结束/挂断”自动挂断';
@@ -187,10 +187,10 @@ function buildButtons(){
   defs.forEach(([t,act,emo,loop])=>{
     const b=document.createElement('button');b.textContent=t;
     b.onclick=()=>{
-      if(!act){ // 🧍 回到待机呼吸
-        pet.setIdleMode(true);pet.setEmotion('neutral');hud.textContent='待机（呼吸微动）';return;
+      if(!act){ // 🧍 回到待机
+        pet.setEmotion('neutral');pet.play('idle');hud.textContent='待机';return;
       }
-      pet.play(act,{once:!loop});
+      pet.play(act,{once:true, then:()=>pet.play('idle')});
       if(emo)pet.setEmotion(emo);
       hud.textContent=t+' · 播一次回待机';
     };

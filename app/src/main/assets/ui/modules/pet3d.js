@@ -123,18 +123,12 @@ export function createPet(opt) {
         const isVRM0 = meta === '0' || meta === 0 || !(vrm.meta && vrm.meta.metaVersion);
         if (isVRM0) vrm.scene.rotation.y = Math.PI;
         root.add(vrm.scene);
-        // 缓存待机微动需要的人化骨节点
-        try {
-          const hn = (n) => vrm.humanoid.getNormalizedBoneNode(n);
-          idleNodes = { spine: hn('spine'), chest: hn('chest'), head: hn('head'), hips: hn('hips') };
-        } catch (_) { idleNodes = null; }
         try {
           const bb = new THREE.Box3().setFromObject(root);
           modelH = bb.getSize(new THREE.Vector3()).y || 1.5;
         } catch (_) { }
         fitCamera();
         mixer = new THREE.AnimationMixer(vrm.scene);
-        // 不自动播 idle clip：待机走程序化呼吸微动（避免循环播全身动作显得机械）
         resolve({ expressions: em.expressions.length });
       },
         (p) => { if (onProgress && p.total) onProgress(Math.round(p.loaded / p.total * 100)); },
@@ -162,8 +156,20 @@ export function createPet(opt) {
       const clip = createVRMAnimationClip(anim, vrm);
       const action = mixer.clipAction(clip);
       action.reset();
-      if (o.once) { action.setLoop(THREE.LoopOnce, 1); action.clampWhenFinished = true; }
+      const isStatic = !(clip.duration > 0.15);   // duration~0 = 单帧静态姿势
+      if (isStatic) { action.setLoop(THREE.LoopOnce, 1); action.clampWhenFinished = true; }
+      else if (o.once) { action.setLoop(THREE.LoopOnce, 1); action.clampWhenFinished = true; }
       else { action.setLoop(THREE.LoopRepeat, Infinity); action.clampWhenFinished = false; }
+      // 播完回待机：监听该 action 的 finished（静态姿势不回，保持）
+      if (o.once && o.then && !isStatic) {
+        const onFin = (e) => {
+          if (e.action === action) {
+            mixer.removeEventListener('finished', onFin);
+            try { o.then(); } catch (_) { }
+          }
+        };
+        mixer.addEventListener('finished', onFin);
+      }
       if (currentAction && currentAction !== action) currentAction.fadeOut(0.5);
       action.setEffectiveWeight(1).fadeIn(0.5).play();
       currentAction = action;
@@ -202,16 +208,16 @@ export function createPet(opt) {
           VISEMES.forEach((v, i) => { try { em.setValue(v, i === idx ? lipAuto : 0); } catch (_) { } });
         }
         if (mixer) mixer.update(dt);
-        // 待机微呼吸：仅在 idleMode 且没有正在跑的全身 clip 动作时施加（正弦微动，不机械重复）
+        // 待机微呼吸：只对整个模型做极小的整体起伏+缩放，不碰骨骼（避骨骼旋转累积导致姿势扭曲）
         const clipRunning = currentAction && currentAction.isRunning && currentAction.isRunning();
-        if (idleMode && idleNodes && !clipRunning) {
+        if (idleMode && !clipRunning) {
           idleT += dt;
-          const br = Math.sin(idleT * 1.6) * 0.018;         // 胸胅呼吸
-          const sway = Math.sin(idleT * 0.7) * 0.03;         // 整体微摆
-          const bob = Math.sin(idleT * 1.1) * 0.04;          // 头轻点头
-          try { if (idleNodes.chest) idleNodes.chest.rotation.x += br; } catch (_) { }
-          try { if (idleNodes.spine) idleNodes.spine.rotation.z += sway; } catch (_) { }
-          try { if (idleNodes.head) { idleNodes.head.rotation.x += bob; idleNodes.head.rotation.y += sway * 0.6; } } catch (_) { }
+          const breathe = Math.sin(idleT * 1.15);
+          root.position.y = breathe * 0.006;              // 整体轻微上下浮（米）
+          const s = 1 + breathe * 0.004;                    // 胸腔呼吸的极微小缩放
+          root.scale.set(s, s, s);
+        } else {
+          root.position.y = 0; root.scale.set(1, 1, 1);
         }
         vrm.update(dt);
       }
