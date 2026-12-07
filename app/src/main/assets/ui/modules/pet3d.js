@@ -82,7 +82,9 @@ export function createPet(opt) {
 
   function setup() {
     renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    // 2026-12-07：dpr 封顶从 2 降到 1.5。手机 dpr=3，100×150 小窗封顶2时是 200×300 像素，
+    // 降到 1.5 → 150×225，填充率少约 44%，视觉几乎无差（本来就小）。减 GPU 压力。
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(canvas.clientWidth || window.innerWidth, canvas.clientHeight || window.innerHeight, false);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -204,10 +206,17 @@ export function createPet(opt) {
 
   function setYawDeg(deg) { yaw = deg * Math.PI / 180; }
 
+  // 限帧：3D 桌面宠不需要 60fps，30fps 视觉上完全够，GPU/CPU 负载减半，
+  // 减少和聊天流式渲染抢主线程/GPU（道友 2026-12-07 报「卡顿+回复延迟」）。
+  let lastRender = 0;
+  const MIN_FRAME = 1000 / 30;
   function tick() {
     if (!running) return;
     raf = requestAnimationFrame(tick);
+    const now = performance.now();
+    if (now - lastRender < MIN_FRAME) return;   // 限帧：未到下一帧就先回去
     const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
+    lastRender = now;
     try {
       if (vrm) {
         root.rotation.y += (yaw - root.rotation.y) * (1 - Math.exp(-8 * dt));
@@ -266,9 +275,21 @@ export function createPet(opt) {
   }
   function stopIdleActions() { if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; } }
 
+  // 页面不可见时自动停渲染，回来再继续（省电，不抢后台）
+  let visBound = false;
+  function bindVis() {
+    if (visBound) return; visBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        if (raf) { cancelAnimationFrame(raf); raf = null; }
+      } else if (running && !raf) {
+        lastRender = 0; tick();
+      }
+    });
+  }
   function start() {
     if (running) return;
-    running = true; clock.start(); startBlink(); tick();
+    running = true; clock.start(); startBlink(); bindVis(); tick();
   }
   function stop() {
     running = false; if (raf) { cancelAnimationFrame(raf); raf = null; }

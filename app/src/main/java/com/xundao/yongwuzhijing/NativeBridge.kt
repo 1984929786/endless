@@ -172,6 +172,9 @@ class NativeBridge(private val context: Context) {
     @Synchronized
     private fun httpHealthy(): Boolean {
         if (!gw.isRunning()) { httpFailStreak = 0; httpLastOk = true; return true }
+        // 2026-12-07：启动空窗期（进程活但端口还没起来）不算"挂了"。
+        // 刚启动的 1~3 秒内 probePort 必然 false，若照红就是"前期频繁变红"的根因。
+        if (gw.isStarting) { httpFailStreak = 0; return httpLastOk }
         return try {
             val okNow = gw.probePort(gw.port())
             if (okNow) {
@@ -179,7 +182,7 @@ class NativeBridge(private val context: Context) {
                 httpLastOk = true
             } else {
                 httpFailStreak++
-                // 只有连续 3 次（约 3 个轮询周期）都不通，才承认它真挂了
+                // 连续 3 次（约 3 个轮询周期）都不通，才承认真挂了
                 if (httpFailStreak >= 3) httpLastOk = false
             }
             httpLastOk

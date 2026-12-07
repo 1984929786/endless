@@ -417,6 +417,20 @@ class GatewayLauncher private constructor(private val ctx: Context) {
 
     /** 纯端口探测（不改状态），供诊断用 */
     fun probePort(p: Int): Boolean = try {
+        // 2026-12-07：HTTP 灯频繁变红的根因——原来用完整 HTTP GET 探活，
+        // 网关正忙处理 LLM 流式回复时，GET / 会排队超时（1200ms）→ 连续多次误判「挂了」变红。
+        // 但 TCP 端口其实是通的（有人在听），只是应用层忙。
+        // 修法：只做 TCP 连接探活（socket connect），不读响应。连得上=端口活着。
+        // 这才是「本机端口真能通」的正确判据：端口开=在听，与应用层忙不忙无关。
+        val s = java.net.Socket()
+        try {
+            s.connect(java.net.InetSocketAddress("127.0.0.1", p), 800)
+            true
+        } finally { try { s.close() } catch (_: Throwable) {} }
+    } catch (t: Throwable) { false }
+
+    /** 深度探活（读 HTTP 状态码），仅诊断用，不进状态轮询（会因忙误判）。 */
+    fun probeHttpStatus(p: Int): Int = try {
         val c = URL("http://127.0.0.1:$p/").openConnection() as HttpURLConnection
         c.connectTimeout = 1200; c.readTimeout = 1200
         c.requestMethod = "GET"
@@ -425,8 +439,8 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         if (tk.isNotEmpty()) { c.setRequestProperty("Authorization", "Bearer " + tk); c.setRequestProperty("x-openclaw-api-key", tk) }
         val code = c.responseCode
         try { c.disconnect() } catch (_: Throwable) {}
-        code in 200..499
-    } catch (t: Throwable) { false }
+        code
+    } catch (t: Throwable) { -1 }
 
     /**
      * 2026-12-02：这个端口上跑的到底是不是**我自己**的网关？
