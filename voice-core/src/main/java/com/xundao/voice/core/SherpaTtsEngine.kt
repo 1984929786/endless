@@ -147,12 +147,13 @@ class SherpaTtsEngine(
         }
         val at2 = track ?: return
         // 2026-12-07：把媒体音量开满（系统媒体音量如果被调到很低，TTS 就小）。
-        try {
-            val c = ctx ?: return@try
-            val am = c.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager
-            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-            am.setStreamVolume(AudioManager.STREAM_MUSIC, max, 0)
-        } catch (_: Throwable) {}
+        ctx?.let { c ->
+            try {
+                val am = c.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager
+                val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, max, 0)
+            } catch (_: Throwable) {}
+        }
         val playRet = at2.play()
         android.util.Log.i("SherpaTts", "开始播：${samples.size} 样本 @ ${sr}Hz，play()=$playRet")
         var i = 0
