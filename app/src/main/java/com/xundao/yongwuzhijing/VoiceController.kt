@@ -104,18 +104,18 @@ object VoiceController {
         Thread {
             try {
                 val app = ctx.applicationContext
-                Diag.step(app, "开始 releaseAssets TTS")
+                Diag.step(ctx, "开始 releaseAssets TTS")
                 val ttsDir = releaseAssets(app, ASSET_TTS, "model.onnx")
-                Diag.step(app, "TTS 释放完 → 开始 ASR")
+                Diag.step(ctx, "TTS 释放完 → 开始 ASR")
                 val asrDir = releaseAssets(app, ASSET_ASR, "encoder-epoch-99-avg-1.int8.onnx")
-                Diag.step(app, "ASR 释放完 → VAD")
+                Diag.step(ctx, "ASR 释放完 → VAD")
                 val vadPath = releaseSingle(app, ASSET_VAD, "silero_vad.onnx", asrDir)
                 if (ttsDir.isEmpty() || asrDir.isEmpty() || vadPath.isEmpty()) {
                     throw IllegalStateException("模型释放失败（tts=$ttsDir asr=$asrDir vad=$vadPath）")
                 }
-                Diag.step(app, "模型就位 → buildLlm")
+                Diag.step(ctx, "模型就位 → buildLlm")
                 val llm = buildLlm(app)
-                Diag.step(app, "构造 VoiceEngineListen（加载 native 库+模型，内存峰值点）")
+                Diag.step(ctx, "构造 VoiceEngineListen（加载 native 库+模型，内存峰值点）")
                 val built = VoiceEngineListen(
                     ctx = app,
                     config = VoiceConfig(
@@ -132,16 +132,16 @@ object VoiceController {
                 built.setOnLog { m -> Log.i(TAG, m) }
                 built.setStateListener { st -> onState?.invoke(st); notifyState() }
                 built.start()
-                Diag.step(app, "VoiceEngineListen.start 完成 → listen")
+                Diag.step(ctx, "VoiceEngineListen.start 完成 → listen")
                 engine = built
                 loading = false
                 built.listen()
                 notifyState()
-                Diag.step(app, "voice 就绪，正在听")
+                Diag.step(ctx, "voice 就绪，正在听")
             } catch (t: Throwable) {
                 loading = false
                 lastError = t.message ?: t.javaClass.simpleName
-                Diag.crash(app, t)
+                Diag.crash(ctx, t)
                 Log.e(TAG, "引擎初始化失败", t)
                 notifyState()
             }
