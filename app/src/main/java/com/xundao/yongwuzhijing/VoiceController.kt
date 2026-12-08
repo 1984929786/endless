@@ -153,6 +153,28 @@ object VoiceController {
         try { engine?.stop() } catch (_: Throwable) {}
     }
 
+    /**
+     * 2026-12-08：模型预热。道友反馈「第一次进通话用不了，第二次才行」——
+     * 首次要拷 141MB 模型(tts/asr/vad)到 filesDir，慢且与引擎加载抢内存。
+     * 这里 App 启动后后台线程先幂等地把模型拷好（不建引擎、不吃 850MB），
+     * 进通话时直接跳过拷贝，首次就快。已有最新模型时会秒跳，无副作用。
+     */
+    fun prewarm(ctx: Context) {
+        Thread({
+            try {
+                val app = ctx.applicationContext
+                // 仅当三套模型尚未就位时才拷（releaseAssets 内部有哨兵校验，幂等）
+                Diag.step(ctx, "模型预热：检查/拷贝 tts/asr/vad")
+                val ttsDir = releaseAssets(app, ASSET_TTS, "model.onnx")
+                val asrDir = releaseAssets(app, ASSET_ASR, "encoder-epoch-99-avg-1.int8.onnx")
+                val vadPath = releaseSingle(app, ASSET_VAD, "silero_vad.onnx", asrDir)
+                Diag.step(ctx, "模型预热完成 tts=${if (ttsDir.isEmpty()) "缺" else "ok"} asr=${if (asrDir.isEmpty()) "缺" else "ok"} vad=${if (vadPath.isEmpty()) "缺" else "ok"}")
+            } catch (t: Throwable) {
+                Diag.step(ctx, "模型预热失败：${t.message}")
+            }
+        }, "voice-prewarm").start()
+    }
+
     fun interrupt() {
         try { engine?.interrupt() } catch (_: Throwable) {}
     }

@@ -16,6 +16,12 @@ class YwzjApp : Application() {
         Thread({
             try { Knowledge.ensure(this) } catch (_: Throwable) {}
         }, "kb-warm").start()
+        // 2026-12-08：语音模型预热（后台拷 141MB 模型，不建引擎不吃内存）。
+        // 延迟 8 秒，避开启动瞬间网关/首屏的内存峰值，避免互相抢。
+        Thread({
+            try { Thread.sleep(8_000) } catch (_: Throwable) {}
+            try { VoiceController.prewarm(this) } catch (_: Throwable) {}
+        }, "voice-prewarm-defer").start()
         // 2026-12-08：内存守卫（道友实测「聊着聊着闪退」）。
         // 原因：语音引擎（141MB 模型 + onnx）+ 3D + 对话上下文，聊久了 RSS 涨到被 LMK 杀。
         // 这里每 20s 把 RSS/系统可用内存记进 gateway.log，闪退前一秒的数据就留下了；

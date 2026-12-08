@@ -65,7 +65,9 @@ class SherpaTtsEngine(
         }
         val mc = OfflineTtsModelConfig().apply {
             this.vits = vits
-            this.numThreads = 2
+            // 2026-12-08：TTS 2→1 线程，省 onnx arena 常驻内存（治聊着聊着闪退）。
+            // 短句合成稍慢一点，但保住音色、保内存。
+            this.numThreads = 1
             this.debug = false
             this.provider = "cpu"
         }

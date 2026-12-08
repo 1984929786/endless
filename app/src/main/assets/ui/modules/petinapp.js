@@ -167,6 +167,10 @@ function exitCall() {
   if (orbHost) orbHost.classList.remove('pet-hidden');
   try { if (pet) pet.setLipAuto(0); } catch (e) { }
   try { C.call('voice', 'stop', {}); } catch (e) { }
+  // 2026-12-08：退出人物→彻底释放引擎（destroy）。之前 stop 只是停听，
+  // 850MB 引擎还常驻，聊久了撞内存上限闪退。destroy 后内存回落到基础线，
+  // 下次再点球重新建（配合 App 启动预热，加载已经快）。
+  try { C.call('voice', 'destroy', {}); } catch (e) { }
 }
 
 /* ===== 移窗（拖人物） ===== */

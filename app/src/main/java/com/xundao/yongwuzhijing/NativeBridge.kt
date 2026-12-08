@@ -992,6 +992,7 @@ class NativeBridge(private val context: Context) {
                 }
             }
             "stop" -> { VoiceController.stop(); ok(JSONObject().put("stopped", true)) }
+            "destroy" -> { VoiceController.destroy(); ok(JSONObject().put("destroyed", true)) }
             "interrupt" -> { VoiceController.interrupt(); ok(JSONObject().put("interrupted", true)) }
             "status" -> ok(VoiceController.infoJson())
             "info" -> ok(VoiceController.infoJson())

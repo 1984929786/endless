@@ -48,7 +48,10 @@ class StreamingAsr(modelDir: String, sampleRate: Int = 16000) {
                     joiner = joi.absolutePath
                 ),
                 tokens = tok.absolutePath,
-                numThreads = 2,
+                // 2026-12-08：2→1。道友实测语音引擎常驻 ~850MB，进程 RSS 1.3GB →
+                // 聊久了撞手机可用内存上限(LMK 杀)。numThreads 会按线程数成倍分配 onnx 推理 arena，
+                // 降 1 线程能省一块常驻内存；代价是识别稍慢(Mate40 性能够，实测影响小)。
+                numThreads = 1,
                 modelType = "zipformer"
             ),
             // 三条端点规则（各条独立生效，命中即判句尾）：

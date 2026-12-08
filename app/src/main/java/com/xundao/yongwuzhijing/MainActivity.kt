@@ -59,15 +59,9 @@ class MainActivity : Activity() {
         GatewayService.start(this)
         requestNotifPermission()
         requestBatteryExemptionOnce()
-        // 2026-12-08：语音麦克风权限兜底。道友实测点太极球进通话从未弹过授权框
-        // （不知哪层时序导致 VoiceMic.request 没被触发），结果监听引擎无麦克风、全程静默。
-        // 这里在启动时若未授权就主动申请一次——语音是核心功能，首启要权限合理，且不依赖任何点击链路。
-        try {
-            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
-                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 4401)
-            }
-        } catch (_: Throwable) {}
+        // 2026-12-08：去掉启动即申请麦克风。道友明确要求：麦克风只在「点太极球→变成人物」的
+        // 通话状态才用，退出人物就释放。授权时机放到点球进通话时（voice.start 发现无权限 → VoiceMic.request 弹框），
+        // 语义上只在虚拟人物状态申请。
         // 桌宠语音：引擎状态变化推给太极球（orb.js 监听 window 的 ywzj-voice-state 事件）
         VoiceController.onState = { st ->
             val js = "try{window.dispatchEvent(new CustomEvent('ywzj-voice-state',{detail:" +
