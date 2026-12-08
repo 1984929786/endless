@@ -8,9 +8,16 @@ class YwzjApp : Application() {
         super.onCreate()
         CrashCatcher.init(this)
         CrashCatcher.install(this)
-        // 2026-12-08：xcrash 抓 native 崩渡（SIGSEGV/SIGABRT 等，Java 抓不到）。
-        // 日志落私有目录 xcrash/；开机时把上次崩渡摘要 append 进 Diag（设置→日志可看）。
-        initXCrash()
+        // 2026-12-08 s26：xcrash 抓 native 崩渡（SIGSEGV/SIGABRT 等，Java 抓不到）。
+        // 道友报「s25 人物不见了」，s25 相比 s24 唯一新东西就是 xcrash。
+        // 最可能：xcrash 在 onCreate 早期同步装 native signal handler，和 WebView/GPU 初始化
+        // 挡道（部分 GPU 驱动用 SIGSEGV 做内存探测，被 xcrash intercept 后 WebGL 上下文静默失败）。
+        // 修法：延后 2.5s，等首屏 + 3D 初始化完全跑完再装 hook；即使有干扰也碰不到人物初始化那一刻。
+        // xcrash 仍能在其后捕获所有崩溃，取证能力不丢。
+        Thread({
+            try { Thread.sleep(2_500) } catch (_: Throwable) {}
+            initXCrash()
+        }, "xcrash-defer").start()
         CrashCatcher.stage("YwzjApp.onCreate")
         Diag.step(this, "YwzjApp.onCreate（进程起来）")
         Boot.trace(this, "App 启动 v" + NativeBridge.VERSION)
@@ -42,6 +49,17 @@ class YwzjApp : Application() {
             // 只要 native + java 崩渡，不要 ANR（ANR 另有人管，少占资源）
             cfg.setJavaLogCountMax(3)
             cfg.setNativeLogCountMax(5)
+            // 2026-12-08 s26：道友报「s25 人物不见了」，s25 相比 s24 唯一新东西就是 xcrash。
+            // xcrash 3.1.0 的 native handler 会占 SIGSEGV/SIGBUS 等信号；部分 GPU 驱动
+            // （Mali/Adreno）会用 SIGSEGV 做内存探测，被拦截后 WebGL 上下文可能静默建失败
+            // → canvas 空白（人物不见）。
+            // 修法：rethrow=true 让 xcrash 拓完栈后照常把信号交回系统默认处理（不吞），
+            // 并关掉 dumpFds/networkInfo 减 hook 面；保留 native 抓栈能力。
+            cfg.setNativeRethrow(true)
+            cfg.setJavaRethrow(true)
+            cfg.setNativeDumpFds(false)
+            cfg.setNativeDumpNetwork(false)
+            cfg.setNativeDumpAllThreads(false)
             xcrash.XCrash.init(this, cfg)
             Diag.step(this, "xcrash 就绪 dir=" + dir.absolutePath)
         } catch (t: Throwable) {

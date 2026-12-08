@@ -81,7 +81,15 @@ export function createPet(opt) {
   const animLoader = new GLTFLoader(); animLoader.register(p => new VRMAnimationLoaderPlugin(p));
 
   function setup() {
-    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+    // 2026-12-09 s26：诊断 + 降级。若 high-performance 上下文建失败（GPU 被占/驱动受限），
+    // 旧代码直接抛 → 整个人物不显示且无提示。这里先试 high-performance，失败退回默认。
+    try {
+      renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+    } catch (e1) {
+      try { window.YWZJ && YWZJ.core && YWZJ.core.call('diag','note',{text:'WebGL hp 失败: '+e1.message+'，退默认'}); } catch(_){}
+      renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    }
+    try { window.YWZJ && YWZJ.core && YWZJ.core.call('diag','note',{text:'WebGL ok ctx='+(renderer.getContext()?'yes':'no')+' canvas='+canvas.clientWidth+'x'+canvas.clientHeight}); } catch(_){}
     // 2026-12-07：dpr 封顶从 2 降到 1.5。手机 dpr=3，100×150 小窗封顶2时是 200×300 像素，
     // 降到 1.5 → 150×225，填充率少约 44%，视觉几乎无差（本来就小）。减 GPU 压力。
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));

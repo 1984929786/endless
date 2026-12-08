@@ -62,9 +62,10 @@ function burstTo(rect, onDone) {
 function ensurePet() {
   if (pet) return Promise.resolve(pet);
   pet = createPet({ canvas: petCanvas, basePath: './' });
-  pet.onError(function (m) { console.warn('[pet]', m); });
+  pet.onError(function (m) { console.warn('[pet]', m); try { C.call('diag','note',{text:'pet err: '+m}); } catch(e){} });
   return pet.load(function () { }).then(function (info) {
     petReady = true;
+    try { C.call('diag','note',{text:'pet loaded exprs='+(info&&info.expressions)+' canvas='+petCanvas.clientWidth+'x'+petCanvas.clientHeight+' h='+(pet.height||0).toFixed(2)}); } catch(e){}
     pet.setIdleActions(['wave', 'shift', 'think', 'shrug', 'nod', 'bashful']);
     return pet;
   });
@@ -78,9 +79,15 @@ function enterCall() {
     burstTo({ x: r.left, y: r.top, w: r.width, h: r.height }, function () { });
     stage.classList.add('on');
     if (orbHost) orbHost.classList.add('pet-hidden');
-    pet.start();
-    pet.setEmotion('happy');
-    pet.play('idle');
+    try {
+      pet.start();
+      pet.setEmotion('happy');
+      pet.play('idle');
+      setTimeout(function(){ try { C.call('diag','note',{text:'pet started canvas='+petCanvas.clientWidth+'x'+petCanvas.clientHeight+' stageOpacity='+getComputedStyle(stage).opacity}); } catch(e){} }, 800);
+    } catch (e) {
+      try { C.call('diag','note',{text:'pet.start 失败: '+(e&&e.message)}); } catch(_){}
+      setStatus('渲染失败: ' + (e && e.message));
+    }
     // 2026-12-08b：撤掉 350ms 错峰——道友实测「修闪退后才没声音」，
     // 错峰会让 startVoice 延后，叠上 VRM 加载失败/再次点击等时序，startVoice 可能不执行。
     // 错峰要省的那点内存峰值，由内存闸门+引擎内的低内存拒绝来兑现在更可靠的地方。
