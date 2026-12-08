@@ -172,11 +172,18 @@ class SherpaTtsEngine(
                 track = buildTrack(sampleRate)
             }
             val at2 = track ?: return
+            // 2026-12-09 s26：道友报「每次打开自动把音量调到最高」。
+            // 根因：旧代码每次合成前无条件 setStreamVolume(STREAM_MUSIC, max)，把用户音量硬拉满。
+            // 改为：绝不覆盖用户音量；只在音量恰为 0（静音）时提到 60%，避免「没声音以为坏了」。
             ctx?.let { c ->
                 try {
                     val am = c.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager
-                    val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                    am.setStreamVolume(AudioManager.STREAM_MUSIC, max, 0)
+                    val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    if (cur <= 0) {
+                        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                        val target = Math.max(1, Math.round(max * 0.6f))
+                        am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                    }
                 } catch (_: Throwable) {}
             }
             val playRet = at2.play()
