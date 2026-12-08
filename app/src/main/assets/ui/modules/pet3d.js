@@ -134,19 +134,25 @@ export function createPet(opt) {
     setup();
     return new Promise((resolve, reject) => {
       loader.load(modelUrl, (g) => {
-        vrm = g.userData.vrm;
-        em = vrm.expressionManager;
-        const meta = vrm.meta && vrm.meta.metaVersion;
-        const isVRM0 = meta === '0' || meta === 0 || !(vrm.meta && vrm.meta.metaVersion);
-        if (isVRM0) vrm.scene.rotation.y = Math.PI;
-        root.add(vrm.scene);
         try {
-          const bb = new THREE.Box3().setFromObject(root);
-          modelH = bb.getSize(new THREE.Vector3()).y || 1.5;
-        } catch (_) { }
-        fitCamera();
-        mixer = new THREE.AnimationMixer(vrm.scene);
-        resolve({ expressions: em.expressions.length });
+          vrm = g.userData.vrm;
+          em = vrm.expressionManager;
+          const meta = vrm.meta && vrm.meta.metaVersion;
+          const isVRM0 = meta === '0' || meta === 0 || !(vrm.meta && vrm.meta.metaVersion);
+          if (isVRM0) vrm.scene.rotation.y = Math.PI;
+          root.add(vrm.scene);
+          try {
+            const bb = new THREE.Box3().setFromObject(root);
+            modelH = bb.getSize(new THREE.Vector3()).y || 1.5;
+          } catch (_) { }
+          fitCamera();
+          mixer = new THREE.AnimationMixer(vrm.scene);
+          if (errCb) errCb('load ok exprs=' + (em ? em.expressions.length : 'null') + ' modelH=' + modelH.toFixed(3) + ' children=' + vrm.scene.children.length + ' vis=' + vrm.scene.visible);
+          resolve({ expressions: em ? em.expressions.length : 0 });
+        } catch (ex) {
+          if (errCb) errCb('load callback 抛错: ' + (ex && ex.message) + ' @ ' + (ex && ex.stack ? String(ex.stack).split('\n')[1] : ''));
+          reject(ex);
+        }
       },
         (p) => { if (onProgress && p.total) onProgress(Math.round(p.loaded / p.total * 100)); },
         (e) => reject(e)

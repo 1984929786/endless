@@ -86,16 +86,23 @@ function enterCall() {
       setTimeout(function(){
         try {
           var cv = petCanvas;
-          var gl = cv.getContext('webgl2') || cv.getContext('webgl');
-          var px = 'no-gl';
-          if (gl) {
-            var w = cv.width, h = cv.height;
-            var buf = new Uint8Array(4);
-            try { gl.readPixels(Math.max(0,(w/2)|0), Math.max(0,(h/2)|0), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, buf); px = buf[0]+','+buf[1]+','+buf[2]+','+buf[3]; } catch(_){ px='readfail'; }
-          }
-          C.call('diag','note',{text:'pet started canvas='+petCanvas.clientWidth+'x'+petCanvas.clientHeight+' buf='+cv.width+'x'+cv.height+' stageOpacity='+getComputedStyle(stage).opacity+' centerPixel='+px});
-        } catch(e){}
-      }, 1200);
+          // 判据改用 toDataURL 长度（不只 readPixels）：保留绘制缓冲重读不可靠。
+          // toDataURL 虽不读 preserve 缓冲，但结合 ready/height 足以区分「没模型/尺寸0/画面空」。
+          var ready = '?', hh = '?';
+          try { ready = pet.ready; hh = (pet.height||0).toFixed(3); } catch(_){}
+          var dataLen = -1;
+          try { dataLen = cv.toDataURL('image/png').length; } catch(_){}
+          var blank = -1;
+          try {
+            var c2 = document.createElement('canvas'); c2.width=cv.width; c2.height=cv.height;
+            var ctx2 = c2.getContext('2d'); ctx2.drawImage(cv,0,0);
+            var d = ctx2.getImageData(0,0,cv.width,cv.height).data; var nz=0;
+            for (var i=3;i<d.length;i+=4){ if (d[i]>8){ nz++; } }
+            blank = nz;
+          } catch(_){}
+          C.call('diag','note',{text:'pet dbg ready='+ready+' modelH='+hh+' cw='+petCanvas.clientWidth+'x'+petCanvas.clientHeight+' buf='+cv.width+'x'+cv.height+' opacity='+getComputedStyle(stage).opacity+' dataURLlen='+dataLen+' nonTransparentPx='+blank});
+        } catch(e){ try{C.call('diag','note',{text:'pet dbg 异常: '+e.message});}catch(_){} }
+      }, 1500);
     } catch (e) {
       try { C.call('diag','note',{text:'pet.start 失败: '+(e&&e.message)}); } catch(_){}
       setStatus('渲染失败: ' + (e && e.message));
