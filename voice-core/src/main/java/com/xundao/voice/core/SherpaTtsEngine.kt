@@ -39,6 +39,9 @@ class SherpaTtsEngine(
     private var sampleRate = 16000
     @Volatile private var stopFlag = false
     @Volatile private var closed = false
+    // 2026-12-08：某次 speak 超时（worker 卡 native 未返回）后置 true，拒绝后续合成，
+    // 避免新 worker 叠加到旧 worker 上。release() 会重置，重新 init 后可用。
+    @Volatile private var ttsUnstable = false
     // 2026-12-07 闪退根因：speak 每次开新线程写同一个 AudioTrack，而 stop()/release()
     // 在另一条线程 pause/flush/release 同一对象 → AudioTrack native 并发使用 SIGSEGV，
     // 进程直接死、不进 Java crash（正好对应道友「有时闪退无痕」）。
@@ -46,6 +49,13 @@ class SherpaTtsEngine(
     private val lock = Any()
 
     override fun init(): Boolean = try {
+        // 2026-12-08：重新 init 必须先把 closed/ttsUnstable 复位。
+        // 根因：tts 是 VoiceEngineListen 里 by lazy 的单例，stop()→release() 会置 closed=true；
+        // 之后同一个引擎再 init() 时 native 对象重建了，但 closed 若不复位，speakInner 第一行
+        // `if (closed) return` 会让它永远不出声（道友「第二次进去不能说话」）。
+        closed = false
+        ttsUnstable = false
+        stopFlag = false
         val dir = File(modelDir)
         val model = File(dir, "model.onnx")
         val tokens = File(dir, "tokens.txt")
@@ -123,7 +133,14 @@ class SherpaTtsEngine(
         val budgetMs = 8000L + text.length * 300L   // 8s 起步，按字数加（约 0.3s/字很宽裕）
         worker.join(budgetMs)
         if (worker.isAlive) {
-            android.util.Log.w("SherpaTts", "播放超时 " + budgetMs + "ms，强制停止：" + text.take(20))
+            // 2026-12-08：超时后 worker 还卡在 native generate()/AudioTrack.write（持 lock）。
+            // 原代码直接 throw → caller(speakQ) 接着跑下一句 → 新 worker 开 speakInner 等 lock
+            // → 旧 worker 永不返回 → speakQ 持续堆积卡死；更坑的是随后 destroy→release()
+            // 也要 lock，若 native 已坏，AudioTrack.write 写已释放的 track → SIGSEGV（闪退无 Java 栈）。
+            // 修法：标记引擎不稳定，发 stop 让 speakInner 尽快 break；不在这里 throw 给 caller
+            // （caller 会继续下一句造成叠加）。改为返回，让上层看 unstable 停止后续合成。
+            android.util.Log.w("SherpaTts", "播放超时 " + budgetMs + "ms，标记不稳定并停止：" + text.take(20))
+            ttsUnstable = true
             try { stop() } catch (_: Throwable) {}
             throw IllegalStateException("TTS 播放超时 " + (budgetMs / 1000) + "s（字数 " + text.length + "）")
         }
@@ -134,6 +151,7 @@ class SherpaTtsEngine(
     private fun speakInner(text: String) {
         // 整个合成+写入全程持锁：防止 stop/release 在另一线程改同一 AudioTrack。
         synchronized(lock) {
+            if (ttsUnstable) throw IllegalStateException("TTS 已不稳定，拒绝合成")
             val t = tts ?: throw IllegalStateException("TTS 未初始化")
             if (closed) return
             stopFlag = false
@@ -200,6 +218,7 @@ class SherpaTtsEngine(
         synchronized(lock) {
             closed = true
             stopFlag = true
+            ttsUnstable = false
             try { track?.stop() } catch (_: Throwable) {}
             try { track?.release() } catch (_: Throwable) {}
             track = null

@@ -128,6 +128,9 @@ object VoiceController {
                 )
                 built.setOnPartial { t -> lastPartial = t; notifyState() }
                 built.setOnUtterance { t -> lastUtterance = t; notifyState() }
+                // 2026-12-08：补上 onHangup 接线。之前 VoiceController 定义了 onHangup 回调，
+                // 但从未 built.setOnHangup 注册到引擎 → 识别到「拜拜/再见」后 hangupCb 为 null，
+                // 什么也不发生 → 不散回太极球（道友实测）。
                 built.setOnHangup { try { onHangup?.invoke() } catch (_: Throwable) {} }
                 built.setOnLog { m -> Log.i(TAG, m) }
                 built.setStateListener { st -> onState?.invoke(st); notifyState() }

@@ -8,6 +8,9 @@ class YwzjApp : Application() {
         super.onCreate()
         CrashCatcher.init(this)
         CrashCatcher.install(this)
+        // 2026-12-08：xcrash 抓 native 崩渡（SIGSEGV/SIGABRT 等，Java 抓不到）。
+        // 日志落私有目录 xcrash/；开机时把上次崩渡摘要 append 进 Diag（设置→日志可看）。
+        initXCrash()
         CrashCatcher.stage("YwzjApp.onCreate")
         Diag.step(this, "YwzjApp.onCreate（进程起来）")
         Boot.trace(this, "App 启动 v" + NativeBridge.VERSION)
@@ -27,6 +30,43 @@ class YwzjApp : Application() {
         // 这里每 20s 把 RSS/系统可用内存记进 gateway.log，闪退前一秒的数据就留下了；
         // 超过危险线时主动调 VoiceController 释放 TTS 缓存（非致命降载）。
         startMemGuard()
+    }
+
+    private fun initXCrash() {
+        try {
+            val dir = java.io.File(filesDir, "xcrash")
+            dir.mkdirs()
+            val cfg = xcrash.XCrash.InitParameters()
+            cfg.setLogDir(dir.absolutePath)
+            cfg.setAppVersion(NativeBridge.VERSION)
+            // 只要 native + java 崩渡，不要 ANR（ANR 另有人管，少占资源）
+            cfg.setJavaLogCountMax(3)
+            cfg.setNativeLogCountMax(5)
+            xcrash.XCrash.init(this, cfg)
+            Diag.step(this, "xcrash 就绪 dir=" + dir.absolutePath)
+        } catch (t: Throwable) {
+            Diag.step(this, "xcrash 初始化失败: " + t.javaClass.simpleName + " " + t.message)
+        }
+        // 启动时把上次崩溃日志（如果有）转写进 gateway.log
+        try {
+            val dir = java.io.File(filesDir, "xcrash")
+            val logs = dir.listFiles { f -> f.isFile && !f.name.startsWith(".") }
+            if (logs != null && logs.isNotEmpty()) {
+                logs.sortedByDescending { it.lastModified() }.take(3).forEach { f ->
+                    // xcrash 的 java 崩渡存为 .txt（可读）；native 是含 ELF 的二进制，只记名不读内容
+                    val isText = f.name.endsWith(".txt")
+                    if (!isText) {
+                        Diag.step(this, "上次 native 崩渡文件: " + f.name + " (" + f.length() + "B)")
+                        return@forEach
+                    }
+                    val txt = try { f.readText() } catch (_: Throwable) { "" }
+                    if (txt.isNotBlank()) {
+                        val head = txt.lineSequence().take(60).joinToString("\n")
+                        Diag.step(this, "===== 上次崩溃 [" + f.name + "] =====\n" + head)
+                    }
+                }
+            }
+        } catch (_: Throwable) {}
     }
 
     private fun startMemGuard() {

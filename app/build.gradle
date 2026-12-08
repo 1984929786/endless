@@ -109,4 +109,10 @@ dependencies {
     // 让 ES module（three.js / three-vrm 等现代库）能在 WebView 里正常 import。
     // （file:// 协议下 Chrome 禁止动态 import module，必须走 https 源）
     implementation 'androidx.webkit:webkit:1.11.0'
+
+    // 2026-12-08：native 崩渡捕获。道友报「聊几句就闪退」且无 Java 崩渡栈，
+    // 说明是 sherpa-onnx/onnxruntime 的 native 层 SIGSEGV/SIGABRT（进程秒死、Java 抓不到）。
+    // xcrash（爱奇艺开源，纯 AAR 无 NDK）装 signal handler 抓 native 栈+tombstone，
+    // 崩了下次启动能把栈转写进 gateway.log（设置→日志可看），不用再「遒闪退」。
+    implementation 'com.iqiyi.xcrash:xcrash-android-lib:3.1.0'
 }
