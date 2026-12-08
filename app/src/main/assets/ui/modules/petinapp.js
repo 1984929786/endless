@@ -81,9 +81,11 @@ function enterCall() {
     pet.start();
     pet.setEmotion('happy');
     pet.play('idle');
-    // 2026-12-08 错峰启动：VRM+three.js 加载与 native 拷 141MB 模型同时挤爆内存 →
-    // 整个 App 被 LMK 杀（从桌面消失）。3D 先稳定 350ms，再启语音，避免峰值重叠。
-    setTimeout(function () { if (talking) startVoice(); }, 350);
+    // 2026-12-08b：撤掉 350ms 错峰——道友实测「修闪退后才没声音」，
+    // 错峰会让 startVoice 延后，叠上 VRM 加载失败/再次点击等时序，startVoice 可能不执行。
+    // 错峰要省的那点内存峰值，由内存闸门+引擎内的低内存拒绝来兑现在更可靠的地方。
+    // 这里回到原始「立即启动语音」，保证进通话就能弹麦克风授权、就能听。
+    startVoice();
   }).catch(function (e) {
     talking = false;
     setStatus('形象加载失败: ' + (e && e.message));
