@@ -170,6 +170,45 @@ class MainActivity : Activity() {
                 Boot.trace(this@MainActivity, "page loaded: " + url)
                 CrashCatcher.stage("页面已加载: " + url)
             }
+
+            // 2026-12-08：渲染进程崩溃兜底。
+            // 症状：聊得好好的界面突然闪退，网关被连带重启（logcat: "Render process's crash
+            // wasn't handled by all associated webviews, triggering application crash"）。
+            // 根因：WebViewClient 没重写 onRenderProcessGone，渲染进程一崩系统就杀整个 App。
+            // 修法：返回 true 表示已接管，系统不再杀进程；随后销毁坏掉的 WebView 并重建。
+            // 网关跑在独立前台服务里，不受影响。
+            override fun onRenderProcessGone(view: WebView?, detail: android.webkit.RenderProcessGoneDetail?): Boolean {
+                val didCrash = detail?.didCrash() ?: false
+                val prio = detail?.rendererPriorityAtExit() ?: -1
+                Boot.trace(this@MainActivity, "onRenderProcessGone didCrash=" + didCrash + " prio=" + prio)
+                val wasSplash = (splash === view)
+                try {
+                    (view?.parent as? ViewGroup)?.removeView(view)
+                    view?.destroy()
+                } catch (_: Throwable) {}
+                if (wasSplash) splash = null
+                if (main === view) main = null
+                // 在主线程重建。splash 崩了 → 直接进主界面；main 崩了 → 重载首页。
+                // 网关跑在独立前台服务里，不受影响，前端重连即可。
+                runOnUiThread {
+                    try {
+                        if (wasSplash) {
+                            swiched = false
+                            enterMain()
+                        } else if (main == null) {
+                            val nw = newWebView()
+                            main = nw
+                            root.addView(nw, FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                            nw.loadUrl("https://appassets.androidplatform.net/assets/ui/index.html")
+                            CrashCatcher.stage("渲染进程崩溃后已重建 WebView")
+                        }
+                    } catch (t: Throwable) {
+                        Boot.trace(this@MainActivity, "重建 WebView 失败: " + t.message)
+                    }
+                }
+                return true
+            }
         }
         return w
     }
