@@ -51,6 +51,12 @@ class VoiceEngineListen(
     @Volatile private var llmHandle: CancelHandle? = null
     private val tailAfterSpeakMs = 400L
     @Volatile private var stopped = false
+    // 2026-12-08：native 碰撞根因。道友「聊几句/退出时闪退无 Java 栈」= SIGSEGV。
+    // 旧代码 onAudio 在采集回调线程里直接 asr.accept()，而 stop() 在 work 线程 asr.release()；
+    // AudioCapture.stop() 的 join(1500) 若超时（采集线程卡住），回调仍在跑 →
+    // 拿已释放的 native recognizer 指针 → use-after-free → 进程秒死。
+    // 一把锁把「用 asr/vad」与「释放 asr/vad」全串行化。
+    private val asrLock = Any()
 
     private var mic: AudioCapture? = null
     private var vad: SileroVad? = null
@@ -177,10 +183,15 @@ class VoiceEngineListen(
         // 结果：引擎自认为已启动、界面显示 LISTENING，但 asr==null，onAudio 直接 return，永远收不到音。
         // 修法：work 是单线程队列，排一个同步释放任务进去，并让 start() 等它做完（见 start）。
         work.execute {
-            try { asr?.release() } catch (_: Throwable) {}
-            try { vad?.release() } catch (_: Throwable) {}
-            asr = null
-            vad = null
+            // 2026-12-08：释放 asr/vad 也持 asrLock，与 onAudio 的「使用」互斥。
+            // 并把 asr/vad 先置 null 再 release，即使回调掠过也拿不到旧指针。
+            synchronized(asrLock) {
+                val oldAsr = asr; val oldVad = vad
+                asr = null
+                vad = null
+                try { oldAsr?.release() } catch (_: Throwable) {}
+                try { oldVad?.release() } catch (_: Throwable) {}
+            }
             if (ttsReady) { try { tts.release() } catch (_: Throwable) {}; ttsReady = false }
         }
         // 排队后同步等它完成（work 是单线程，submit 一个空任务即可等到前面全部完成）
@@ -214,6 +225,8 @@ class VoiceEngineListen(
     // ---------------- 音频处理 ----------------
 
     private fun onAudio(samples: FloatArray) {
+        // 2026-12-08：整段持 asrLock，与 stop() 里的 release 互斥，杜绝 use-after-free。
+        synchronized(asrLock) {
         val a = asr ?: return
 
         // AEC 不可用时的兜底：播放期间整体丢样本（等同 C 阶段，插话无效）
@@ -295,6 +308,7 @@ class VoiceEngineListen(
         if ((endpoint && inUtterance) || (stalled && inUtterance)) {
             commitUtterance(a)
         }
+        } // end synchronized(asrLock)
     }
 
     /**
