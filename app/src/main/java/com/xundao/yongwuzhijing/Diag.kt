@@ -29,7 +29,13 @@ object Diag {
         val dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         val f = File(dl, NAME)
         if (!dl.exists()) dl.mkdirs()
-        if (f.exists() || f.createNewFile()) f else File(ctx.filesDir, NAME)
+        val target = if (f.exists() || f.createNewFile()) f else File(ctx.filesDir, NAME)
+        // 2026-12-08：文件默认 0600，寻道(另一 App)读不了。改成世界可读，取证通道才通。
+        try {
+            target.setReadable(true, false)   // chmod a+r
+            target.setWritable(true, false)
+        } catch (_: Throwable) {}
+        target
     } catch (_: Throwable) {
         File(ctx.filesDir, NAME)
     }
