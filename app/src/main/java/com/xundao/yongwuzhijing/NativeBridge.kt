@@ -608,6 +608,11 @@ class NativeBridge(private val context: Context) {
 
     private fun diag(action: String, a: JSONObject): String = when (action) {
         "summary" -> ok(gw.diagJson(context))
+        // 2026-12-08：前端任意关键点都能落日志（写进 gateway.log，与「设置→日志」同文件）
+        "note" -> {
+            try { Diag.step(context, "[ui] " + a.optString("text")); ok(JSONObject().put("ok", true)) }
+            catch (t: Throwable) { err("note失败: " + t.message) }
+        }
         "crash" -> ok(JSONObject().put("text", CrashCatcher.read(context)))
         "exportLog" -> {
             val f = File(context.getExternalFilesDir(null), "gateway-" + System.currentTimeMillis() + ".log")

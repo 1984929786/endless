@@ -1,7 +1,6 @@
 package com.xundao.yongwuzhijing
 
 import android.content.Context
-import android.os.Environment
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -24,18 +23,14 @@ object Diag {
     private const val NAME = "ywzj-diag.log"
     private val fmt = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US)
 
-    /** 公共 Download 路径；不可写则退回 filesDir。 */
+    /**
+     * 日志路径（2026-12-08 改）：**直接追加到网关日志 gateway.log**。
+     * 原因：App targetSdk=34 无存储权限，Download 写不了；而「设置 → 日志」弹窗读的就是
+     * 这份 gateway.log（InternalDiag / Tail）。diag 与 node 日志时间戳交错写在一起，
+     * 道友点开「日志」就能一眼看到语音启动到哪一步、内存多少、卡在哪句——不用再取文件。
+     */
     private fun logFile(ctx: Context): File = try {
-        val dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        val f = File(dl, NAME)
-        if (!dl.exists()) dl.mkdirs()
-        val target = if (f.exists() || f.createNewFile()) f else File(ctx.filesDir, NAME)
-        // 2026-12-08：文件默认 0600，寻道(另一 App)读不了。改成世界可读，取证通道才通。
-        try {
-            target.setReadable(true, false)   // chmod a+r
-            target.setWritable(true, false)
-        } catch (_: Throwable) {}
-        target
+        GatewayLauncher.get(ctx).logFile()
     } catch (_: Throwable) {
         File(ctx.filesDir, NAME)
     }

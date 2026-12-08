@@ -99,6 +99,15 @@ let vpoll = null;
 function startVoice() {
   let r = null;
   try { r = C.call('voice', 'start', {}); } catch (e) { setStatus('语音调用失败: ' + (e && e.message)); return; }
+  // 2026-12-08：voice.start 返回 "loading"/"lowmem"/其他 —— 直接把结果写脚下 +
+  // 打到日志，别再让用户干等「启动中」却不知道是拦下了还是抛错了。
+  try {
+    var began = (r && r.began) ? String(r.began) : '(空)';
+    if (began === 'lowmem') setStatus('内存不足，关掉其他 App 再试');
+    else if (began === 'loading') setStatus('语音启动中…');
+    else setStatus('voice.start=' + began);
+    C.call('diag', 'note', { text: 'startVoice 返回 ' + began });
+  } catch (e) {}
   // 不管 needMic 与否，都起轮询；needMic 时首次 tick 会提示，授权完成后自动刷新
   if (vpoll) { clearInterval(vpoll); vpoll = null; }
   // 立即拉一次，不等 700ms
