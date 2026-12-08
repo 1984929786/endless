@@ -8,16 +8,16 @@ class YwzjApp : Application() {
         super.onCreate()
         CrashCatcher.init(this)
         CrashCatcher.install(this)
-        // 2026-12-08 s26：xcrash 抓 native 崩渡（SIGSEGV/SIGABRT 等，Java 抓不到）。
-        // 道友报「s25 人物不见了」，s25 相比 s24 唯一新东西就是 xcrash。
-        // 最可能：xcrash 在 onCreate 早期同步装 native signal handler，和 WebView/GPU 初始化
-        // 挡道（部分 GPU 驱动用 SIGSEGV 做内存探测，被 xcrash intercept 后 WebGL 上下文静默失败）。
-        // 修法：延后 2.5s，等首屏 + 3D 初始化完全跑完再装 hook；即使有干扰也碰不到人物初始化那一刻。
-        // xcrash 仍能在其后捕获所有崩溃，取证能力不丢。
-        Thread({
-            try { Thread.sleep(2_500) } catch (_: Throwable) {}
-            initXCrash()
-        }, "xcrash-defer").start()
+        // 2026-12-09 s27：彻底关闭 xcrash，验证「人物消失」是不是它导致。
+        // 线索：s24（无 xcrash）有人物但会闪退；s25/s26（有 xcrash）不闪退但人物空白，
+        // 且 s26 日志证明 canvas=100x150/opacity=1/渲染循环已跑 —— 画不出来，高度指向
+        // xcrash native handler 拦了 GPU 驱动的良性 SIGSEGV（GPU 用它探测可写内存），
+        // 导致 WebGL 静默失效。
+        // 本版先不装 xcrash（只留 CrashCatcher 抓 Java 崩）。若人物回来 → 坐实，
+        // 下一版换不干扰 GPU 的崩溃捕获（如只在 Java 层 + 自己写轻量 native hook 或换方案）。
+        // initXCrash()
+        // 仍需在启动时转写「上次崩溃摘要」（不依赖 xcrash 本身）
+        dumpPrevCrash(this)
         CrashCatcher.stage("YwzjApp.onCreate")
         Diag.step(this, "YwzjApp.onCreate（进程起来）")
         Boot.trace(this, "App 启动 v" + NativeBridge.VERSION)
@@ -46,15 +46,8 @@ class YwzjApp : Application() {
             val cfg = xcrash.XCrash.InitParameters()
             cfg.setLogDir(dir.absolutePath)
             cfg.setAppVersion(NativeBridge.VERSION)
-            // 只要 native + java 崩渡，不要 ANR（ANR 另有人管，少占资源）
             cfg.setJavaLogCountMax(3)
             cfg.setNativeLogCountMax(5)
-            // 2026-12-08 s26：道友报「s25 人物不见了」，s25 相比 s24 唯一新东西就是 xcrash。
-            // xcrash 3.1.0 的 native handler 会占 SIGSEGV/SIGBUS 等信号；部分 GPU 驱动
-            // （Mali/Adreno）会用 SIGSEGV 做内存探测，被拦截后 WebGL 上下文可能静默建失败
-            // → canvas 空白（人物不见）。
-            // 修法：rethrow=true 让 xcrash 拓完栈后照常把信号交回系统默认处理（不吞），
-            // 并关掉 dumpFds/networkInfo 减 hook 面；保留 native 抓栈能力。
             cfg.setNativeRethrow(true)
             cfg.setJavaRethrow(true)
             cfg.setNativeDumpFds(false)
@@ -65,22 +58,24 @@ class YwzjApp : Application() {
         } catch (t: Throwable) {
             Diag.step(this, "xcrash 初始化失败: " + t.javaClass.simpleName + " " + t.message)
         }
-        // 启动时把上次崩溃日志（如果有）转写进 gateway.log
+    }
+
+    /** 启动时把上次崩溃日志（如果有）转写进 gateway.log（不依赖 xcrash 是否启用）。 */
+    private fun dumpPrevCrash(ctx: Context) {
         try {
-            val dir = java.io.File(filesDir, "xcrash")
+            val dir = java.io.File(ctx.filesDir, "xcrash")
             val logs = dir.listFiles { f -> f.isFile && !f.name.startsWith(".") }
             if (logs != null && logs.isNotEmpty()) {
                 logs.sortedByDescending { it.lastModified() }.take(3).forEach { f ->
-                    // xcrash 的 java 崩渡存为 .txt（可读）；native 是含 ELF 的二进制，只记名不读内容
                     val isText = f.name.endsWith(".txt")
                     if (!isText) {
-                        Diag.step(this, "上次 native 崩渡文件: " + f.name + " (" + f.length() + "B)")
+                        Diag.step(ctx, "上次 native 崩渡文件: " + f.name + " (" + f.length() + "B)")
                         return@forEach
                     }
                     val txt = try { f.readText() } catch (_: Throwable) { "" }
                     if (txt.isNotBlank()) {
                         val head = txt.lineSequence().take(60).joinToString("\n")
-                        Diag.step(this, "===== 上次崩溃 [" + f.name + "] =====\n" + head)
+                        Diag.step(ctx, "===== 上次崩溃 [" + f.name + "] =====\n" + head)
                     }
                 }
             }

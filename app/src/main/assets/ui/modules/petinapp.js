@@ -83,7 +83,19 @@ function enterCall() {
       pet.start();
       pet.setEmotion('happy');
       pet.play('idle');
-      setTimeout(function(){ try { C.call('diag','note',{text:'pet started canvas='+petCanvas.clientWidth+'x'+petCanvas.clientHeight+' stageOpacity='+getComputedStyle(stage).opacity}); } catch(e){} }, 800);
+      setTimeout(function(){
+        try {
+          var cv = petCanvas;
+          var gl = cv.getContext('webgl2') || cv.getContext('webgl');
+          var px = 'no-gl';
+          if (gl) {
+            var w = cv.width, h = cv.height;
+            var buf = new Uint8Array(4);
+            try { gl.readPixels(Math.max(0,(w/2)|0), Math.max(0,(h/2)|0), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, buf); px = buf[0]+','+buf[1]+','+buf[2]+','+buf[3]; } catch(_){ px='readfail'; }
+          }
+          C.call('diag','note',{text:'pet started canvas='+petCanvas.clientWidth+'x'+petCanvas.clientHeight+' buf='+cv.width+'x'+cv.height+' stageOpacity='+getComputedStyle(stage).opacity+' centerPixel='+px});
+        } catch(e){}
+      }, 1200);
     } catch (e) {
       try { C.call('diag','note',{text:'pet.start 失败: '+(e&&e.message)}); } catch(_){}
       setStatus('渲染失败: ' + (e && e.message));
