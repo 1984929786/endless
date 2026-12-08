@@ -81,7 +81,9 @@ function enterCall() {
     pet.start();
     pet.setEmotion('happy');
     pet.play('idle');
-    startVoice();
+    // 2026-12-08 错峰启动：VRM+three.js 加载与 native 拷 141MB 模型同时挤爆内存 →
+    // 整个 App 被 LMK 杀（从桌面消失）。3D 先稳定 350ms，再启语音，避免峰值重叠。
+    setTimeout(function () { if (talking) startVoice(); }, 350);
   }).catch(function (e) {
     talking = false;
     setStatus('形象加载失败: ' + (e && e.message));

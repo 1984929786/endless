@@ -90,16 +90,32 @@ object VoiceController {
         lastCtx = ctx
         loading = true
         lastError = null
+        Diag.step(ctx, "voice.start 进入（将要释放模型+建引擎）")
+        // 2026-12-08 内存闸门：通话启动峰值需 ~200-300MB（141MB 模型 + onnx runtime）。
+        // 可用内存不足时硬上会被 LMK 整进程杀（表现为 App 从桌面消失）。先挡一道，明确回报。
+        val availMb = availMemMb()
+        if (availMb in 1..399) {
+            loading = false
+            lastError = "内存不足（可用 ${availMb}MB，需≥400MB）。请关掉其他 App 再试"
+            Diag.step(ctx, "voice.start 被内存闸门拦下：${availMb}MB")
+            notifyState()
+            return "lowmem"
+        }
         Thread {
             try {
                 val app = ctx.applicationContext
+                Diag.step(app, "开始 releaseAssets TTS")
                 val ttsDir = releaseAssets(app, ASSET_TTS, "model.onnx")
+                Diag.step(app, "TTS 释放完 → 开始 ASR")
                 val asrDir = releaseAssets(app, ASSET_ASR, "encoder-epoch-99-avg-1.int8.onnx")
+                Diag.step(app, "ASR 释放完 → VAD")
                 val vadPath = releaseSingle(app, ASSET_VAD, "silero_vad.onnx", asrDir)
                 if (ttsDir.isEmpty() || asrDir.isEmpty() || vadPath.isEmpty()) {
                     throw IllegalStateException("模型释放失败（tts=$ttsDir asr=$asrDir vad=$vadPath）")
                 }
+                Diag.step(app, "模型就位 → buildLlm")
                 val llm = buildLlm(app)
+                Diag.step(app, "构造 VoiceEngineListen（加载 native 库+模型，内存峰值点）")
                 val built = VoiceEngineListen(
                     ctx = app,
                     config = VoiceConfig(
@@ -116,13 +132,16 @@ object VoiceController {
                 built.setOnLog { m -> Log.i(TAG, m) }
                 built.setStateListener { st -> onState?.invoke(st); notifyState() }
                 built.start()
+                Diag.step(app, "VoiceEngineListen.start 完成 → listen")
                 engine = built
                 loading = false
                 built.listen()
                 notifyState()
+                Diag.step(app, "voice 就绪，正在听")
             } catch (t: Throwable) {
                 loading = false
                 lastError = t.message ?: t.javaClass.simpleName
+                Diag.crash(app, t)
                 Log.e(TAG, "引擎初始化失败", t)
                 notifyState()
             }
@@ -146,6 +165,17 @@ object VoiceController {
     private fun notifyState() {
         onState?.invoke(engine?.state ?: VoiceState.IDLE)
     }
+
+    /** 读 /proc/meminfo 的 MemAvailable（MB）；读不到返回 -1。 */
+    private fun availMemMb(): Int = try {
+        var kb = -1L
+        java.io.File("/proc/meminfo").forEachLine { ln ->
+            if (ln.startsWith("MemAvailable")) {
+                val m = Regex("(\\d+)").find(ln); if (m != null) kb = m.groupValues[1].toLong()
+            }
+        }
+        if (kb < 0) -1 else (kb / 1024).toInt()
+    } catch (_: Throwable) { -1 }
 
     /**
      * LLM：走本机回环 HTTP 到自己的 :18800 网关。

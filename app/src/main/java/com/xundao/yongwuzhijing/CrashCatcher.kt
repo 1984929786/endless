@@ -34,6 +34,8 @@ object CrashCatcher {
                     c = c.cause; depth++
                 }
                 File(ctx.filesDir, CRASH_FILE).appendText(sb.toString())
+                // 2026-12-08：同时镜像到公共 Download，寻道（另一个 App）可读
+                Diag.crash(ctx, e)
             } catch (_: Throwable) {}
             prev?.uncaughtException(t, e)
         }
