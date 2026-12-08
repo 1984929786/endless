@@ -65,7 +65,25 @@ function ensurePet() {
   pet.onError(function (m) { console.warn('[pet]', m); try { C.call('diag','note',{text:'pet err: '+m}); } catch(e){} });
   return pet.load(function () { }).then(function (info) {
     petReady = true;
-    try { C.call('diag','note',{text:'pet loaded exprs='+(info&&info.expressions)+' canvas='+petCanvas.clientWidth+'x'+petCanvas.clientHeight+' h='+(pet.height||0).toFixed(2)}); } catch(e){}
+    // 模型加载完后若要采样像素，需先渲。但预加载时 stage 仍 opacity:0，不该空跑渲染循环。
+    // 所以：只有已在通话中(talking)才 start 并采样；预加载时不 start，只记加载成功。
+    try {
+      if (talking) {
+        pet.start();
+        var cv = petCanvas;
+        var nz = -1;
+        try {
+          var c2 = document.createElement('canvas'); c2.width=cv.width; c2.height=cv.height;
+          var ctx2 = c2.getContext('2d'); ctx2.drawImage(cv,0,0);
+          var d = ctx2.getImageData(0,0,cv.width,cv.height).data; var n=0;
+          for (var i=3;i<d.length;i+=4){ if (d[i]>8){ n++; } }
+          nz = n;
+        } catch(_){}
+        C.call('diag','note',{text:'pet loaded exprs='+(info&&info.expressions)+' h='+(pet.height||0).toFixed(3)+' buf='+cv.width+'x'+cv.height+' nonTransparentPx='+nz});
+      } else {
+        C.call('diag','note',{text:'pet 预加载完成 exprs='+(info&&info.expressions)+' h='+(pet.height||0).toFixed(3)+' (未 start，待进通话)'});
+      }
+    } catch(e){ try{C.call('diag','note',{text:'pet loaded 后采样异常: '+e.message});}catch(_){} }
     pet.setIdleActions(['wave', 'shift', 'think', 'shrug', 'nod', 'bashful']);
     return pet;
   });
@@ -261,6 +279,18 @@ function init() {
     petSetPos(pox + (t0.clientX - psx), poy + (t0.clientY - psy));
   }, { passive: true });
   stage.addEventListener('touchend', function () { pdrag = false; }, { passive: true });
+
+  // 2026-12-09 s29：后台预加载 VRM。道友反馈「首次进通话慢/人物不现」——
+  // 进通话那一刻才 fetch+parse 15MB 模型，还要和语音引擎抢 CPU/IO，很容易来不及。
+  // 首屏稳后（8s）后台静默预加载，点球时模型已就绪，进去就能看到人。
+  setTimeout(function () {
+    if (!pet) {
+      try { C.call('diag','note',{text:'pet 后台预加载开始'}); } catch(e){}
+      ensurePet().catch(function (e) {
+        try { C.call('diag','note',{text:'pet 预加载失败: '+(e&&e.message)}); } catch(_){}
+      });
+    }
+  }, 8000);
 }
 
 Y.pet = { init: init, enter: enterCall, exit: exitCall };

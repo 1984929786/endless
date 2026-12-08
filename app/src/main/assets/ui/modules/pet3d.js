@@ -155,7 +155,10 @@ export function createPet(opt) {
         }
       },
         (p) => { if (onProgress && p.total) onProgress(Math.round(p.loaded / p.total * 100)); },
-        (e) => reject(e)
+        (e) => {
+          if (errCb) errCb('模型加载失败: ' + (e && (e.message || e.type || String(e))));
+          reject(e);
+        }
       );
     });
   }
