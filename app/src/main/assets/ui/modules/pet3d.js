@@ -24,7 +24,7 @@ import { VRMLoaderPlugin } from 'three-vrm';
 import { VRMAnimationLoaderPlugin, createVRMAnimationClip } from 'three-vrm-animation';
 
 // 动作短名 → 文件（相对于 basePath/model/）
-// 只保留真动画：ARPAHLS(VRMA_01~07) + MayaVE(GL B)，全部有真实时长
+// 只保留真动画：ARPAHLS(VRMA_01~07) + MayaVE(GL B)，全部有��实时长
 const ACTION_FILES = {
   idle:      'VRMA_01.vrma',
   greeting:  'VRMA_02.vrma',
@@ -81,15 +81,7 @@ export function createPet(opt) {
   const animLoader = new GLTFLoader(); animLoader.register(p => new VRMAnimationLoaderPlugin(p));
 
   function setup() {
-    // 2026-12-09 s26：诊断 + 降级。若 high-performance 上下文建失败（GPU 被占/驱动受限），
-    // 旧代码直接抛 → 整个人物不显示且无提示。这里先试 high-performance，失败退回默认。
-    try {
-      renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-    } catch (e1) {
-      try { window.YWZJ && YWZJ.core && YWZJ.core.call('diag','note',{text:'WebGL hp 失败: '+e1.message+'，退默认'}); } catch(_){}
-      renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-    }
-    try { window.YWZJ && YWZJ.core && YWZJ.core.call('diag','note',{text:'WebGL ok ctx='+(renderer.getContext()?'yes':'no')+' canvas='+canvas.clientWidth+'x'+canvas.clientHeight}); } catch(_){}
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
     // 2026-12-07：dpr 封顶从 2 降到 1.5。手机 dpr=3，100×150 小窗封顶2时是 200×300 像素，
     // 降到 1.5 → 150×225，填充率少约 44%，视觉几乎无差（本来就小）。减 GPU 压力。
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
@@ -134,31 +126,22 @@ export function createPet(opt) {
     setup();
     return new Promise((resolve, reject) => {
       loader.load(modelUrl, (g) => {
+        vrm = g.userData.vrm;
+        em = vrm.expressionManager;
+        const meta = vrm.meta && vrm.meta.metaVersion;
+        const isVRM0 = meta === '0' || meta === 0 || !(vrm.meta && vrm.meta.metaVersion);
+        if (isVRM0) vrm.scene.rotation.y = Math.PI;
+        root.add(vrm.scene);
         try {
-          vrm = g.userData.vrm;
-          em = vrm.expressionManager;
-          const meta = vrm.meta && vrm.meta.metaVersion;
-          const isVRM0 = meta === '0' || meta === 0 || !(vrm.meta && vrm.meta.metaVersion);
-          if (isVRM0) vrm.scene.rotation.y = Math.PI;
-          root.add(vrm.scene);
-          try {
-            const bb = new THREE.Box3().setFromObject(root);
-            modelH = bb.getSize(new THREE.Vector3()).y || 1.5;
-          } catch (_) { }
-          fitCamera();
-          mixer = new THREE.AnimationMixer(vrm.scene);
-          if (errCb) errCb('load ok exprs=' + (em ? em.expressions.length : 'null') + ' modelH=' + modelH.toFixed(3) + ' children=' + vrm.scene.children.length + ' vis=' + vrm.scene.visible);
-          resolve({ expressions: em ? em.expressions.length : 0 });
-        } catch (ex) {
-          if (errCb) errCb('load callback 抛错: ' + (ex && ex.message) + ' @ ' + (ex && ex.stack ? String(ex.stack).split('\n')[1] : ''));
-          reject(ex);
-        }
+          const bb = new THREE.Box3().setFromObject(root);
+          modelH = bb.getSize(new THREE.Vector3()).y || 1.5;
+        } catch (_) { }
+        fitCamera();
+        mixer = new THREE.AnimationMixer(vrm.scene);
+        resolve({ expressions: em.expressions.length });
       },
         (p) => { if (onProgress && p.total) onProgress(Math.round(p.loaded / p.total * 100)); },
-        (e) => {
-          if (errCb) errCb('模型加载失败: ' + (e && (e.message || e.type || String(e))));
-          reject(e);
-        }
+        (e) => reject(e)
       );
     });
   }

@@ -183,8 +183,17 @@ object VoiceController {
     }
 
     fun destroy() {
-        try { engine?.stop() } catch (_: Throwable) {}
+        // 2026-12-09：挂断时彻底释放（stop + close 关线程池）。
+        // 关键：close()/stop() 内部会 join 采集线程、等 work 队列，绝不能在 main 线程同步跑，
+        // 否则点挂断瞬间 ANR。引擎已置 null 立即让 UI 看到「已停」，真正的释放丢后台。
+        val old = engine
         engine = null
+        val c = lastCtx
+        if (old == null) return
+        Thread {
+            try { old.close() } catch (_: Throwable) {}
+            c?.let { Diag.step(it, "voice.destroy 已释放引擎（stop+close）") }
+        }.start()
     }
 
     private fun notifyState() {

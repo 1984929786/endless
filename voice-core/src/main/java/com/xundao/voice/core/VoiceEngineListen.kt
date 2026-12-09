@@ -175,8 +175,12 @@ class VoiceEngineListen(
 
     override fun stop() {
         stopped = true
-        mic?.stop()
+        // 2026-12-09：先关麦克风（含采集线程 join），再置 mic=null。
+        // 否则 AudioCapture.stop() 超时时采集回调可能仍持旧引用继续跑 onAudio，
+        // 与下面 work 线程的 asr/vad release 撞车 → native use-after-free → 进程消失。
+        val m = mic
         mic = null
+        try { m?.stop() } catch (_: Throwable) {}
         // 2026-12-07 修（道友实测：停止后再开始，状态卡 LISTENING 但收不到音）：
         // 原来释放包在 work.execute 里异步跑，紧接着调 start() 时 asr 还是旧值→
         // start() 的 `if (asr != null) return` 提前返回，然后异步任务又把 asr 置 null，
@@ -196,6 +200,12 @@ class VoiceEngineListen(
         }
         // 排队后同步等它完成（work 是单线程，submit 一个空任务即可等到前面全部完成）
         try { work.submit {}.get(5, java.util.concurrent.TimeUnit.SECONDS) } catch (_: Throwable) {}
+    }
+
+    /** 2026-12-09：彻底销毁——停掉工作线程池，否则每次 destroy 只置 null 会泄漏线程/句柄。 */
+    fun close() {
+        try { stop() } catch (_: Throwable) {}
+        try { work.shutdownNow() } catch (_: Throwable) {}
     }
 
     override fun listen() {
