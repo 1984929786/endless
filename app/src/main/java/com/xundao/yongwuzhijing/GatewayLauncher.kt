@@ -193,38 +193,26 @@ class GatewayLauncher private constructor(private val ctx: Context) {
      *   找到含 writeWorkspaceSetupState 的 dist 文件 → 幂等替换 → 失败只记日志不阻断启动。
      */
     private fun patchWorkspaceStateRetry() {
-        val MARK = "OPENCLAW_ANDROID_WSSTATE_RETRY"
-        val OLD = "\tconst tmpPath = `\${statePath}.tmp-\${process.pid}-\${Date.now().toString(36)}`;\n" +
-                "\ttry {\n" +
-                "\t\tawait fs.writeFile(tmpPath, payload, { encoding: \"utf-8\" });\n" +
-                "\t\tawait fs.rename(tmpPath, statePath);\n" +
-                "\t} catch (err) {\n" +
-                "\t\tawait fs.unlink(tmpPath).catch(() => {});\n" +
-                "\t\tthrow err;\n" +
-                "\t}"
-        val NEW = "\t// " + MARK + ": 唯一后缀 + 重试\u3002并发写同一 state 时 tmp 可能被抢/被 unlink\uff0c\n" +
-                "\t// 原子 rename 就会 ENOENT 并把整个 chat completion 打断\u3002\n" +
-                "\tlet lastErr;\n" +
-                "\tfor (let attempt = 1; attempt <= 8; attempt++) {\n" +
-                "\t\tconst tmpPath = `${statePath}.tmp-${process.pid}-${Date.now().toString(36)}-${attempt}-${Math.random().toString(36).slice(2, 8)}`;\n" +
-                "\t\ttry {\n" +
-                "\t\t\tawait fs.writeFile(tmpPath, payload, { encoding: \"utf-8\" });\n" +
-                "\t\t\tawait fs.rename(tmpPath, statePath);\n" +
-                "\t\t\tlastErr = void 0;\n" +
-                "\t\t\tbreak;\n" +
-                "\t\t} catch (err) {\n" +
-                "\t\t\tlastErr = err;\n" +
-                "\t\t\tawait fs.unlink(tmpPath).catch(() => {});\n" +
-                "\t\t\tif (err && err.code === \"ENOENT\") {\n" +
-                "\t\t\t\ttry {\n" +
-                "\t\t\t\t\tconst cur = await fs.readFile(statePath, \"utf-8\");\n" +
-                "\t\t\t\t\tif (cur === payload) { lastErr = void 0; break; }\n" +
-                "\t\t\t\t} catch {}\n" +
-                "\t\t\t}\n" +
-                "\t\t\tawait new Promise((r) => setTimeout(r, 20 * attempt + Math.random() * 30));\n" +
-                "\t\t}\n" +
-                "\t}\n" +
-                "\tif (lastErr) throw lastErr;"
+        // 2026-12-09 s31 血债：以前把 JS 代码直接拼在 Kotlin 字符串里，
+        // `${statePath}` 被 Kotlin 当模板插值 → CI 报 Unresolved reference: statePath。
+        // 本地 check_kt.js 完全没拦住（文本层分不出「Kotlin 插值」和「JS 字面量」）。
+        // 修法：补丁的两段文本放到 assets/wsstate_retry.js（当数据读），Kotlin 零转义。
+        val patch = try {
+            val raw = ctx.assets.open("wsstate_retry.js").bufferedReader().use { it.readText() }
+            // assets 里是 CommonJS 模块，用极简解析取两个字符串（不引 JS 引擎）
+            val mark = extractJsString(raw, "MARK")
+            val oldS = extractJsString(raw, "OLD")
+            val newS = extractJsString(raw, "NEW")
+            if (mark.isNullOrEmpty() || oldS.isNullOrEmpty() || newS.isNullOrEmpty()) {
+                Boot.trace(ctx, "workspace-state 补丁读取失败（字段缺失）")
+                return
+            }
+            Triple(mark, oldS, newS)
+        } catch (t: Throwable) {
+            Boot.trace(ctx, "workspace-state 补丁读取异常: " + (t.message ?: t.javaClass.simpleName))
+            return
+        }
+        val (MARK, OLD, NEW) = patch
         try {
             val dists = ocDir.listFiles { f -> f.isFile && f.name.startsWith("workspace-") && f.name.endsWith(".js") } ?: return
             var done = false
@@ -240,6 +228,78 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         } catch (t: Throwable) {
             Boot.trace(ctx, "workspace-state 补丁异常: " + (t.message ?: t.javaClass.simpleName))
         }
+    }
+
+    /**
+     * 从 assets/wsstate_retry.js 里取一个字符串常量值。
+     * 只支持本文件用到的两类写法：单行 \`'...'\` 和 \`[ '...', '...' ].join('\n')\`。
+     * 用逐字扫描而不是正则，避免 JS 转义和 Kotlin 转义叠在一起又出新坑。
+     */
+    private fun extractJsString(src: String, key: String): String? {
+        val k = Regex("\\b" + key + "\\s*:\\s*")
+        val m = k.find(src) ?: return null
+        var i = m.range.last + 1
+        // 跳过空白
+        while (i < src.length && src[i].isWhitespace()) i++
+        if (i >= src.length) return null
+        // 形式 A：单引号字符串字面量 '	const ...'
+        if (src[i] == '\'') {
+            val sb = StringBuilder()
+            i++
+            while (i < src.length && src[i] != '\'') {
+                val c = src[i]
+                if (c == '\\' && i + 1 < src.length) {
+                    val e = src[i + 1]
+                    when (e) {
+                        'n' -> sb.append('\n')
+                        't' -> sb.append('\t')
+                        'r' -> sb.append('\r')
+                        '\\' -> sb.append('\\')
+                        '\'' -> sb.append('\'')
+                        '"' -> sb.append('"')
+                        else -> { sb.append('\\'); sb.append(e) }
+                    }
+                    i += 2; continue
+                }
+                sb.append(c); i++
+            }
+            return sb.toString()
+        }
+        // 形式 B：[ '...', '...' ].join('\n')
+        if (src[i] == '[') {
+            val end = src.indexOf("]", i)
+            if (end < 0) return null
+            val body = src.substring(i + 1, end)
+            val parts = ArrayList<String>()
+            var j = 0
+            while (j < body.length) {
+                if (body[j] == '\'') {
+                    val sb = StringBuilder()
+                    j++
+                    while (j < body.length && body[j] != '\'') {
+                        val c = body[j]
+                        if (c == '\\' && j + 1 < body.length) {
+                            val e = body[j + 1]
+                            when (e) {
+                                'n' -> sb.append('\n')
+                                't' -> sb.append('\t')
+                                'r' -> sb.append('\r')
+                                '\\' -> sb.append('\\')
+                                '\'' -> sb.append('\'')
+                                '"' -> sb.append('"')
+                                else -> { sb.append('\\'); sb.append(e) }
+                            }
+                            j += 2; continue
+                        }
+                        sb.append(c); j++
+                    }
+                    parts.add(sb.toString())
+                    j++
+                } else j++
+            }
+            return parts.joinToString("\n")
+        }
+        return null
     }
 
     /** 校验打包进去的运行时是否齐全（CI 少打包一个文件就当场说，别等用户装完白屏） */
