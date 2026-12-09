@@ -172,6 +172,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
                 // openclaw 在 assets 里是单个 oc.zip（展开进 assets 会让 APK 条目超过 65535 上限），
                 // 首次启动/版本变更时解压到 files/oc；解压失败直接抛，由 catch 落 lastErr。
                 unzipAsset("oc.zip", ocDir)
+                patchWorkspaceStateRetry()
                 marker.writeText(ver)
                 installed = true
                 Boot.trace(ctx, "运行时安装完成 node=" + nodeFile.length() + " oc=" + ocDir.list()?.size)
@@ -182,6 +183,62 @@ class GatewayLauncher private constructor(private val ctx: Context) {
                 CrashCatcher.stage("运行时安装失败", t)
                 return false
             }
+        }
+    }
+
+    /**
+     * 2026-12-09：给自带 runtime 的 writeWorkspaceSetupState 打「重试 + 唯一 tmp 名」补丁。
+     * 病灶见 ensureWorkspaceState 注释：并发写 state 时 rename ENOENT 会把整条回复打断。
+     * App 内置的 runtime 不归我管（从上游 dist 打包），所以只能启动时补：
+     *   找到含 writeWorkspaceSetupState 的 dist 文件 → 幂等替换 → 失败只记日志不阻断启动。
+     */
+    private fun patchWorkspaceStateRetry() {
+        val MARK = "OPENCLAW_ANDROID_WSSTATE_RETRY"
+        val OLD = "\tconst tmpPath = `\${statePath}.tmp-\${process.pid}-\${Date.now().toString(36)}`;\n" +
+                "\ttry {\n" +
+                "\t\tawait fs.writeFile(tmpPath, payload, { encoding: \"utf-8\" });\n" +
+                "\t\tawait fs.rename(tmpPath, statePath);\n" +
+                "\t} catch (err) {\n" +
+                "\t\tawait fs.unlink(tmpPath).catch(() => {});\n" +
+                "\t\tthrow err;\n" +
+                "\t}"
+        val NEW = "\t// " + MARK + ": 唯一后缀 + 重试\u3002并发写同一 state 时 tmp 可能被抢/被 unlink\uff0c\n" +
+                "\t// 原子 rename 就会 ENOENT 并把整个 chat completion 打断\u3002\n" +
+                "\tlet lastErr;\n" +
+                "\tfor (let attempt = 1; attempt <= 8; attempt++) {\n" +
+                "\t\tconst tmpPath = `${statePath}.tmp-${process.pid}-${Date.now().toString(36)}-${attempt}-${Math.random().toString(36).slice(2, 8)}`;\n" +
+                "\t\ttry {\n" +
+                "\t\t\tawait fs.writeFile(tmpPath, payload, { encoding: \"utf-8\" });\n" +
+                "\t\t\tawait fs.rename(tmpPath, statePath);\n" +
+                "\t\t\tlastErr = void 0;\n" +
+                "\t\t\tbreak;\n" +
+                "\t\t} catch (err) {\n" +
+                "\t\t\tlastErr = err;\n" +
+                "\t\t\tawait fs.unlink(tmpPath).catch(() => {});\n" +
+                "\t\t\tif (err && err.code === \"ENOENT\") {\n" +
+                "\t\t\t\ttry {\n" +
+                "\t\t\t\t\tconst cur = await fs.readFile(statePath, \"utf-8\");\n" +
+                "\t\t\t\t\tif (cur === payload) { lastErr = void 0; break; }\n" +
+                "\t\t\t\t} catch {}\n" +
+                "\t\t\t}\n" +
+                "\t\t\tawait new Promise((r) => setTimeout(r, 20 * attempt + Math.random() * 30));\n" +
+                "\t\t}\n" +
+                "\t}\n" +
+                "\tif (lastErr) throw lastErr;"
+        try {
+            val dists = ocDir.listFiles { f -> f.isFile && f.name.startsWith("workspace-") && f.name.endsWith(".js") } ?: return
+            var done = false
+            for (f in dists) {
+                val src = try { f.readText() } catch (_: Throwable) { continue }
+                if (src.contains(MARK)) { done = true; continue }
+                if (!src.contains(OLD)) continue
+                f.writeText(src.replace(OLD, NEW))
+                Boot.trace(ctx, "runtime 已补 workspace-state 重试: " + f.name)
+                done = true
+            }
+            if (!done) Boot.trace(ctx, "workspace-state 补丁未命中（上游可能已改，无伤）")
+        } catch (t: Throwable) {
+            Boot.trace(ctx, "workspace-state 补丁异常: " + (t.message ?: t.javaClass.simpleName))
         }
     }
 
@@ -701,7 +758,69 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         val idChanged = writeIdentityCard()
         val apChanged = writeExecApprovals()
         seedLessons()
+        ensureWorkspaceState()
         return before != after || idChanged || apChanged
+    }
+
+    /**
+     * 2026-12-09：修「每个回复都可能报 ENOENT workspace-state.json」的网关级闪坑。
+     *
+     * 现场（道友截图，19:12）：
+     *   ENOENT: rename '.../.openclaw/workspace-state.json.tmp-5257-mxg13g80'
+     *                  -> '.../.openclaw/workspace-state.json'
+     *
+     * 根因（读了 runtime 的 dist/workspace-R-NeOkBt.js）：
+     *   writeWorkspaceSetupState 用 `writeFile(tmp)` + `rename(tmp, final)` 原子写，
+     *   **无锁、无重试**，tmp 名是 `${pid}-${Date.now36}`。
+     *   而 ensureAgentWorkspace（每次 reply 都调）只要 state 有变就写 →
+     *   并发/快速连发时 tmp 被另一个调用 unlink 掉或撞名 → rename ENOENT →
+     *   异常顺着 chat completion 栈抛出去 → **整条回复被打断**（道友看到的就是这个）。
+     *
+     * 修法（治本、不动 runtime）：
+     *   网关的三个 markState 分支全部要求 `!state.xxx` 才写。只要 state 文件里
+     *   已经有 bootstrapSeededAt + setupCompletedAt，stateDirty 恒为 false，**一次都不会写**。
+     *   所以这里替网关把 state 文件预先写全，从此不再走那条竞态路径。
+     *
+     * 铁律遵守：只增不覆盖。已存在的字段一律保留；文件坏了才重建。
+     */
+    private fun ensureWorkspaceState() {
+        try {
+            val dir = File(File(root, "workspace"), ".openclaw")
+            val f = File(dir, "workspace-state.json")
+            val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
+                timeZone = java.util.TimeZone.getTimeZone("UTC")
+            }.format(java.util.Date())
+            var obj: JSONObject? = null
+            if (f.exists()) {
+                obj = try { JSONObject(f.readText()) } catch (_: Throwable) { null }
+            }
+            if (obj == null) obj = JSONObject()
+            var changed = false
+            if (obj.optString("bootstrapSeededAt").isEmpty()) { obj.put("bootstrapSeededAt", now); changed = true }
+            if (obj.optString("setupCompletedAt").isEmpty()) { obj.put("setupCompletedAt", now); changed = true }
+            if (!obj.has("version")) { obj.put("version", 1); changed = true }
+            if (!changed) return
+            dir.mkdirs()
+            // 自己写也用 tmp+rename，但带重试（补 runtime 缺的那一环）
+            val tmp = File(dir, "workspace-state.json.tmp-app-${android.os.Process.myPid()}")
+            var ok = false
+            var lastT: Throwable? = null
+            for (attempt in 1..5) {
+                try {
+                    tmp.writeText(obj.toString(2) + "\n")
+                    if (!tmp.renameTo(f)) throw java.io.IOException("rename failed")
+                    ok = true; break
+                } catch (t: Throwable) {
+                    lastT = t
+                    try { tmp.delete() } catch (_: Throwable) {}
+                    try { Thread.sleep(30L * attempt) } catch (_: Throwable) {}
+                }
+            }
+            if (ok) Boot.trace(ctx, "workspace-state 已补齐（免网关并发写竞态）")
+            else Boot.trace(ctx, "workspace-state 写入失败: " + (lastT?.message ?: "unknown"))
+        } catch (t: Throwable) {
+            Boot.trace(ctx, "ensureWorkspaceState 异常: " + (t.message ?: t.javaClass.simpleName))
+        }
     }
 
     /**
