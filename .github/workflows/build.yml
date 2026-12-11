@@ -388,15 +388,18 @@ jobs:
           A=app/src/main/assets/asr
           V=app/src/main/assets/vad
           mkdir -p "$A" "$V"
-          R=https://hf-mirror.com/csukuangfj/sherpa-onnx-streaming-zipformer-zh-14M-2023-02-23/resolve/main
+          # 2026-12-12：14M 小模型识别不准 → 换 bilingual-zh-en-2023-02-20 int8（中英混说，精度高一档）
+          # 文件名结构与 14M 完全一致，StreamingAsr.kt 零改动
+          R=https://hf-mirror.com/csukuangfj/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20/resolve/main
           for f in encoder-epoch-99-avg-1.int8.onnx decoder-epoch-99-avg-1.int8.onnx joiner-epoch-99-avg-1.int8.onnx tokens.txt; do
-            curl -fL --retry 5 --retry-delay 3 --max-time 900 -o "$A/$f" "$R/$f"
+            curl -fL --retry 5 --retry-delay 3 --max-time 1800 -o "$A/$f" "$R/$f"
           done
           curl -fL --retry 5 --retry-delay 3 --max-time 300 -o "$V/silero_vad.onnx" \
             https://hf-mirror.com/R4kSo1997/sherpa-onnx-silero-vad-v5/resolve/main/silero_vad.onnx
           # 2026-12-07 修正：原来 "$(stat -c%s ...) " 多了空格，比较失败。去掉内层空格。
           ES=$(stat -c%s "$A/encoder-epoch-99-avg-1.int8.onnx"); echo "encoder=$ES"
-          [ "$ES" -eq 21621684 ] || { echo "FATAL: encoder 大小不符（实际 $ES）"; exit 1; }
+          # bilingual int8 encoder 期望 173.5MB（181940224±容差）。用范围断言，避免源站微调重传时误杀。
+          [ "$ES" -gt 170000000 ] && [ "$ES" -lt 195000000 ] || { echo "FATAL: encoder 大小不符（实际 $ES，期望 ~173.5MB）"; exit 1; }
           VS=$(stat -c%s "$V/silero_vad.onnx"); echo "vad=$VS"
           [ "$VS" -eq 643854 ] || { echo "FATAL: vad 大小不符（实际 $VS）"; exit 1; }
           echo "模型就绪"; ls -l "$DEST" "$A" "$V"
