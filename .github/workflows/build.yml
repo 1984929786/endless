@@ -14,6 +14,8 @@ on:
       - 'app/src/main/assets/**'
       - 'app/src/main/res/**'
       - 'app/src/main/AndroidManifest.xml'
+      - 'app/src/main/jniLibs/**'
+      - 'app/src/mnn/**'
       - 'app/build.gradle'
       - 'voice-core/src/**'
       - 'voice-core/build.gradle'
@@ -59,6 +61,18 @@ jobs:
           echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
           yes | "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+
+      # 2026-12-12 s39：本地模型（MNN）引擎需要 NDK 编 C++。
+      # 本来 runner 自带 27.x，但这台 runner 镜像的 27.0.12077973 不一定装全，
+      # 显式装一次（不存在才装，秒级），并把 cmake 也备好。
+      - name: Set up NDK (MNN 引擎需要)
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          if [ ! -d "$SDK/ndk/27.0.12077973" ]; then
+            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;27.0.12077973" > /dev/null
+          fi
+          ls "$SDK/ndk/27.0.12077973" | head -5
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4

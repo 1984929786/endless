@@ -91,13 +91,30 @@ android {
     sourceSets {
         main {
             assets.srcDirs = ['src/main/assets']
+            // 本地模型（MNN）：官方 LlmSession/ModelConfig 等 Java 侧代码 + 我们的 JNI 桥
+            java.srcDirs += ['src/mnn/alt']
         }
     }
-
     lint {
         abortOnError false
         checkReleaseBuilds false
     }
+
+    // ============================================================
+    // 本地模型（MNN LLM）—— s39 加
+    // 只编 arm64-v8a；C++ 引擎源码在 app/src/mnn（vendor 自 alibaba/MNN），
+    // 预编译 libMNN/libMNN_Express/libllm 在 src/main/jniLibs/arm64-v8a。
+    // 这一步只保证 so 能编出来、能 System.loadLibrary("mnnllmapp")。
+    // ============================================================
+    externalNativeBuild {
+        cmake {
+            path 'src/mnn/app_jni/CMakeLists.txt'
+            version '3.22.1'
+        }
+    }
+
+    ndkVersion '27.0.12077973'
+
 }
 
 dependencies {
@@ -115,4 +132,8 @@ dependencies {
     // xcrash（爱奇艺开源，纯 AAR 无 NDK）装 signal handler 抓 native 栈+tombstone，
     // 崩了下次启动能把栈转写进 gateway.log（设置→日志可看），不用再「遒闪退」。
     implementation 'com.iqiyi.xcrash:xcrash-android-lib:3.1.0'
+
+    // 本地模型（MNN）：官方 ModelConfig 用 Gson 读写 config.json。
+    // 这也是唯一新增的第三方依赖（纯 Java，无 native，不会引入 ABI/体积坑）。
+    implementation 'com.google.code.gson:gson:2.10.1'
 }
