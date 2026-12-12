@@ -377,6 +377,21 @@
     editKind = kind;
     C.$('#kindPick').hidden = true;
     C.$('#editForm').hidden = false;
+    // 2026-12-12：第三种「本机运行（内置引擎）」—— 模型跑在 App 内的 MNN 里，不走 HTTP。
+    if (kind === 'mnn') {
+      C.$('#mnnSec').hidden = false;
+      C.$('#scanSec').hidden = true;
+      C.$('#presetSec').hidden = true;
+      C.$('#fId').closest('.sec').hidden = true;
+      C.$('#fModels').closest('.sec').hidden = true;
+      C.$('#btnProbe').closest('.sec').hidden = true;
+      renderMnn();
+      return;
+    }
+    C.$('#mnnSec').hidden = true;
+    C.$('#fId').closest('.sec').hidden = false;
+    C.$('#fModels').closest('.sec').hidden = false;
+    C.$('#btnProbe').closest('.sec').hidden = false;
     var isLocal = kind === 'local';
     C.$('#scanSec').hidden = !isLocal;
     C.$('#presetSec').hidden = isLocal;
@@ -472,6 +487,78 @@
     { id: 'vllm', name: 'vLLM', ports: [8000], path: '/v1' },
     { id: 'localai', name: 'LocalAI', ports: [8080], path: '/v1' }
   ];
+
+  // ---------- 内置引擎（MNN）模型管理 ----------
+  // 状态：下载是后台线程跑的，所以这里用轮询刷新列表。
+  var mnnTimer = null;
+
+  function fmtMB(b) {
+    b = b || 0;
+    if (b >= 1073741824) return (b / 1073741824).toFixed(1) + ' GB';
+    return Math.round(b / 1048576) + ' MB';
+  }
+
+  function renderMnn() {
+    var box = C.$('#mnnList');
+    var r = C.call('brain', 'localList', {});
+    var items = (r && r.items) || [];
+    if (!items.length) { box.innerHTML = '没有可用模型'; return; }
+    var html = '';
+    items.forEach(function (it, i) {
+      var pct = it.bytes > 0 ? Math.min(100, Math.round((it.downloaded || 0) * 100 / it.bytes)) : 0;
+      var state = it.installed ? '<span style="color:#5f5">已下载</span>'
+        : (it.downloaded > 0 ? ('下载中 ' + pct + '%') : ('下载 ' + fmtMB(it.bytes)));
+      html += '<div class="mnnitem" data-i="' + i + '" style="padding:10px 6px;border-bottom:1px solid rgba(255,255,255,.08)">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">' +
+        '<div style="min-width:0"><b>' + C.esc(it.name) + '</b>' +
+        '<div style="opacity:.65;font-size:12px">' + C.esc(it.note || '') + '</div></div>' +
+        '<button class="btn mini" data-act="' + (it.installed ? 'use' : 'dl') + '" data-i="' + i + '">' + state + '</button>' +
+        (it.installed ? '<button class="btn mini" data-act="rm" data-i="' + i + '">删</button>' : '') +
+        '</div>' +
+        (it.downloaded > 0 && !it.installed ? '<div style="height:4px;background:rgba(255,255,255,.1);margin-top:6px;border-radius:2px"><div style="height:4px;width:' + pct + '%;background:#59f;border-radius:2px"></div></div>' : '') +
+        '</div>';
+    });
+    box.innerHTML = html;
+    C.$all('#mnnList button').forEach(function (b) {
+      b.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var it = items[+b.getAttribute('data-i')];
+        var act = b.getAttribute('data-act');
+        if (!it) return;
+        if (act === 'dl') startMnnDownload(it);
+        else if (act === 'use') useMnn(it);
+        else if (act === 'rm') rmMnn(it);
+      });
+    });
+    // 有下载中的就继续轮询
+    var busy = items.some(function (it) { return !it.installed && it.downloaded > 0; });
+    if (busy && !mnnTimer) mnnTimer = setInterval(renderMnn, 3000);
+    if (!busy && mnnTimer) { clearInterval(mnnTimer); mnnTimer = null; }
+  }
+
+  function startMnnDownload(it) {
+    C.toast('开始下载 ' + it.name + '（' + fmtMB(it.bytes) + '）…');
+    C.call('brain', 'localDownload', { id: it.id });
+    setTimeout(renderMnn, 1500);
+  }
+
+  function useMnn(it) {
+    var r = C.call('brain', 'localUse', { id: it.id });
+    if (r && r.applied) {
+      C.toast('已切换到 ' + it.name);
+      back();
+      renderBrain();
+      refreshStatus();
+    } else {
+      C.toast('切换失败：' + ((r && r.err) || 'unknown'));
+    }
+  }
+
+  function rmMnn(it) {
+    if (!confirm('删除 ' + it.name + ' 的模型文件？')) return;
+    C.call('brain', 'localRemove', { id: it.id });
+    setTimeout(renderMnn, 600);
+  }
 
   function scanLocal() {
     var box = C.$('#scanList');
@@ -770,6 +857,7 @@
       B('#btnAddBrain', function () { openEdit(''); });
       // 两选一卡片 + 本机扫描
       B('#pickLocal', function () { setKind('local'); });
+      B('#pickMnn', function () { setKind('mnn'); });
       B('#pickApi', function () { setKind('api'); });
       B('#btnScan', scanLocal);
       B('#btnSave', save);

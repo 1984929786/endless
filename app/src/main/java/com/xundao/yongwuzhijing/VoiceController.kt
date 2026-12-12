@@ -274,6 +274,16 @@ object VoiceController {
      * 真实模型名：从 BrainStore 当前 provider 取，填进 x-openclaw-model 头。
      */
     private fun buildLlm(app: Context): com.xundao.voice.core.LlmStream {
+        // 2026-12-12：本地模型（MNN）优先判定。它不走网关，直接用包内 .so 推理，
+        // 首字延迟从「网关往返 + 云端排队」降到纯本机计算。
+        if (BrainStore.get(app).isLocalActive()) {
+            val mid = BrainStore.get(app).activeModel()
+            if (com.xundao.direct.LocalModelStore.isReady(app, mid)) {
+                Diag.step(app, "语音 LLM：本地模型 $mid")
+                return com.xundao.direct.LocalLlmStream(app, mid)
+            }
+            Diag.step(app, "本地模型 $mid 未就绪，回退网关")
+        }
         val gw = GatewayLauncher.get(app)
         val port = gw.port()
         val token = gw.token()

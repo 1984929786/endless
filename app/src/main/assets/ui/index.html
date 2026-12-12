@@ -149,6 +149,10 @@
           <div class="h"><b>本机 / 局域网模型</b><span class="tag">免费</span></div>
           <div class="hint">扫描手机或同一 Wi-Fi 下跑着的推理服务<br>Ollama · llama.cpp · LM Studio · vLLM</div>
         </div>
+        <div class="sec kindcard" id="pickMnn" data-kind="mnn">
+          <div class="h"><b>本机运行（内置引擎）</b><span class="tag">离线</span></div>
+          <div class="hint">不用装任何服务，模型直接跑在 App 里<br>下载后断网也能用</div>
+        </div>
         <div class="sec kindcard" id="pickApi" data-kind="api">
           <div class="h"><b>API 服务商</b><span class="tag">云端</span></div>
           <div class="hint">填服务商地址和 Key，按量计费<br>DeepSeek · 阶跃 · OpenAI · Claude</div>
@@ -157,6 +161,10 @@
 
       <!-- 选完之后才显示的表单 -->
       <div id="editForm" hidden>
+      <div class="sec" id="mnnSec" hidden>
+        <div class="h"><b>内置模型</b><span class="tag">下载后离线可用</span></div>
+        <div id="mnnList" class="hint">加载中…</div>
+      </div>
       <div class="sec" id="scanSec" hidden>
         <div class="h"><b>本机扫描</b><button class="btn mini" id="btnScan">扫描</button></div>
         <div id="scanList" class="hint">点「扫描」查找本机与局域网的推理服务</div>

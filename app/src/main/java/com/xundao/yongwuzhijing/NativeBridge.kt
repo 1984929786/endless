@@ -266,6 +266,60 @@ class NativeBridge(private val context: Context) {
         "probe" -> ok(store.probe(a.optString("id"), a.optString("model")))
         "models" -> ok(store.fetchModels(a.optString("id")))
         "importEnv" -> ok(JSONObject().put("providers", store.importEnv()))
+
+        // ---------------- 本地模型（MNN，内置引擎） ----------------
+        // 2026-12-12：不靠外部推理服务，模型文件下到 files/llm/<id>/，用包内 libmnnllmapp.so 推理。
+        "localList" -> {
+            val arr = JSONArray()
+            for (e in com.xundao.direct.LocalModelStore.CATALOG) {
+                arr.put(JSONObject()
+                    .put("id", e.id)
+                    .put("name", e.name)
+                    .put("note", e.note)
+                    .put("bytes", e.bytes)
+                    .put("installed", com.xundao.direct.LocalModelStore.isReady(c, e.id))
+                    .put("downloaded", com.xundao.direct.LocalModelStore.installedBytes(c, e.id)))
+            }
+            ok(JSONObject().put("items", arr))
+        }
+        "localDownload" -> {
+            val id = a.optString("id")
+            if (id.isBlank()) err("缺少模型 id") else {
+                if (com.xundao.direct.LocalModelStore.isReady(c, id)) {
+                    ok(JSONObject().put("ready", true).put("msg", "已下载"))
+                } else {
+                    // 同步下载会卡住 WebView 调用；丢后台线程，前端轮询 localList 看进度
+                    Thread({
+                        val e = com.xundao.direct.LocalModelStore.CATALOG.firstOrNull { it.id == id }
+                        val r = com.xundao.direct.LocalModelStore.download(c, id, e) { done, total, file ->
+                            Diag.step(c, "本地模型下载 $file $done/$total")
+                        }
+                        Diag.step(c, "本地模型下载结束 id=$id ok=$r")
+                    }, "local-dl").start()
+                    ok(JSONObject().put("started", true))
+                }
+            }
+        }
+        "localRemove" -> ok(JSONObject().put("ok", com.xundao.direct.LocalModelStore.remove(c, a.optString("id"))))
+        "localUse" -> {
+            // 把本地模型注册成一个 provider（baseUrl 用 local://，判定用 id 前缀），并切过去。
+            val id = a.optString("id")
+            if (id.isBlank()) err("缺少模型 id") else if (!com.xundao.direct.LocalModelStore.isReady(c, id)) {
+                err("模型还没下载完")
+            } else {
+                val pid = "mnn-local"
+                val prov = JSONObject()
+                    .put("id", pid)
+                    .put("name", "本地模型（MNN）")
+                    .put("baseUrl", "local://mnn")
+                    .put("api", "local-mnn")
+                    .put("key", "")
+                    .put("models", JSONArray().put(JSONObject().put("id", id).put("name", id)))
+                store.addProvider(prov)
+                val applied = store.applyLocal(id)
+                ok(JSONObject().put("applied", applied).put("provider", pid).put("model", id))
+            }
+        }
         else -> err("未知 brain 动作")
     }
 

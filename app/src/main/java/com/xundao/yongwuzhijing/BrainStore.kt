@@ -317,6 +317,25 @@ class BrainStore(private val ctx: Context) {
 
     // ---------------- 应用（写网关配置 + 重启） ----------------
 
+    /**
+     * 切到本地模型（MNN 引擎，进程内推理，不经过网关）。
+     *
+     * 为什么单独一个方法而不复用 apply()：apply 会把 provider 写进 openclaw.json 让网关去连，
+     * 本地模型根本没有 HTTP 端点，写进去只会让网关报连接失败。这里只落 brain.json 的
+     * active/activeModel，VoiceController 看到 provider id == "mnn-local" 就走 LocalLlmStream。
+     */
+    fun applyLocal(modelId: String): Boolean {
+        val o = load()
+        o.put("active", "mnn-local")
+        o.put("activeModel", modelId)
+        save(o)
+        Boot.trace(ctx, "脑已切换到本地模型: " + modelId)
+        return true
+    }
+
+    /** 当前是否本地模型（voice 侧据此决定用 LocalLlmStream 还是网关流）。 */
+    fun isLocalActive(): Boolean = activeId() == "mnn-local"
+
     fun apply(id: String, model: String): Boolean {
         val o = load()
         val arr = o.getJSONArray("providers")
