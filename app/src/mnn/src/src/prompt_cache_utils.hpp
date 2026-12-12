@@ -14,7 +14,10 @@ namespace Transformer {
 inline const Net* loadVerifiedNet(const std::string& modelPath, std::vector<uint8_t>& modelBuffer,
                                   const uint8_t* data = nullptr, uint64_t size = 0) {
     using flatbuffers::soffset_t;
-    if (!data && FileLoader::isFileRegion(modelPath)) {
+    // [xundao] FileLoader::isFileRegion 是 MNN 3.7 才有的 API，3.6.2 预编译 .so 无此符号。
+    // 3.6.2 语义下不存在「文件区段 locator」这种路径，区段判断总是 false，走后面的整文件分支即可。
+    const bool isRegion = false;
+    if (!data && isRegion) {
         if (size == 0 || size >= FLATBUFFERS_MAX_BUFFER_SIZE) {
             return nullptr;
         }
