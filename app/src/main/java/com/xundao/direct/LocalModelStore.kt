@@ -215,11 +215,15 @@ class LocalLlmStream(
     ): CancelHandle {
         cancelled.set(false)
         val t = Thread {
+            // 2026-12-12 CI：原本在 Thread{} 里直接 `return` → "'return' is not allowed here"
+            // （Thread 的 lambda 不是 inline，不能 non-local return）。改成带标签的 run 块。
+            // 另外 session() 返回可空，val 局部变量在判空后才能 smart cast。
+            run job@{
             try {
                 val s = LocalModelStore.session(ctx, modelId)
                 if (s == null) {
                     onError(IllegalStateException("本地模型未就绪：请先在「添加模型 → 本机运行」里下载"))
-                    return
+                    return@job
                 }
                 s.setMaxNewTokens(512)
                 s.setSystemPrompt(VOICE_SYSTEM_PROMPT)
@@ -238,6 +242,7 @@ class LocalLlmStream(
                 if (cancelled.get()) onError(Throwable("cancelled")) else onDone()
             } catch (t2: Throwable) {
                 if (cancelled.get()) onError(Throwable("cancelled")) else onError(t2)
+            }
             }
         }
         t.name = "local-llm"
