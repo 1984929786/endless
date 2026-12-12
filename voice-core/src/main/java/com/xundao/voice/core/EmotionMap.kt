@@ -4,16 +4,15 @@ package com.xundao.voice.core
  * 情绪 → 语音参数映射（2026-12-12 道友：要带感情的语音）。
  *
  * 为什么单独一个类：情绪判断和引擎实现必须解耦。引擎只认 speakerId/speed，
- * 「开心该用哪个说话人、说快多少」是产品策略，会随听感反复调，不该混进 native 封装。
- * 调参只改这一处，引擎和 UI 都不用动。
+ * 「开心说多快、要不要停顿」是产品策略，会随听感反复调，不该混进 native 封装。
  *
  * 现状与边界（如实说）：
- *  - 离线 vits 本身是逐字合成，感情靠三件事模拟：**音色（speaker）、语速、停顿**。
- *  - 这三样能做出「有起伏的说话」而不是「平铺直叙」，但做不到真人那种笑出来、叹气。
- *  - 真要做明显情绪，需要带 emotion 标注的模型（如 Expresso），体积/内存更大，留给下一步。
- *
- * 说话人数量取决于模型（`sherpa-onnx-vits-zh-ll` 有 6 个）。0..n-1 之外一律回落 0，
- * 所以换模型（比如单说话人）不会崩，最多听不出音色差异。
+ *  - 离线 vits 是逐字合成，感情只能靠**三个物理量**模拟：语速、句内停顿、响度。
+ *  - 2026-12-12 s33 实测结论：**音色不随情绪变**。换 speaker 会让一段话像换了个人
+ *    （道友原话「一句话有男声也有女声」），所以 speaker 只由 UI 选，情绪只动韵律。
+ *  - 这三样能做出「有起伏的说话」，但做不到真人那种笑出来、叹气。
+ *  - 要做真情绪（哭腔/笑意）得上 EmotiVoice 那类模型（VITS 声学模型 + HiFTNet 声码器 +
+ *    BERT 风格编码，约 500MB、要自写推理），体积与工程量另算。
  */
 enum class Emotion(val key: String, val label: String) {
     NEUTRAL("neutral", "平常"),
@@ -28,28 +27,34 @@ enum class Emotion(val key: String, val label: String) {
     }
 }
 
-/** 一次合成用的语音参数。 */
+/**
+ * 一次合成用的语音参数。四个字段全是「不改音色就能听出情绪」的物理量：
+ *  - speed：快慢（开心快、低落慢）
+ *  - leadMs：句前留一拍（惊讶、不满前吸口气）
+ *  - tailMs：句尾拖长（温柔、低落收得慢）
+ *  - gain：响度（不满、惊讶重一点，低落轻一点）
+ * speaker = -1 表示「跟随 UI 设置」，情绪不参与音色选择。
+ */
 data class VoiceParams(
-    val speaker: Int,
-    val speed: Float,
-    /** 句间停顿毫秒（给标点用，目前由 VoiceEngineListen 断句控制，这里预留） */
-    val pauseMs: Int = 0,
+    val speaker: Int = -1,
+    val speed: Float = 1.0f,
+    val leadMs: Int = 0,
+    val tailMs: Int = 0,
+    val gain: Float = 1.0f,
 )
 
 object EmotionMap {
     /**
-     * 情绪 → 参数。说话人分配按「听感差异大」原则：
-     * 平常/温柔用低声线（0），开心用偏高（2），不满用重一点的（4），低落用最缓的（5）。
-     * 这些 id 是按 6 说话人模型给的**默认猜测**，必须在真机上听一遍再定
-     * （离线模型各说话人的性别/年龄分布不文档化，只能听）。
+     * 情绪 → 参数。幅度原则：宁可小，不能假。
+     * 语速 ±16% 以内、停顿一两百毫秒是真人情绪表达的量级；再大就成了播音腔。
      */
     private val MAP: Map<Emotion, VoiceParams> = mapOf(
-        Emotion.NEUTRAL to VoiceParams(0, 1.0f),
-        Emotion.HAPPY to VoiceParams(2, 1.12f),
-        Emotion.SAD to VoiceParams(5, 0.90f),
-        Emotion.ANGRY to VoiceParams(4, 1.06f),
-        Emotion.SURPRISED to VoiceParams(3, 1.16f),
-        Emotion.GENTLE to VoiceParams(1, 0.94f),
+        Emotion.NEUTRAL to VoiceParams(speed = 1.00f, gain = 1.00f),
+        Emotion.HAPPY to VoiceParams(speed = 1.14f, gain = 1.04f),
+        Emotion.SAD to VoiceParams(speed = 0.86f, leadMs = 120, tailMs = 220, gain = 0.92f),
+        Emotion.ANGRY to VoiceParams(speed = 1.08f, leadMs = 100, gain = 1.10f),
+        Emotion.SURPRISED to VoiceParams(speed = 1.16f, leadMs = 220, gain = 1.06f),
+        Emotion.GENTLE to VoiceParams(speed = 0.92f, leadMs = 80, tailMs = 260, gain = 0.95f),
     )
 
     fun params(e: Emotion): VoiceParams = MAP[e] ?: MAP.getValue(Emotion.NEUTRAL)
@@ -57,7 +62,6 @@ object EmotionMap {
     /**
      * 从一句回复里猜情绪。这是**兜底**：主路径是让 LLM 在句首吐 `[emotion:happy]` 标记
      * （见 GatewayLlmStream 的 VOICE_SYSTEM_PROMPT），解析得到就最准。
-     * 拿不到标记时用标点/关键词猜，比永远平铺好吧。
      */
     fun guess(text: String): Emotion {
         val t = text.trim()
@@ -79,6 +83,7 @@ object EmotionMap {
     fun stripTag(text: String): Pair<Emotion, String> {
         val m = TAG_RE.find(text) ?: return Emotion.NEUTRAL to text
         val body = text.substring(m.range.last + 1)
+        // 2026-12-12：枚举伴生方法必须写全限定名 —— 在 object 里不写类名直接调用是进不了作用域的。
         return Emotion.of(m.groupValues[1].lowercase()) to body
     }
 }

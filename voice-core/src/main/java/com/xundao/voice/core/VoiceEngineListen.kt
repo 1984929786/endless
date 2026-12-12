@@ -537,10 +537,13 @@ class VoiceEngineListen(
                 if (myTurn != turnSeq.get()) return@execute   // 已被插话，丢弃
                 if (!ttsReady) { ttsReady = tts.init() }
                 if (!ttsReady) return@execute
-                // 音色：锁本轮的 speaker；语速：跟情绪
+                // 音色：锁本轮的 speaker；语速/响度/停顿：跟情绪
                 try { tts.setSpeaker(lockSp) } catch (_: Throwable) {}
                 try { tts.setSpeed(vp.speed) } catch (_: Throwable) {}
-                if (emotion != Emotion.NEUTRAL) log("情绪：${emotion.label}（语速 ${vp.speed}）")
+                try { tts.setVolumeScale(vp.gain) } catch (_: Throwable) {}
+                // 句前/句尾静音：sherpa 引擎专有能力（系统 TTS 的引擎无此项，用接口可选项表示）。
+                (tts as? SherpaTtsEngine)?.setPauses(vp.leadMs, vp.tailMs)
+                if (emotion != Emotion.NEUTRAL) log("情绪：${emotion.label}（语速 ${vp.speed} 停顿 ${vp.leadMs}/${vp.tailMs}ms）")
                 ttsAudible.set(true)
                 try { tts.speak(body) } catch (_: Throwable) {}
                 ttsAudible.set(false)
@@ -559,6 +562,8 @@ class VoiceEngineListen(
     @Volatile private var speakerTurn = -1
     @Volatile private var speakerIdThisTurn = -1
     private fun turnSpeaker(myTurn: Int, want: Int): Int {
+        // want = -1 表示“跟随 UI 设置”→ 直接返回 -1，交给帧擎用 normalizedSpeaker() 解析。
+        if (want < 0) return -1
         if (speakerTurn != myTurn) {
             speakerTurn = myTurn
             speakerIdThisTurn = want

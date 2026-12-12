@@ -39,6 +39,11 @@ class SherpaTtsEngine(
     @Volatile private var speakerId: Int = initialSpeakerId
     @Volatile private var speed: Float = initialSpeed
     @Volatile private var numSpeakers: Int = 0
+    // 2026-12-12 s34：情绪响度倍数（乘在基础增益上），不碰系统音量。
+    @Volatile private var volScale: Float = 1.0f
+    // 句前/句尾补静音毫秒数：合成后拼到样本两端，做“吸气/拖长”效果。
+    @Volatile private var leadMs: Int = 0
+    @Volatile private var tailMs: Int = 0
 
     private var tts: OfflineTts? = null
     private var track: AudioTrack? = null
@@ -182,9 +187,22 @@ class SherpaTtsEngine(
             if (closed) return
             stopFlag = false
             val audio = t.generate(text, normalizedSpeaker(), speed)
-            val samples = audio.samples
+            val rawSamples = audio.samples
+            if (rawSamples == null || rawSamples.isEmpty()) return
+            // 2026-12-12 s34（情绪韵律）：句前/句尾补静音。
+            // 为什么在样本层做而不是 Thread.sleep：sleep 期间 AudioTrack 是停止的，
+            // 下一句会重新触发起播延迟，听感像“卡了一下”；拼进样本里则是一段自然的静默。
+            val sr0 = audio.sampleRate
+            val leadN = (leadMs * sr0 / 1000).coerceAtLeast(0)
+            val tailN = (tailMs * sr0 / 1000).coerceAtLeast(0)
+            val samples = if (leadN + tailN == 0) rawSamples else {
+                val out = FloatArray(leadN + rawSamples.size + tailN)
+                System.arraycopy(rawSamples, 0, out, leadN, rawSamples.size)
+                out
+            }
+            val effGain = gain * volScale
             val sr = audio.sampleRate
-            if (samples == null || samples.isEmpty()) return
+            if (samples.size == 0) return
             if (sr != sampleRate) {
                 sampleRate = sr
                 try { track?.release() } catch (_: Throwable) {}
@@ -223,7 +241,7 @@ class SherpaTtsEngine(
                 i += n
                 val bytes = ByteArray(n * 2)
                 for (k in 0 until n) {
-                    val v = (pcm[k] * gain).coerceIn(-1f, 1f) * 32767f
+                    val v = (pcm[k] * effGain).coerceIn(-1f, 1f) * 32767f
                     val iv = v.toInt()
                     bytes[k * 2] = (iv and 0xFF).toByte()
                     bytes[k * 2 + 1] = ((iv shr 8) and 0xFF).toByte()
@@ -238,6 +256,18 @@ class SherpaTtsEngine(
             android.util.Log.i("SherpaTts", "播完，共 $i/${samples.size} 样本")
             if (stopFlag) throw InterruptedException("tts stopped")
         }
+    }
+
+    override fun setVolumeScale(v: Float) {
+        volScale = v.coerceIn(0.5f, 1.5f)
+    }
+
+    /**
+     * 2026-12-12 s34：设句前/句尾静音（毫秒）。情绪韵律用，语速不变的额外表达手段。
+     */
+    fun setPauses(lead: Int, tail: Int) {
+        leadMs = lead.coerceIn(0, 800)
+        tailMs = tail.coerceIn(0, 800)
     }
 
     override fun stop() {

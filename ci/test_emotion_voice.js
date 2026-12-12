@@ -107,5 +107,21 @@ for (const f of ['SherpaTtsEngine.kt', 'TtsEngine.kt', 'SystemTtsEngine.kt']) {
   else if (/releaseAssets\(app, ASSET_TTS, "model\.onnx"\)/.test(vc)) fail('TTS 哨兵又改回 model.onnx（旧机器会重拷/误判）'); else ok('TTS 哨兵对齐新模型名');
 }
 
+
+// 7) 2026-12-12 s34：情绪韵律四要素（语速/句前/句尾/响度），且不允许情绪改音色。
+{
+  const emo = read('EmotionMap.kt');
+  if (!/leadMs/.test(emo) || !/tailMs/.test(emo) || !/gain/.test(emo)) fail('EmotionMap 缺 leadMs/tailMs/gain 韵律参数'); else ok('韵律四要素齐');
+  if (/VoiceParams\(\s*[0-9]/.test(emo)) fail('情绪又在指定 speaker 编号（会换人）'); else ok('情绪不指定 speaker');
+  const eng = read('SherpaTtsEngine.kt');
+  if (!/setVolumeScale/.test(eng)) fail('SherpaTtsEngine 未重写 setVolumeScale'); else ok('引擎支持响度');
+  if (!/fun setPauses/.test(eng)) fail('SherpaTtsEngine 缺 setPauses'); else ok('引擎支持句前后停顿');
+  if (!/effGain/.test(eng)) fail('增益没用上 effGain（情绪响度失效）'); else ok('增益乘上情绪倍数');
+  const live = read('VoiceEngineListen.kt');
+  if (!/setPauses\(vp\.leadMs, vp\.tailMs\)/.test(live)) fail('播放时没应用停顿参数'); else ok('停顿参数已接入播放');
+  if (!/setVolumeScale\(vp\.gain\)/.test(live)) fail('播放时没应用响度参数'); else ok('响度参数已接入播放');
+  if (!/if \(want < 0\) return -1/.test(live)) fail('turnSpeaker 未处理 -1（跟随UI）'); else ok('turnSpeaker 支持跟随UI');
+}
+
 console.log(bad ? `FAIL 共 ${bad} 项` : 'PASS 情绪语音链路完整');
 process.exit(bad ? 1 : 0);

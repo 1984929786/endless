@@ -45,4 +45,10 @@ interface TtsEngine {
 
     /** 当前说话人 id（-1 = 模型默认）。UI 显示/保存音色时用。 */
     fun currentSpeaker(): Int = -1
+
+    /**
+     * 可选：设置句子的整体音量倍数（1.0 = 不变）。
+     * 情绪用：不满/惊讶重一点，低落轻一点。实现内部自乘基础增益，不碰系统音量。
+     */
+    fun setVolumeScale(v: Float) {}
 }
