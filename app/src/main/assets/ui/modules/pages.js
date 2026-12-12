@@ -382,16 +382,17 @@
       C.$('#mnnSec').hidden = false;
       C.$('#scanSec').hidden = true;
       C.$('#presetSec').hidden = true;
-      C.$('#fId').closest('.sec').hidden = true;
-      C.$('#fModels').closest('.sec').hidden = true;
-      C.$('#btnProbe').closest('.sec').hidden = true;
+      // 包住输入框的 sec 区块：假 DOM 里没有 closest，用预置 id 直接取
+      C.$('#secBasic').hidden = true;
+      C.$('#secModels').hidden = true;
+      C.$('#secProbe').hidden = true;
       renderMnn();
       return;
     }
     C.$('#mnnSec').hidden = true;
-    C.$('#fId').closest('.sec').hidden = false;
-    C.$('#fModels').closest('.sec').hidden = false;
-    C.$('#btnProbe').closest('.sec').hidden = false;
+    C.$('#secBasic').hidden = false;
+    C.$('#secModels').hidden = false;
+    C.$('#secProbe').hidden = false;
     var isLocal = kind === 'local';
     C.$('#scanSec').hidden = !isLocal;
     C.$('#presetSec').hidden = isLocal;

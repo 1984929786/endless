@@ -173,7 +173,7 @@
         <div class="h"><b>预置</b><span class="tag">点一下自动填</span></div>
         <div class="preset-grid" id="presets"></div>
       </div>
-      <div class="sec">
+      <div class="sec" id="secBasic">
         <div class="row"><label>标识（小写英文）</label><input id="fId" placeholder="ollama" autocapitalize="off" autocomplete="off"></div>
         <div class="row"><label>显示名</label><input id="fName" placeholder="本地 Ollama"></div>
         <div class="row"><label>接口地址（OpenAI 兼容 /v1）</label><input id="fBase" placeholder="http://127.0.0.1:11434/v1" autocapitalize="off"></div>
@@ -185,14 +185,14 @@
           <div class="hint" id="keyHint"></div>
         </div>
       </div>
-      <div class="sec">
+      <div class="sec" id="secModels">
         <div class="h"><b>模型</b><button class="btn mini" id="btnFetch">从服务拉取</button></div>
         <div class="row"><label>模型名（逗号分隔，第一个为默认）</label>
           <textarea id="fModels" rows="2" placeholder="qwen3:8b, llama3.3:70b" autocapitalize="off"></textarea>
           <div class="hint" id="fetchHint"></div>
         </div>
       </div>
-      <div class="sec">
+      <div class="sec" id="secProbe">
         <div class="h"><b>测试</b><button class="btn mini ok" id="btnProbe">试连通</button></div>
         <div class="logbox" id="probeOut" style="max-height:160px;white-space:pre-wrap;word-break:break-all">未测试</div>
       </div>
