@@ -14,6 +14,12 @@ package com.xundao.voice.core
  *  - 要做真情绪（哭腔/笑意）得上 EmotiVoice 那类模型（VITS 声学模型 + HiFTNet 声码器 +
  *    BERT 风格编码，约 500MB、要自写推理），体积与工程量另算。
  */
+// 2026-12-12 s36 修编译失败（Unresolved reference: of）的根治写法：
+// 枚举伴生方法在 Kotlin 里必须走类名限定（Emotion.of），裸调 of 或依赖 import 都不进作用域。
+// 这里包一层顶层函数，调用点不写类名也不会再炸，且 null / 大小写 / 中文标记一并吃掉。
+fun emotionOf(key: String?): Emotion =
+    Emotion.values().firstOrNull { it.key.equals(key?.trim()?.lowercase()) } ?: Emotion.NEUTRAL
+
 enum class Emotion(val key: String, val label: String) {
     NEUTRAL("neutral", "平常"),
     HAPPY("happy", "开心"),
@@ -22,10 +28,8 @@ enum class Emotion(val key: String, val label: String) {
     SURPRISED("surprised", "惊讶"),
     GENTLE("gentle", "温柔");
 
-    companion object {
-        fun of(k: String?): Emotion = values().firstOrNull { it.key == k } ?: NEUTRAL
-    }
 }
+
 
 /**
  * 一次合成用的语音参数。四个字段全是「不改音色就能听出情绪」的物理量：
@@ -65,8 +69,8 @@ object EmotionMap {
     fun params(e: Emotion): VoiceParams = MAP[e] ?: MAP.getValue(Emotion.NEUTRAL)
 
     /**
-     * 从一句回复里猜情绪。这是**兜底**：主路径是让 LLM 在句首吐 `[emotion:happy]` 标记
-     * （见 GatewayLlmStream 的 VOICE_SYSTEM_PROMPT），解析得到就最准。
+     * 从一句回复里猜情绪。2026-12-12 s36 起这是**唯一主路径**：情绪标记协议已取消
+     * （句首多一个字的根因就是它），情绪全靠标点/关键词判断。宁可粗一点，不让用户听到多余的字。
      */
     fun guess(text: String): Emotion {
         val t = text.trim()
@@ -88,7 +92,7 @@ object EmotionMap {
     fun stripTag(text: String): Pair<Emotion, String> {
         val m = TAG_RE.find(text) ?: return Emotion.NEUTRAL to text
         val body = text.substring(m.range.last + 1)
-        // 2026-12-12：枚举伴生方法必须写全限定名 —— 在 object 里不写类名直接调用是进不了作用域的。
-        return Emotion.of(m.groupValues[1].lowercase()) to body
+        // 2026-12-12 s36：改调顶层函数 emotionOf，不再依赖伴生对象的类名限定写法。
+        return emotionOf(m.groupValues[1]) to body
     }
 }

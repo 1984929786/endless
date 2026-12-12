@@ -134,5 +134,15 @@ for (const f of ['SherpaTtsEngine.kt', 'TtsEngine.kt', 'SystemTtsEngine.kt']) {
   if (!/EmotionMap\.guess\(body\)/.test(live)) fail('情绪未改为引擎自判 guess()'); else ok('情绪由引擎自判');
 }
 
+// 9) 2026-12-12 s36 编译失败：EmotionMap.stripTag 里裸调 of() → Unresolved reference: of。
+// 根因：枚举伴生方法必须类名限定，任何“省略类名”的写法都不进作用域。
+// 判据改成“能不能编译”的静态等价式：禁止裸 of( / Emotion.of(，只允许顶层 emotionOf(。
+{
+  const emo = read('EmotionMap.kt');
+  if (/[^A-Za-z]of\s*\(/.test(emo.replace(/fun of\(/g, 'fun ofX('))) fail('EmotionMap 里又出现裸调 of()（Unresolved reference 雷）'); else ok('无裸调 of()');
+  if (/Emotion\.of\s*\(/.test(emo)) fail('EmotionMap 里又用 Emotion.of()（伴生限定写法易挂）'); else ok('不用 Emotion.of()');
+  if (!/fun emotionOf\(/.test(emo)) fail('缺顶层 emotionOf 包装函数'); else ok('emotionOf 存在');
+}
+
 console.log(bad ? `FAIL 共 ${bad} 项` : 'PASS 情绪语音链路完整');
 process.exit(bad ? 1 : 0);
