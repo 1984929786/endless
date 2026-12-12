@@ -509,7 +509,7 @@
       var pct = it.bytes > 0 ? Math.min(100, Math.round((it.downloaded || 0) * 100 / it.bytes)) : 0;
       var state = it.installed ? '<span style="color:#5f5">已下载</span>'
         : (it.downloaded > 0 ? ('下载中 ' + pct + '%') : ('下载 ' + fmtMB(it.bytes)));
-      html += '<div class="mnnitem" data-i="' + i + '" style="padding:10px 6px;border-bottom:1px solid rgba(255,255,255,.08)">' +
+      html += '<div class="mnnitem" data-i="' + i + '" style="padding:10px 6px;border-bottom:1px solid rgba(255,255,255,.08);cursor:pointer">' +
         '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">' +
         '<div style="min-width:0"><b>' + C.esc(it.name) + '</b>' +
         '<div style="opacity:.65;font-size:12px">' + C.esc(it.note || '') + '</div></div>' +
@@ -520,6 +520,18 @@
         '</div>';
     });
     box.innerHTML = html;
+    // 2026-12-13：点条目行即选中（高亮），「保存并启用」优先用它。
+    // 之前只能点小按钮，用户不知道当前默认启用哪个。
+    C.$all('#mnnList .mnnitem').forEach(function (row) {
+      row.addEventListener('click', function (e) {
+        if (e.target && e.target.tagName === 'BUTTON') return;
+        C.$all('#mnnList .mnnitem').forEach(function (r) { r.classList.remove('sel'); r.style.background = ''; });
+        row.classList.add('sel');
+        row.style.background = 'rgba(255,180,60,.12)';
+        var it = items[+row.getAttribute('data-i')];
+        if (it && it.installed) C.toast('已选 ' + it.name + '，点下面「保存并启用」');
+      });
+    });
     C.$all('#mnnList button').forEach(function (b) {
       b.addEventListener('click', function (e) {
         e.stopPropagation();
@@ -623,6 +635,23 @@
   var applying = null;   // { id, name, model, cap, t0 }
 
   function save() {
+    // 2026-12-13 道友：内置引擎页点「保存并启用」报「标识不能为空」。
+    // 根因：mnn 模式把 #secBasic（含 #fId）整块隐藏了，走的还是通用 save()，
+    // 它读一个空的 #fId 就判空。内置模型根本不需要手填标识 —— 直接走 localUse。
+    if (editKind === 'mnn') {
+      var sel = (C.$('#mnnList .mnnitem.sel') ? +C.$('#mnnList .mnnitem.sel').getAttribute('data-i') : -1);
+      var lr = C.call('brain', 'localList', {});
+      var litems = (lr && lr.items) || [];
+      var target = sel >= 0 ? litems[sel] : null;
+      if (!target) {
+        // 没选中就用第一个已下载的
+        for (var i = 0; i < litems.length; i++) if (litems[i].installed) { target = litems[i]; break; }
+      }
+      if (!target) { C.toast('先下载一个内置模型'); return; }
+      if (!target.installed) { C.toast(target.name + ' 还没下载完，下载完成后再点'); return; }
+      useMnn(target);
+      return;
+    }
     var p = collect();
     if (!p.id) { C.toast('标识不能为空'); return; }
     if (!p.baseUrl) { C.toast('接口地址不能为空'); return; }
