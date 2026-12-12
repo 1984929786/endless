@@ -65,12 +65,16 @@ jobs:
       # 2026-12-12 s39：本地模型（MNN）引擎需要 NDK 编 C++。
       # 本来 runner 自带 27.x，但这台 runner 镜像的 27.0.12077973 不一定装全，
       # 显式装一次（不存在才装，秒级），并把 cmake 也备好。
+      # 关键：AGP 自己在构建时用 sdkmanager 拉 ndkVersion 指定的 NDK。
+      # 若这里用 'yes |' 喂许可证，管道被提前关闭 → yes 收到 SIGPIPE，在 set -euo pipefail 下
+      # 整个 step 以 exit 1 失败（2026-12-12 两次 CI 都是炸在这行，构建根本没开始）。
+      # 许可证已在上一 step 统一确认过，这里直接装，不要接管道。
       - name: Set up NDK (MNN 引擎需要)
         run: |
           set -euo pipefail
           SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
           if [ ! -d "$SDK/ndk/27.0.12077973" ]; then
-            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;27.0.12077973" > /dev/null
+            "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;27.0.12077973"
           fi
           ls "$SDK/ndk/27.0.12077973" | head -5
 
@@ -535,3 +539,4 @@ jobs:
             --title "永无止境 $TAG" \
             --notes "自动构建 #${{ github.run_number }} · commit ${{ github.sha }}" \
             --repo "${{ github.repository }}"
+
