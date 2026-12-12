@@ -125,5 +125,14 @@ for (const f of ['SherpaTtsEngine.kt', 'TtsEngine.kt', 'SystemTtsEngine.kt']) {
   if (/'(嗓音A|跟随情绪)'|showVoicePicker\(/.test(ui)) fail('通话界面仍有音色选择器'); else ok('无音色选择器');
 }
 
+
+// 8) 2026-12-12 18:4x：句首多一个字。根因是提示词强制模型标 [emotion:xxx]。
+{
+  const llm = fs.readFileSync(path.resolve(__dirname,'..','voice-core/src/main/java/com/xundao/voice/core/GatewayLlmStream.kt'),'utf8');
+  if (/\[emotion:neutral\]/.test(llm)) fail('提示词仍在要求输出 [emotion:xxx]（句首会多字）'); else ok('提示词不再要求情绪标记');
+  const live = read('VoiceEngineListen.kt');
+  if (!/EmotionMap\.guess\(body\)/.test(live)) fail('情绪未改为引擎自判 guess()'); else ok('情绪由引擎自判');
+}
+
 console.log(bad ? `FAIL 共 ${bad} 项` : 'PASS 情绪语音链路完整');
 process.exit(bad ? 1 : 0);

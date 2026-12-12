@@ -521,8 +521,11 @@ class VoiceEngineListen(
         speakPending.incrementAndGet()
         // 2026-12-12（道友：要带感情的语音）：声音参数在这一句**入队时**就定下，
         // 不能在 worker 里改 —— 队列里可能排着好几句，最后入队那向的情绪会把前几句一起改了。
-        val emotion = EmotionMap.stripTag(text).first
-        val body = EmotionMap.stripTag(text).second
+        // 2026-12-12：情绪不再让模型标（那会在句首多出一个字），改为引擎按标点/关键词自己判断。
+        // stripTag 仍保留为兜底：万一模型自己吐出 [emotion:xxx] 也不会念出来。
+        val stripped = EmotionMap.stripTag(text)
+        val body = stripped.second
+        val emotion = if (stripped.first != Emotion.NEUTRAL) stripped.first else EmotionMap.guess(body)
         val vp = if (config.emotionVoice) EmotionMap.params(emotion) else VoiceParams(config.fixedSpeaker, 1.0f)
         // 2026-12-12（道友：“一句话有男声有女声”）：情绪先只调语速，**音色不随句变**。
         // 根因：每句一个情绪→一句一个 speaker，加上多说话人模型音域差异大，听感就是“忽男忽女”。
