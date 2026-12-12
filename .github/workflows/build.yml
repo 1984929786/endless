@@ -478,6 +478,29 @@ jobs:
           fi
           echo "Kotlin 编译通过"
 
+      - name: 准备 MNN 预编译 so（放到 CMake 期望的 jniLibs 路径）
+        # 2026-12-12：ninja 报 libMNN.so missing —— 路径算错（CMAKE_SOURCE_DIR 指 app/）。
+        # 根因修了（改用 CMAKE_CURRENT_SOURCE_DIR），这里再无条件把 so 就位到标准位置，
+        # 让预编译 so 既是 CMake 的导入源，也是 APK 的打包源，不再有两套路径。
+        run: |
+          set -euo pipefail
+          DEST=app/src/main/jniLibs/arm64-v8a
+          mkdir -p "$DEST"
+          for f in app/src/mnn/prebuilt/arm64-v8a_lib*.so; do
+            b=$(basename "$f")
+            out=${b#arm64-v8a_}
+            if [ -f "$DEST/$out" ] && [ "$(stat -c%s "$f")" = "$(stat -c%s "$DEST/$out")" ]; then
+              echo "keep $out"
+            else
+              cp -f "$f" "$DEST/$out"; echo "copy $out"
+            fi
+          done
+          ls -l $DEST/libMNN.so $DEST/libMNN_Express.so $DEST/libllm.so $DEST/libc++_shared.so
+          # CMAKE 读的就是这个目录，断言四个导入文件都在
+          for n in MNN MNN_Express llm c++_shared; do
+            [ -f "$DEST/lib$n.so" ] || { echo "::error title=MNN::缺失 $DEST/lib$n.so"; exit 1; }
+          done
+
       - name: 构建
         env:
           VERSION_NAME: ${{ inputs.version_name }}
@@ -508,6 +531,10 @@ jobs:
             grep -q "lib/arm64-v8a/$f$" /tmp/apklibs.txt || { echo "FATAL: APK 缺 $f"; exit 1; }
           done
           echo "--- APK 原生库校验通过：$n 个（含 sherpa/onnxruntime）---"
+          # 2026-12-12 s39：MNN 引擎产物必须在。只查存在不算通过 —— s39 的验收就是这一条。
+          grep -q 'lib/arm64-v8a/libmnnllmapp\.so$' /tmp/apklibs.txt \
+            || { echo "::error title=MNN::APK 里没有 libmnnllmapp.so"; exit 1; }
+          echo "--- MNN 引擎 libmnnllmapp.so 已打包 ---"
 
       - name: 保存签名密钥指纹（校对用）
         if: always()

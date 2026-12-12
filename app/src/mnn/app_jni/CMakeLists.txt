@@ -53,8 +53,10 @@ include_directories(
 )
 
 # Link prebuilt MNN libs from jniLibs/arm64-v8a
-# CMAKE_SOURCE_DIR = app/src/mnn/app_jni ; ../../main/jniLibs = app/src/main/jniLibs
-set(LIB_PATH "${CMAKE_SOURCE_DIR}/../../main/jniLibs/arm64-v8a")
+# 用 CMAKE_CURRENT_SOURCE_DIR（本文件所在目录），不要用 CMAKE_SOURCE_DIR
+# （Gradle 传的是 app/ 作为 source dir，CMAKE_SOURCE_DIR 会指向 app/，路径算错）
+# 本文件在 app/src/mnn/app_jni ; ../../main/jniLibs = app/src/main/jniLibs
+set(LIB_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../main/jniLibs/arm64-v8a")
 foreach(lib MNN MNN_Express llm c++_shared)
     add_library(${lib} SHARED IMPORTED)
     set_target_properties(${lib} PROPERTIES IMPORTED_LOCATION "${LIB_PATH}/lib${lib}.so")
