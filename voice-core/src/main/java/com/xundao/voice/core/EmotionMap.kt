@@ -48,13 +48,18 @@ object EmotionMap {
      * 情绪 → 参数。幅度原则：宁可小，不能假。
      * 语速 ±16% 以内、停顿一两百毫秒是真人情绪表达的量级；再大就成了播音腔。
      */
+    /* 2026-12-12 s35 道友：「停顿不自然导致语气不自然」。
+     * 实测教训：在 PCM 两端硬拼静音 = 句子之间插空拍，听起来像机器在换气，比不加更难听。
+     * 静音全部归零；情绪只靠**语速**和**响度**这两个连续量表达，这两样不会造成断点。
+     * 幅度再收一档：语速 ±13%，响度 ±6%，轻微但连贯。
+     */
     private val MAP: Map<Emotion, VoiceParams> = mapOf(
         Emotion.NEUTRAL to VoiceParams(speed = 1.00f, gain = 1.00f),
-        Emotion.HAPPY to VoiceParams(speed = 1.14f, gain = 1.04f),
-        Emotion.SAD to VoiceParams(speed = 0.86f, leadMs = 120, tailMs = 220, gain = 0.92f),
-        Emotion.ANGRY to VoiceParams(speed = 1.08f, leadMs = 100, gain = 1.10f),
-        Emotion.SURPRISED to VoiceParams(speed = 1.16f, leadMs = 220, gain = 1.06f),
-        Emotion.GENTLE to VoiceParams(speed = 0.92f, leadMs = 80, tailMs = 260, gain = 0.95f),
+        Emotion.HAPPY to VoiceParams(speed = 1.13f, gain = 1.04f),
+        Emotion.SAD to VoiceParams(speed = 0.88f, gain = 0.94f),
+        Emotion.ANGRY to VoiceParams(speed = 1.08f, gain = 1.06f),
+        Emotion.SURPRISED to VoiceParams(speed = 1.14f, gain = 1.04f),
+        Emotion.GENTLE to VoiceParams(speed = 0.92f, gain = 0.96f),
     )
 
     fun params(e: Emotion): VoiceParams = MAP[e] ?: MAP.getValue(Emotion.NEUTRAL)

@@ -82,7 +82,6 @@ function enterCall() {
     pet.setEmotion('happy');
     pet.play('idle');
     startVoice();
-    showVoicePicker();
   }).catch(function (e) {
     talking = false;
     setStatus('形象加载失败: ' + (e && e.message));
@@ -145,78 +144,14 @@ function setStatus(t) {
   el.style.display = t ? 'block' : 'none';
 }
 
-/* ===== 语音风格选择（2026-12-12 道友：要带感情的语音） =====
- * 选项：
- *   跟随情绪（默认）= 引擎按每句情绪切音色/语速；
- *   嗓音 A/B/C = 锁一个声音，语速恒定。
- * 设置走 C.call('voice','style',{...})，原生落盘，下次进通话仍生效。
- * 为什么直接列数字：离线模型各说话人真实性别/年龄无文档，只能靠听；
- * 先给三档「听感差异最大」的，听出偏好后再细化。
+/* 2026-12-12 18:2x 道友：「不需要显示什么音色选择这些」。
+ * 原来人物上方那排「跟随情绪 / 嗓音A/B/C」已移除：音色由后方设置固定，
+ * 情绪只走韵律，用户不需要在通话界面做这个选择。保留 hideVoicePicker 空实现，
+ * 免得 exitCall 里还有调用点报 ReferenceError。
  */
-var VOICE_OPTIONS = [
-  { key: 'emotion', label: '跟随情绪', emotion: true, sp: -1 },
-  { key: 'v0', label: '嗓音A', emotion: false, sp: 0 },
-  { key: 'v1', label: '嗓音B', emotion: false, sp: 1 },
-  { key: 'v5', label: '嗓音C', emotion: false, sp: 5 }
-];
-var voicePick = 'emotion';
-
-function loadVoicePref() {
-  try {
-    var info = C.call('voice', 'info', {});
-    if (!info) return;
-    if (info.emotionVoice === false) {
-      var sp = (info.fixedSpeaker === undefined) ? 0 : info.fixedSpeaker;
-      voicePick = 'v' + sp;
-      // 后端给了不在选项里的说话人 → 兜底给 A
-      if (!VOICE_OPTIONS.some(function (o) { return o.key === voicePick; })) voicePick = 'v0';
-    } else {
-      voicePick = 'emotion';
-    }
-  } catch (e) { }
-}
-
-function showVoicePicker() {
-  if (!stage) return;
-  loadVoicePref();
-  var box = document.getElementById('voicePick');
-  if (!box) {
-    box = document.createElement('div');
-    box.id = 'voicePick';
-    // 放在人物上方，不挡脚下状态文字，也不挡聊天条
-    box.style.cssText = 'position:absolute;left:50%;top:6px;transform:translateX(-50%);' +
-      'display:flex;gap:4px;z-index:3;padding:3px;border-radius:10px;' +
-      'background:rgba(30,24,16,.72)';
-    stage.appendChild(box);
-  }
-  box.innerHTML = '';
-  VOICE_OPTIONS.forEach(function (o) {
-    var b = document.createElement('button');
-    var on = o.key === voicePick;
-    b.textContent = o.label;
-    b.setAttribute('data-key', o.key);
-    b.style.cssText = 'border:0;padding:3px 8px;border-radius:8px;font-size:11px;' +
-      'color:' + (on ? '#1a1410' : '#e8dcc8') + ';' +
-      'background:' + (on ? '#e8c98a' : 'transparent') + ';';
-    b.addEventListener('click', function (ev) {
-      ev.stopPropagation();
-      pickVoice(o);
-    });
-    box.appendChild(b);
-  });
-  box.style.display = 'flex';
-}
-
-function pickVoice(o) {
-  voicePick = o.key;
-  try { C.call('voice', 'style', { emotionVoice: o.emotion, speaker: o.sp }); } catch (e) { }
-  setStatus(o.emotion ? '语音：跟随情绪' : ('语音：' + o.label));
-  showVoicePicker();
-}
-
 function hideVoicePicker() {
   var box = document.getElementById('voicePick');
-  if (box) box.style.display = 'none';
+  if (box) { try { box.parentNode.removeChild(box); } catch (e) { } }
 }
 
 function exitCall() {

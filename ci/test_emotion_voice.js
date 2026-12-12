@@ -108,19 +108,21 @@ for (const f of ['SherpaTtsEngine.kt', 'TtsEngine.kt', 'SystemTtsEngine.kt']) {
 }
 
 
-// 7) 2026-12-12 s34：情绪韵律四要素（语速/句前/句尾/响度），且不允许情绪改音色。
+// 7) 2026-12-12 s35：情绪只靠语速+响度（s34 的句前/句尾硬拼静音被道友判为「停顿不自然」，已撤）。
 {
   const emo = read('EmotionMap.kt');
-  if (!/leadMs/.test(emo) || !/tailMs/.test(emo) || !/gain/.test(emo)) fail('EmotionMap 缺 leadMs/tailMs/gain 韵律参数'); else ok('韵律四要素齐');
   if (/VoiceParams\(\s*[0-9]/.test(emo)) fail('情绪又在指定 speaker 编号（会换人）'); else ok('情绪不指定 speaker');
-  const eng = read('SherpaTtsEngine.kt');
-  if (!/setVolumeScale/.test(eng)) fail('SherpaTtsEngine 未重写 setVolumeScale'); else ok('引擎支持响度');
-  if (!/fun setPauses/.test(eng)) fail('SherpaTtsEngine 缺 setPauses'); else ok('引擎支持句前后停顿');
-  if (!/effGain/.test(eng)) fail('增益没用上 effGain（情绪响度失效）'); else ok('增益乘上情绪倍数');
+  // 情绪表里不许再出现非零 leadMs/tailMs
+  const mapBody = emo.slice(emo.indexOf('private val MAP'), emo.indexOf('fun params('));
+  if (/leadMs = [1-9]|tailMs = [1-9]/.test(mapBody)) fail('情绪表里又出现句前/句尾静音（会不自然）'); else ok('情绪表无硬插静音');
+  // 播放路径不许再应用 setPauses
   const live = read('VoiceEngineListen.kt');
-  if (!/setPauses\(vp\.leadMs, vp\.tailMs\)/.test(live)) fail('播放时没应用停顿参数'); else ok('停顿参数已接入播放');
-  if (!/setVolumeScale\(vp\.gain\)/.test(live)) fail('播放时没应用响度参数'); else ok('响度参数已接入播放');
-  if (!/if \(want < 0\) return -1/.test(live)) fail('turnSpeaker 未处理 -1（跟随UI）'); else ok('turnSpeaker 支持跟随UI');
+  if (/setPauses\(vp\./.test(live)) fail('播放时仍在应用停顿参数'); else ok('播放不插静音');
+  if (!/setSpeed\(vp\.speed\)/.test(live)) fail('语速情绪失效'); else ok('语速随情绪');
+  if (!/setVolumeScale\(vp\.gain\)/.test(live)) fail('响度情绪失效'); else ok('响度随情绪');
+  // 通话界面不许再出现音色选择器
+  const ui = fs.readFileSync(path.resolve(__dirname,'..','app/src/main/assets/ui/modules/petinapp.js'),'utf8');
+  if (/'(嗓音A|跟随情绪)'|showVoicePicker\(/.test(ui)) fail('通话界面仍有音色选择器'); else ok('无音色选择器');
 }
 
 console.log(bad ? `FAIL 共 ${bad} 项` : 'PASS 情绪语音链路完整');
