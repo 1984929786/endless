@@ -53,7 +53,8 @@ include_directories(
 )
 
 # Link prebuilt MNN libs from jniLibs/arm64-v8a
-set(LIB_PATH "${CMAKE_SOURCE_DIR}/../main/jniLibs/arm64-v8a")
+# CMAKE_SOURCE_DIR = app/src/mnn/app_jni ; ../../main/jniLibs = app/src/main/jniLibs
+set(LIB_PATH "${CMAKE_SOURCE_DIR}/../../main/jniLibs/arm64-v8a")
 foreach(lib MNN MNN_Express llm c++_shared)
     add_library(${lib} SHARED IMPORTED)
     set_target_properties(${lib} PROPERTIES IMPORTED_LOCATION "${LIB_PATH}/lib${lib}.so")
