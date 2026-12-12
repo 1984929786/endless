@@ -25,6 +25,8 @@
 
   function openSessions() {
     C.$('#side').classList.add('open');
+    // 每次打开都回到普通浏览模式（从上次的多选态退出）
+    if (selMode) { selMode = false; sel = {}; }
     // 2026-12-05：搜索框只绑一次（open 可重复调）
     var qi = C.$('#sesQ');
     if (qi && !qi._bound) {
@@ -109,6 +111,75 @@
   window.Y = window.Y || {};
   window.Y.pollApprovals = pollApprovals;
 
+  // ===== 会话多选删除（2026-12-12 道友要求）=====
+  // 长按任意会话 → 进入多选；点「全选」按钮可全选/取消；每项左侧出现勾选框，
+  // 底部出现「删除选中 N 条」。默认单击仍是「打开该会话」。
+  var selMode = false;
+  var sel = {};
+
+  function selCount() { var n = 0; for (var k in sel) if (sel[k]) n++; return n; }
+  function exitSel() {
+    selMode = false; sel = {};
+    renderSelBar();
+    renderSessions();
+  }
+
+  var _lastItems = [];
+  function selAllState() {
+    var ids = _lastItems.map(function (x) { return x.id; });
+    if (!ids.length) return 'none';
+    var n = 0;
+    ids.forEach(function (id) { if (sel[id]) n++; });
+    return n === 0 ? 'none' : (n === ids.length ? 'all' : 'some');
+  }
+
+  function renderSelBar() {
+    var bar = C.$('#sesSelBar');
+    if (bar) bar.hidden = !selMode;
+    var n = selCount();
+    var cnt = C.$('#sesSelCount');
+    if (cnt) cnt.textContent = n ? ('已选 ' + n + ' 条') : '选择要删除的会话';
+    var all = C.$('#sesSelAll');
+    if (all) all.textContent = selAllState() === 'all' ? '取消全选' : '全选';
+    var root = C.$('#sideBox');
+    if (root) root.classList.toggle('seling', !!selMode);
+  }
+
+  function bindSelBar() {
+    var all = C.$('#sesSelAll');
+    if (all && !all._bound) {
+      all._bound = true;
+      all.addEventListener('click', function () {
+        if (selAllState() === 'all') { sel = {}; }
+        else { _lastItems.forEach(function (it) { sel[it.id] = true; }); }
+        renderSelBar(); renderSessions();
+      });
+    }
+    var del = C.$('#sesSelDel');
+    if (del && !del._bound) {
+      del._bound = true;
+      del.addEventListener('click', function () {
+        var ids = Object.keys(sel).filter(function (k) { return sel[k]; });
+        if (!ids.length) { exitSel(); return; }
+        if (!window.confirm('删除选中的 ' + ids.length + ' 个会话？\n（只是从列表移除，文件保留可恢复）')) return;
+        var okN = 0, badN = 0, curGone = false;
+        ids.forEach(function (id) {
+          var r = C.call('session', 'delete', { id: id });
+          if (r && r.ok) { okN++; if (S.sessionId === id) curGone = true; }
+          else badN++;
+        });
+        C.toast(badN ? ('已删除 ' + okN + '，' + badN + ' 条删不掉') : ('已删除 ' + okN + ' 条'));
+        if (curGone) Y.chat.newSession();
+        exitSel();
+      });
+    }
+    var cancel = C.$('#sesSelCancel');
+    if (cancel && !cancel._bound) {
+      cancel._bound = true;
+      cancel.addEventListener('click', exitSel);
+    }
+  }
+
   function renderSessions() {
     try { pollApprovals(); } catch (e) {}
     try { renderGwBar(); } catch (e) {}
@@ -123,9 +194,11 @@
         return String(it.title || '').toLowerCase().indexOf(q) >= 0;
       });
     }
+    _lastItems = items;
     if (!items.length) {
       var tip = q ? ('没找到含「' + C.esc(S.sesQuery) + '」的会话') : '还没有对话<br>点右上角 ＋ 开始';
       el.innerHTML = '<div class="hint" style="padding:16px;text-align:center">' + tip + '</div>';
+      renderSelBar();
       return;
     }
     var html = '';
@@ -137,21 +210,55 @@
     items.forEach(function (it) {
       var on = it.id === S.sessionId ? ' on' : '';
       var isLive = liveId && it.id === liveId;
-      var cls = 'sitem' + on + (isLive ? ' live' : '');
-      html += '<div class="' + cls + '" data-id="' + C.esc(it.id) + '">' +
+      var picked = selMode && sel[it.id] ? ' picked' : '';
+      var cls = 'sitem' + on + (isLive ? ' live' : '') + picked + (selMode ? ' selecting' : '');
+      var chk = selMode ? ('<i class="chk">' + (sel[it.id] ? '✓' : '') + '</i>') : '';
+      html += '<div class="' + cls + '" data-id="' + C.esc(it.id) + '">' + chk +
         '<div class="t">' + (isLive ? '<i class="dot"></i>' : '') + C.esc(it.title || '新对话') + '</div>' +
         '<div class="m">' + C.esc(C.fmtTime(it.updated)) + ' · ' + (it.count || 0) + ' 条' +
         (isLive ? '<b class="live">进行中</b>' : '') + '</div>' +
-        '<button class="sdel" data-del="' + C.esc(it.id) + '" title="删除该会话">×</button></div>';
+        (selMode ? '' : '<button class="sdel" data-del="' + C.esc(it.id) + '" title="删除该会话">×</button>') + '</div>';
     });
     el.innerHTML = html;
     // 2026-12-05：重绘后把搜索词回填，不能每轮刷新就把输入框清掉
     var qi = C.$('#sesQ');
     if (qi && qi.value !== (S.sesQuery || '')) qi.value = S.sesQuery || '';
     C.$all('#sessions .sitem').forEach(function (n) {
+      var id = n.getAttribute('data-id');
+      // 单击：多选模式下 = 勾选/取消；普通模式 = 打开会话
       n.addEventListener('click', function () {
-        Y.chat.loadSession(n.getAttribute('data-id'));
+        if (selMode) {
+          if (sel[id]) delete sel[id]; else sel[id] = true;
+          renderSelBar(); renderSessions();
+          return;
+        }
+        Y.chat.loadSession(id);
         closeSessions();
+      });
+      // 长按：进入多选并勾中这一条
+      var lpTimer = null;
+      n.addEventListener('touchstart', function () {
+        if (selMode) return;
+        lpTimer = setTimeout(function () {
+          selMode = true; sel = {};
+          try { if (navigator.vibrate) navigator.vibrate(18); } catch (e) {}
+          sel[id] = true;
+          renderSelBar(); renderSessions();
+        }, 450);
+      }, { passive: true });
+      ['touchend', 'touchmove', 'touchcancel'].forEach(function (ev) {
+        n.addEventListener(ev, function () { if (lpTimer) { clearTimeout(lpTimer); lpTimer = null; } }, { passive: true });
+      });
+      // 桌面/调试环境用鼠标长按也能进
+      n.addEventListener('mousedown', function () {
+        if (selMode) return;
+        lpTimer = setTimeout(function () {
+          selMode = true; sel = {}; sel[id] = true;
+          renderSelBar(); renderSessions();
+        }, 450);
+      });
+      ['mouseup', 'mouseleave'].forEach(function (ev) {
+        n.addEventListener(ev, function () { if (lpTimer) { clearTimeout(lpTimer); lpTimer = null; } });
       });
     });
     // 2026-12-03：每条会话右侧的删除键。
@@ -173,6 +280,7 @@
         }
       });
     });
+    renderSelBar();
   }
 
   // ---------- 脑 ----------
@@ -624,6 +732,12 @@
           bindOK++;
         } catch (e) { bindMiss.push(sel + '!' + (e && e.message)); }
       }
+      // 2026-12-12：会话多选删除。进入方式：长按会话，或点标题左侧的「选择」按钮。
+      B('#btnSideSel', function () {
+        selMode = !selMode; sel = {};
+        renderSelBar(); renderSessions();
+      });
+      bindSelBar();
       B('#btnMenu', openSessions);
       B('#btnSideClose', closeSessions);
       B('#sideMask', closeSessions);

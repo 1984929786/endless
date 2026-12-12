@@ -99,11 +99,21 @@
     <div id="sideBox">
       <div class="hdr"><h1>会话</h1>
         <span style="flex:1"></span>
+        <button class="icon txt" id="btnSideSel" aria-label="选择">选择</button>
         <button class="icon" id="btnSideClose" aria-label="关闭">✕</button>
       </div>
   <!-- 2026-12-05（道友：记录多了不知道哪个是哪个）：搜索框，按标题实时过滤 -->
   <div class="sesSearch"><input id="sesQ" type="search" placeholder="搜会话…" autocomplete="off"></div>
   <div id="sessions"></div>
+  <!-- 2026-12-12：多选删除底栏（长按会话或点「选择」后出现） -->
+  <div id="sesSelBar" hidden>
+    <div class="info" id="sesSelCount">选择要删除的会话</div>
+    <div class="ops">
+      <button class="btn mini" id="sesSelCancel">取消</button>
+      <button class="btn mini" id="sesSelAll">全选</button>
+      <button class="btn mini danger" id="sesSelDel">删除选中</button>
+    </div>
+  </div>
     </div>
   </div>
 

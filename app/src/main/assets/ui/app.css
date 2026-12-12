@@ -294,3 +294,23 @@ input,textarea{font:inherit;color:var(--text)}
    不能用橙色 —— 橙色是 busy「正在启动」，会被误读成「马上就绪」。 */
 .pill.idle{color:#6b7280;background:rgba(107,114,128,.12)}
 .pill.idle>i{opacity:.45}
+
+/* ---------- 会话多选删除（2026-12-12） ---------- */
+/* 标题栏里「选择」按钮：文字型 icon，字号小一点免得和数据钮抢眼 */
+#sideBox .hdr .icon.txt{width:auto;padding:0 10px;font-size:13px;color:var(--dim2)}
+#sideBox .hdr .icon.txt:active{color:var(--accent)}
+/* 选择态：条目左侧留出勾选位，标题左移 */
+.sitem.selecting{padding-left:44px}
+.sitem .chk{position:absolute;left:12px;top:50%;transform:translateY(-50%);
+  width:20px;height:20px;border-radius:50%;border:1.5px solid rgba(255,255,255,.28);
+  display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;
+  color:transparent;background:rgba(255,255,255,.04);transition:background .12s,border-color .12s,color .12s}
+.sitem.picked{background:rgba(108,140,255,.12);border-color:rgba(108,140,255,.4)}
+.sitem.picked .chk{background:var(--accent,#6c8cff);border-color:var(--accent,#6c8cff);color:#fff}
+/* 底部操作条 */
+#sesSelBar{flex-shrink:0;border-top:1px solid rgba(255,255,255,.08);
+  background:#0e1319;padding:10px 12px calc(10px + env(safe-area-inset-bottom))}
+#sesSelBar .info{font-size:12px;color:var(--dim2);margin-bottom:8px}
+#sesSelBar .ops{display:flex;gap:8px}
+#sesSelBar .ops .btn{flex:1;justify-content:center}
+#sesSelBar .ops #sesSelDel{flex:1.3}

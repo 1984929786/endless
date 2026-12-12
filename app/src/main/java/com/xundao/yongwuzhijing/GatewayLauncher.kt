@@ -1229,11 +1229,35 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         return File(dir, bareId(id) + ".jsonl")
     }
 
-    /** 新建会话：登记注册表 + 建文件（网关按同一个会话号继续写） */
+    /**
+     * 新建会话：登记注册表 + 建文件（网关按同一个会话号继续写）
+     *
+     * 2026-12-12（道友：反复出现一串「新对话」）：日志 + 代码实证，同一个会话被开出多份，来源有两条：
+     *  缺陷① 同一次「新对话」重复触发 → 连建空壳。原实现**总是**新建，没有任何幂等保护。
+     *       修法：刚建出来（<3 秒）、且还没有任何消息的空壳会话，直接复用，不另起一个。
+     *       用户自己新建完立刻又点多一下，物理上就不可能再多一份。
+     *  缺陷② 点「新对话」后一条都不发就走开 → 留下空壳，日后界面上挂一串「新对话」。
+     *       兜底：每次 list / create 顺手把「空的、非当前、不是主会话」的旧空壳清理掉。
+     */
     fun createSession(): String {
+        val dir = sessionsDir(); dir.mkdirs()
+        // ① 复用刚建的空壳（防连点/重复触发）
+        try {
+            val reg = registry()
+            var reuse: String? = null
+            for (k in reg.keys()) {
+                val ent = reg.optJSONObject(k) ?: continue
+                val sid = ent.optString("sessionId")
+                if (sid.isBlank()) continue
+                val upd = ent.optLong("updatedAt", 0L)
+                if (System.currentTimeMillis() - upd > 3000L) continue
+                val f = File(dir, sid + ".jsonl")
+                if (f.exists() && !isElf(f) && SessionParser.count(f) <= 0) { reuse = k; break }
+            }
+            if (reuse != null) return reuse
+        } catch (_: Throwable) {}
         val key = newSessionId()
         val sid = UUID.randomUUID().toString()
-        val dir = sessionsDir(); dir.mkdirs()
         val f = File(dir, sid + ".jsonl")
         f.writeText(JSONObject().put("type", "session").put("version", 3)
             .put("id", sid).put("timestamp", nowIso())
@@ -1247,6 +1271,37 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             File(dir, "sessions.json").writeText(reg.toString())
         } catch (_: Throwable) {}
         return key
+    }
+
+    /**
+     * 2026-12-12：清掉遗留空壳会话（只有 session 头、没有消息），
+     * 且不是当前在用的、不是主会话。按 mtime 只清 10 分钟前的，避免误删刚点开还没说话的。
+     * 返回清理条数。
+     */
+    fun sweepEmptySessions(keepId: String): Int {
+        val dir = sessionsDir()
+        val keepShort = keepId.removePrefix("agent:main:openai:")
+        val reg = registry()
+        val regShort = HashSet<String>()
+        for (k in reg.keys()) {
+            val sid = reg.optJSONObject(k)?.optString("sessionId") ?: continue
+            regShort.add(sid.removePrefix("agent:main:openai:"))
+        }
+        var n = 0
+        val now = System.currentTimeMillis()
+        dir.listFiles()?.forEach { f ->
+            if (!f.name.endsWith(".jsonl") || f.isDirectory) return@forEach
+            val id = f.name.removeSuffix(".jsonl")
+            val sh = id.removePrefix("agent:main:openai:")
+            if (sh == keepShort) return@forEach
+            if (sh == "main" || id == "main") return@forEach
+            if (now - f.lastModified() < 10 * 60 * 1000L) return@forEach
+            val cnt = try { SessionParser.count(f) } catch (_: Throwable) { 1 }
+            if (cnt > 0) return@forEach
+            f.renameTo(File(dir, f.name + ".deleted-" + now))
+            n++
+        }
+        return n
     }
 
     /**
@@ -1393,6 +1448,9 @@ class GatewayLauncher private constructor(private val ctx: Context) {
 
     fun sessionMeta(): JSONArray {
         val out = JSONArray()
+        // 2026-12-12：列表前先清遗留空壳（10 分钟前的、无消息的），防止界面挂一串「新对话」。
+        // 放在这里而不是只放 createSession：旧版本已经堆积的空壳也要在用户下次打开列表时消失。
+        try { sweepEmptySessions("") } catch (_: Throwable) {}
         val dir = sessionsDir()
         val reg = registry()
         val items = ArrayList<Triple<String, String, Long>>() // key, fileId, mtime
