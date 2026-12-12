@@ -45,11 +45,10 @@ for (const f of ['SherpaTtsEngine.kt', 'TtsEngine.kt', 'SystemTtsEngine.kt']) {
   for (const [re, m] of need) { if (!re.test(s)) fail(m); else ok('VoiceEngineListen ' + re.source); }
 }
 
-// 4) LLM 必须在句首要标记，否则解析形同虚设
-{
-  const s = read('GatewayLlmStream.kt');
-  if (!/\[emotion:/.test(s)) fail('VOICE_SYSTEM_PROMPT 没要求情绪标记'); else ok('系统提示要求情绪标记');
-}
+// 4) 【已删除】旧协议要求模型句首输出 [emotion:xxx]。
+// 2026-12-12 道友：「每次回复最前面多一个字」→ 取消情绪标记协议，情绪改由 EmotionMap 自判。
+// 这条校验与第 132 行「提示词不再要求情绪标记」直接矛盾，保留它等于把旧缺陷锁进回归。
+// 现在的守卫是：提示词里**不许**出现 [emotion:（见第 132 行）+ 解析器仍能容错旧格式。
 
 // 5) 情绪标记解析的边界用例（判据本身也要测）
 {
@@ -162,7 +161,9 @@ for (const f of ['SherpaTtsEngine.kt', 'TtsEngine.kt', 'SystemTtsEngine.kt']) {
   if (!/val VOICE_SYSTEM_PROMPT =/.test(llm)) fail('找不到 VOICE_SYSTEM_PROMPT');
   // 2026-12-12 s38：companion object 里的属性必须是 const val，否则 CI 报
   // "Property getter or setter expected / Unresolved reference: const"（顶层才能裸 val）。
-  else if (!/const val VOICE_SYSTEM_PROMPT =/.test(llm)) fail('companion object 里缺 const 修饰（编译会 FAIL）');
+  // 2026-12-12：常量已提到文件顶层（LocalLlmStream 也要用）。顶层裸 val 合法，
+  // 只有还在 companion object 里时才必须 const。判据：出现「companion 缩进 8 空格的 val」才要求 const。
+  else if (/^ {8}val VOICE_SYSTEM_PROMPT =/m.test(llm)) fail('companion object 里缺 const 修饰（编译会 FAIL）');
   else {
     // 唯一可靠的判据：从赋值行起，拼接段之间必须有 +；遇到不是字符串行就结束。
     const lines = llm.split('\n');
