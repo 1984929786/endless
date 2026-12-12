@@ -8,7 +8,6 @@ object ModelTypeUtils {
 
     fun isAudioModel(modelId: String): Boolean {
         return modelId.lowercase(Locale.getDefault()).contains("audio") || isOmni(modelId)
-                || null /* xundao: 无模型市场 */
     }
 
     fun isMultiModalModel(modelName: String): Boolean {
@@ -18,10 +17,6 @@ object ModelTypeUtils {
     fun isQnnModel(modelId: String): Boolean {
         val normalizedId = modelId.lowercase(Locale.getDefault())
         if (modelId.startsWith("local/") && normalizedId.contains("qnn")) {
-            return true
-        }
-        val tags = null /* xundao: 无模型市场 */
-        if (isQnnModel(tags)) {
             return true
         }
         return false;
@@ -41,13 +36,11 @@ object ModelTypeUtils {
     }
 
     fun isVisualModel(modelId: String): Boolean {
-        return modelId.lowercase(Locale.getDefault()).contains("vl") || isOmni(modelId) ||
-                null /* xundao: 无模型市场 */
+        return modelId.lowercase(Locale.getDefault()).contains("vl") || isOmni(modelId)
     }
 
     fun isVideoModel(modelId: String): Boolean {
-        return modelId.lowercase(Locale.getDefault()).contains("video") ||
-                null /* xundao: 无模型市场 */
+        return modelId.lowercase(Locale.getDefault()).contains("video")
     }
 
     fun isR1Model(modelName: String): Boolean {

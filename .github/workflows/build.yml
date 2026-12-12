@@ -63,19 +63,22 @@ jobs:
           "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null
 
       # 2026-12-12 s39：本地模型（MNN）引擎需要 NDK 编 C++。
-      # 本来 runner 自带 27.x，但这台 runner 镜像的 27.0.12077973 不一定装全，
-      # 显式装一次（不存在才装，秒级），并把 cmake 也备好。
-      # 关键：AGP 自己在构建时用 sdkmanager 拉 ndkVersion 指定的 NDK。
-      # 若这里用 'yes |' 喂许可证，管道被提前关闭 → yes 收到 SIGPIPE，在 set -euo pipefail 下
-      # 整个 step 以 exit 1 失败（2026-12-12 两次 CI 都是炸在这行，构建根本没开始）。
-      # 许可证已在上一 step 统一确认过，这里直接装，不要接管道。
+      # 第一次写时用 `yes | sdkmanager`，管道里 yes 写已关闭的 stdout →
+      # `yes: standard output: Broken pipe`，配上 pipefail 直接 exit 1。
+      # 教训（F6 同类）：管道退出码不由主命令决定。改成先落文件、不做无界管道。
       - name: Set up NDK (MNN 引擎需要)
         run: |
           set -euo pipefail
           SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
           if [ ! -d "$SDK/ndk/27.0.12077973" ]; then
-            "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;27.0.12077973"
+            printf 'y\ny\ny\ny\ny\n' > /tmp/ndk_yes.txt
+            "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;27.0.12077973" < /tmp/ndk_yes.txt > /tmp/ndk_install.log 2>&1 || {
+              echo "=== NDK 安装失败 ==="; tail -40 /tmp/ndk_install.log; exit 1; }
           fi
+          if [ ! -d "$SDK/ndk/27.0.12077973" ]; then
+            echo "FATAL: NDK 27.0.12077973 安装后仍不存在"; exit 1
+          fi
+          echo "NDK ok: $SDK/ndk/27.0.12077973"
           ls "$SDK/ndk/27.0.12077973" | head -5
 
       - name: Set up Gradle
@@ -539,4 +542,3 @@ jobs:
             --title "永无止境 $TAG" \
             --notes "自动构建 #${{ github.run_number }} · commit ${{ github.sha }}" \
             --repo "${{ github.repository }}"
-

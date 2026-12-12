@@ -4,11 +4,12 @@
 package com.alibaba.mnnllm.android.utils
 
 import java.io.File
+import com.alibaba.mnnllm.android.modelsettings.McnEnv
 
 object MmapUtils {
 
     fun clearMmapCache(modelId: String):Boolean {
-        return DownloadFileUtils.deleteDirectoryRecursively(File(getMmapDir(modelId)))
+        return File(getMmapDir(modelId)).deleteRecursively()
     }
 
     fun getMmapDir(modelId: String): String {
@@ -23,24 +24,11 @@ object MmapUtils {
         }
 
         var newModelId = modelId
-        val isModelScope = modelId.startsWith(ModelSources.sourceModelScope)
-        val isModelers = modelId.startsWith(ModelSources.sourceModelers)
-        val isHuggingFace = modelId.startsWith(ModelSources.sourceHuffingFace)
-        if (isModelers || isHuggingFace || isModelScope) {
-            newModelId = modelId.substring(modelId.indexOf("/") + 1)
-        }
         if (newModelId.startsWith("MNN/")) {
             newModelId = newModelId.replace("MNN/", "taobao-mnn/")
         }
-        var rootCacheDir =
-            (McnEnv.filesDir ?: java.io.File("/data/user/0/com.xundao.yongwuzhijing/files")).toString() + "/tmps/" + 
-                newModelId
-            .replace("/".toRegex(), "_")
-        if (isModelScope) {
-            rootCacheDir = "$rootCacheDir/modelscope"
-        } else if (isModelers) {
-            rootCacheDir = "$rootCacheDir/modelers"
-        }
-        return rootCacheDir
+        return (McnEnv.filesDir
+            ?: File("/data/user/0/com.xundao.yongwuzhijing/files")).toString() + "/tmps/" +
+            newModelId.replace("/".toRegex(), "_")
     }
 }
