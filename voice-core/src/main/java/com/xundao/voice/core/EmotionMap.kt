@@ -77,8 +77,8 @@ object EmotionMap {
     private val TAG_RE = Regex("^\\s*\\[\\s*emotion\\s*[:：]\\s*([a-zA-Z]+)\\s*\\]\\s*")
 
     fun stripTag(text: String): Pair<Emotion, String> {
-        val m = TAG_RE.find(text) ?: return Emotion.of(null) to text
+        val m = TAG_RE.find(text) ?: return Emotion.NEUTRAL to text
         val body = text.substring(m.range.last + 1)
-        return of(m.groupValues[1].lowercase()) to body
+        return Emotion.of(m.groupValues[1].lowercase()) to body
     }
 }

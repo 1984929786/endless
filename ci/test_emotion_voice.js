@@ -53,6 +53,13 @@ for (const f of ['SherpaTtsEngine.kt', 'TtsEngine.kt', 'SystemTtsEngine.kt']) {
 // 5) 情绪标记解析的边界用例（判据本身也要测）
 {
   const em = read('EmotionMap.kt');
+  // 2026-12-12 CI 首次构建就死在这：object EmotionMap 里裸写 `of(...)`，
+  // 枚举伴生对象的方法不会自动进作用域 → Unresolved reference: of。
+  // 编译器能抓，但本地无 Gradle、只能靠 CI；所以这里提前断言。
+  const objBody = em.slice(em.indexOf('object EmotionMap'));
+  const bare = objBody.split('\n').filter(l => /(^|[^.\w])of\(/.test(l));
+  if (bare.length) fail('EmotionMap 内裸调 of( 会编译失败: ' + bare.join(' | '));
+  else ok('EmotionMap 无裸 of(');
   if (!/Regex\(\"\^\\\\s\*\\\\\[/.test(em)) fail('stripTag 正则未锚定句首（会把正文里的方括号当标记）');
   else ok('stripTag 正规锚定句首');
   // 模拟：正则必须能吃掉 [emotion:happy] 且不带正文
