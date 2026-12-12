@@ -163,11 +163,8 @@ std::string getR1AssistantString(std::string assistant_content) {
     return trimLeadingWhitespace(assistant_content) + "<|end_of_sentence|>";
 }
 
-// Process multimodal prompt and convert to MultimodalPrompt structure
-mls::PromptProcessingResult processMultimodalPrompt(const std::string& prompt_text) {
-    mls::PromptProcessor processor;
-    return processor.Process(prompt_text);
-}
+// [xundao] 原版这里是多模态 PromptProcessor（依赖 processor.h/OpenCV）。
+// 我们只做纯文本，直接删掉这个函数，submit 处走 history_ 文本通道。
 
 void LlmSession::Reset() {
     history_.resize(1);
@@ -301,23 +298,9 @@ const MNN::Transformer::LlmContext * LlmSession::Response(const std::string &pro
     
     MNN_DEBUG("submitNative prompt_string_for_debug count %s max_new_tokens_:%d", prompt_string_for_debug.c_str(), max_new_tokens_);
     
-    // Check for multimodal content in the full prompt
-    auto multimodal_result = processMultimodalPrompt(full_prompt_text);
+    // [xundao] 纯文本：不做多模态检测，直接走 history_ 文本 API
     restoreAndroidSteppingStatusIfNeeded(llm_);
-    if (multimodal_result.has_multimodal) {
-        MNN_DEBUG("Detected multimodal content, using multimodal API prompt %s with %zu images",
-             multimodal_result.multimodal_prompt.prompt_template.c_str(),
-             multimodal_result.multimodal_prompt.images.size());
-        if (!multimodal_result.error_message.empty()) {
-            MNN_ERROR("Multimodal processing errors: %s", multimodal_result.error_message.c_str());
-        }
-        // Prefill only. Stepping decode one token at a time via llm_->generate(1) keeps
-        // streaming active without letting the engine mark the session as finished up front.
-        llm_->response(multimodal_result.multimodal_prompt, &output_ostream, "<eop>", 0);
-    } else {
-        MNN_DEBUG("No multimodal content detected, using regular text API");
-        llm_->response(history_, &output_ostream, "<eop>", 0);
-    }
+    llm_->response(history_, &output_ostream, "<eop>", 0);
     resolveAndroidSteppingEop(llm_, stream_state, current_size, max_new_tokens_);
     while (!stop_requested_ && !generate_text_end_ && current_size < max_new_tokens_) {
         llm_->generate(1);
@@ -505,19 +488,9 @@ const MNN::Transformer::LlmContext * LlmSession::ResponseWithHistory(
     
     MNN_DEBUG("submitNative prompt_string_for_debug:\n%s\nmax_new_tokens_:%d", prompt_string_for_debug.c_str(), max_new_tokens_);
     
-    // Check for multimodal content in the full prompt
-    auto multimodal_result = processMultimodalPrompt(full_prompt_text);
+    // [xundao] 纯文本：不做多模态检测，直接走 history 文本 API
     restoreAndroidSteppingStatusIfNeeded(llm_);
-    if (multimodal_result.has_multimodal) {
-        MNN_DEBUG("ResponseWithHistory: Detected multimodal content, using multimodal API");
-        if (!multimodal_result.error_message.empty()) {
-            MNN_ERROR("ResponseWithHistory: Multimodal processing errors: %s", multimodal_result.error_message.c_str());
-        }
-        llm_->response(multimodal_result.multimodal_prompt, &output_ostream, "<eop>", 0);
-    } else {
-        MNN_DEBUG("ResponseWithHistory: No multimodal content detected, using regular text API");
-        llm_->response(temp_history, &output_ostream, "<eop>", 0);
-    }
+    llm_->response(temp_history, &output_ostream, "<eop>", 0);
     size_t kv_before_decode = llm_->getCurrentHistory();
     resolveAndroidSteppingEop(llm_, stream_state, current_size, max_new_tokens_);
 
