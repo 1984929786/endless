@@ -160,6 +160,9 @@ for (const f of ['SherpaTtsEngine.kt', 'TtsEngine.kt', 'SystemTtsEngine.kt']) {
 {
   const llm = fs.readFileSync(path.resolve(__dirname,'..','voice-core/src/main/java/com/xundao/voice/core/GatewayLlmStream.kt'),'utf8');
   if (!/val VOICE_SYSTEM_PROMPT =/.test(llm)) fail('找不到 VOICE_SYSTEM_PROMPT');
+  // 2026-12-12 s38：companion object 里的属性必须是 const val，否则 CI 报
+  // "Property getter or setter expected / Unresolved reference: const"（顶层才能裸 val）。
+  else if (!/const val VOICE_SYSTEM_PROMPT =/.test(llm)) fail('companion object 里缺 const 修饰（编译会 FAIL）');
   else {
     // 唯一可靠的判据：从赋值行起，拼接段之间必须有 +；遇到不是字符串行就结束。
     const lines = llm.split('\n');
