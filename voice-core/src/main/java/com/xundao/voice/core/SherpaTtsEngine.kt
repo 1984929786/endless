@@ -22,10 +22,10 @@ import java.io.File
  */
 class SherpaTtsEngine(
     private val modelDir: String,
-    /** 说话人 id，-1 = 用模型默认 */
-    private val speakerId: Int = -1,
-    /** 语速，1.0 正常 */
-    private val speed: Float = 1.0f,
+    /** 说话人 id，-1 = 用模型默认（0）。可变：情绪映射会在播放中切音色。 */
+    initialSpeakerId: Int = -1,
+    /** 语速，1.0 正常。可变：情绪映射会调语速。 */
+    initialSpeed: Float = 1.0f,
     /** 音量增益（道友 2026-12-07“声音比较小”）。模型输出通常偏小，乘一个系数再限幅到 [-1,1]。 */
     private val gain: Float = 2.2f,
     /** 宿主 Context（播前把媒体音量拉满用），可空 */
@@ -33,6 +33,12 @@ class SherpaTtsEngine(
 ) : TtsEngine {
 
     override val name: String = "sherpa-vits"
+
+    // 2026-12-12：说话人与语速改为可变 + @Volatile，允许播放中切换音色/语速（情绪映射）。
+    // 不重建模型（重建要重载 121MB onnx，1~2 秒，语音场景不能忍）。
+    @Volatile private var speakerId: Int = initialSpeakerId
+    @Volatile private var speed: Float = initialSpeed
+    @Volatile private var numSpeakers: Int = 0
 
     private var tts: OfflineTts? = null
     private var track: AudioTrack? = null
@@ -91,6 +97,15 @@ class SherpaTtsEngine(
         // 若某版本要求非空，改传宿主 ApplicationContext.assets 的封装（见 TtsFactory 注释）
         tts = t
         sampleRate = t.sampleRate()
+        // 2026-12-12：读模型真实说话人数，避免 UI 列出不存在的音色、
+        // 也避免把 speakerId 传超出范围导致 native 抛异常。
+        numSpeakers = try { t.numSpeakers() } catch (_: Throwable) { 0 }
+        android.util.Log.i("SherpaTts", "模型说话人数=$numSpeakers，当前 speaker=${normalizedSpeaker()}")
+        // 超范围就当默认，避免一开局就合成失败
+        if (speakerId >= numSpeakers && numSpeakers > 0) {
+            android.util.Log.w("SherpaTts", "speakerId=$speakerId 超出范围(0..${numSpeakers - 1})，回落 0")
+            speakerId = 0
+        }
         track = buildTrack(sampleRate)
         true
     } catch (e: Throwable) {
@@ -155,8 +170,7 @@ class SherpaTtsEngine(
             val t = tts ?: throw IllegalStateException("TTS 未初始化")
             if (closed) return
             stopFlag = false
-            val audio = if (speakerId >= 0) t.generate(text, speakerId, speed)
-                        else t.generate(text, 0, speed)
+            val audio = t.generate(text, normalizedSpeaker(), speed)
             val samples = audio.samples
             val sr = audio.sampleRate
             if (samples == null || samples.isEmpty()) return
@@ -219,6 +233,37 @@ class SherpaTtsEngine(
         // 只设标志：正在写的 speakInner 会在下个 100ms 块看到它主动 break，
         // 绝不在另线程 write 时 pause/flush 同一 AudioTrack（那是闪退根因）。
         stopFlag = true
+    }
+
+    /**
+     * 2026-12-12：真正生效的音色切换（旧版声明了接口但从未重写，见 TtsEngine.setSpeaker 注释）。
+     * 只改一个字段，下次 generate() 就用新说话人；已在播的那句不受影响（不打断）。
+     * 不持锁 —— 故意如此：持锁会和正在跑的 speakInner（持锁写 AudioTrack）互等，切个音色把播放卡住。
+     */
+    override fun setSpeaker(id: Int) {
+        val n = numSpeakers
+        val v = if (n > 0) id.coerceIn(0, n - 1) else id
+        if (v != speakerId) {
+            android.util.Log.i("SherpaTts", "切音色 speakerId=$v（模型共 $n 个）")
+            speakerId = v
+        }
+    }
+
+    override fun currentSpeaker(): Int = normalizedSpeaker()
+
+    /** 情绪映射用语速：限幅到 [0.5, 2.0]，超出担心音质炸。 */
+    override fun setSpeed(s: Float) {
+        val v = s.coerceIn(0.5f, 2.0f)
+        if (v != speed) {
+            android.util.Log.i("SherpaTts", "切语速 speed=$v")
+            speed = v
+        }
+    }
+
+    /** -1 → 0；超出模型范围 → 0。给 generate() 用的安全值。 */
+    private fun normalizedSpeaker(): Int {
+        val n = numSpeakers
+        return if (speakerId < 0) 0 else if (n > 0) speakerId.coerceAtMost(n - 1) else speakerId
     }
 
     override fun release() {

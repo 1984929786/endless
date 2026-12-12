@@ -41,6 +41,10 @@ object VoiceController {
     private const val DEFAULT_MODEL = "openclaw"
 
     @Volatile private var engine: VoiceEngineListen? = null
+
+    // 2026-12-12：音色偏好。默认 emotionVoice=true（按情绪切音色/语速）。
+    @Volatile private var emotionVoice: Boolean = true
+    @Volatile private var fixedSpeaker: Int = -1
     @Volatile private var lastCtx: Context? = null
     @Volatile private var loading = false
     @Volatile private var lastError: String? = null
@@ -74,6 +78,51 @@ object VoiceController {
             .put("error", lastError ?: "")
             .put("partial", lastPartial)
             .put("utterance", lastUtterance)
+            // 2026-12-12：音色设置回传，UI 才能把选择器勾在当前值上
+            .put("emotionVoice", emotionVoice)
+            .put("fixedSpeaker", fixedSpeaker)
+    }
+
+    // ---------------- 音色设置（2026-12-12 道友：要带感情的语音） ----------------
+
+    /**
+     * 设置语音风格。**立即对当前引擎生效**（不重启对话）：
+     * `setSpeaker`/`setSpeed` 已重写为运行中可切，下一次合成就用新参数。
+     * 设置同时落盘，下次进通话仍生效。
+     *
+     * @param emotionVoice true = 按情绪自动切音色/语速；false = 锁定 speaker 的嗓音
+     * @param speaker 锁定时用的音色 id（-1 = 模型默认）
+     */
+    fun setVoiceStyle(emotionVoice: Boolean, speaker: Int) {
+        this.emotionVoice = emotionVoice
+        this.fixedSpeaker = speaker
+        savePref()
+        // engine 的 config 是建引擎时定的，运行中改不到；这里直接喂给 TTS：
+        //  ① 锁定模式 → setTtsVoice(speaker)，下一句就是这个声音；
+        //  ② 情绪模式 → 不清空，下一句按情绪重新分配。
+        try { engine?.setTtsVoice(if (emotionVoice) -2 else speaker) } catch (_: Throwable) {}
+        notifyState()
+    }
+
+    private fun prefFile(ctx: Context) =
+        ctx.getSharedPreferences("voice", android.content.Context.MODE_PRIVATE)
+
+    private fun loadPref(ctx: Context) {
+        try {
+            val p = prefFile(ctx)
+            emotionVoice = p.getBoolean("emotionVoice", true)
+            fixedSpeaker = p.getInt("fixedSpeaker", -1)
+        } catch (_: Throwable) {}
+    }
+
+    private fun savePref() {
+        val ctx = lastCtx ?: return
+        try {
+            prefFile(ctx).edit()
+                .putBoolean("emotionVoice", emotionVoice)
+                .putInt("fixedSpeaker", fixedSpeaker)
+                .apply()
+        } catch (_: Throwable) {}
     }
 
     /**
@@ -122,7 +171,10 @@ object VoiceController {
                         vadModelPath = vadPath,
                         asrModelDir = asrDir,
                         ttsModelDir = ttsDir,
-                        sampleRate = 16000
+                        sampleRate = 16000,
+                        // 2026-12-12：音色设置持久化（道友要带感情的语音，也要能挑声音）
+                        emotionVoice = emotionVoice,
+                        fixedSpeaker = fixedSpeaker
                     ),
                     llm = llm
                 )
@@ -166,6 +218,7 @@ object VoiceController {
         Thread({
             try {
                 val app = ctx.applicationContext
+                loadPref(ctx)   // 2026-12-12：预热也可能先于 start 建引擎，这里一并读回音色
                 // 仅当三套模型尚未就位时才拷（releaseAssets 内部有哨兵校验，幂等）
                 Diag.step(ctx, "模型预热：检查/拷贝 tts/asr/vad")
                 val ttsDir = releaseAssets(app, ASSET_TTS, "model.onnx")

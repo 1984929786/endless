@@ -14,5 +14,12 @@ data class VoiceConfig(
     /** TTS 模型（sherpa-onnx vits 中文）所属目录 */
     val ttsModelDir: String,
     /** 采样率，sherpa 与 AudioRecord 统一 16000 */
-    val sampleRate: Int = 16000
+    val sampleRate: Int = 16000,
+    /**
+     * 2026-12-12（道友：要带感情的语音）：是否按情绪切音色/语速。
+     * 关掉则全程用 [fixedSpeaker]/1.0 语速 —— 老用户习惯某个声音时能退回。
+     */
+    val emotionVoice: Boolean = true,
+    /** emotionVoice=false 时锁定的音色（-1 = 模型默认） */
+    val fixedSpeaker: Int = -1
 )

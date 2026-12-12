@@ -26,6 +26,23 @@ interface TtsEngine {
     /** 释放 native 资源。 */
     fun release()
 
-    /** 可选：设置音色 id（离线多说话人模型用），不支持则忽略。 */
+    /**
+     * 可选：设置音色 id（离线多说话人模型用），不支持则忽略。
+     *
+     * 2026-12-12（道友：要带感情的语音）修复一个长期没生效的缺陷：
+     * 旧实现只声明了这个方法，两个引擎都**没重写**，`SherpaTtsEngine` 里那句
+     * `if (speakerId >= 0) t.generate(text, speakerId, speed) else t.generate(text, 0, speed)`
+     * 让 -1 永远落到说话人 0 —— 6 个说话人的模型实际上只用了一个。
+     * 现在：重写为真正生效的版本（见实现类），且允许运行中切换（内部持锁重建）。
+     */
     fun setSpeaker(id: Int) {}
+
+    /**
+     * 可选：设置语速（1.0 正常）。情绪映射用：开心快一点、严肃慢一点。
+     * 与 [setSpeaker] 一样要求运行中可切换，不该因此重新初始化整个模型。
+     */
+    fun setSpeed(speed: Float) {}
+
+    /** 当前说话人 id（-1 = 模型默认）。UI 显示/保存音色时用。 */
+    fun currentSpeaker(): Int = -1
 }

@@ -519,13 +519,22 @@ class VoiceEngineListen(
 
     private fun enqueueSpeak(myTurn: Int, text: String) {
         speakPending.incrementAndGet()
+        // 2026-12-12（道友：要带感情的语音）：声音参数在这一句**入队时**就定下，
+        // 不能在 worker 里改 —— 队列里可能排着好几句，最后入队那向的情绪会把前几句一起改了。
+        val emotion = EmotionMap.stripTag(text).first
+        val body = EmotionMap.stripTag(text).second
+        val vp = if (config.emotionVoice) EmotionMap.params(emotion) else VoiceParams(config.fixedSpeaker, 1.0f)
         speakQ.execute {
             try {
                 if (myTurn != turnSeq.get()) return@execute   // 已被插话，丢弃
                 if (!ttsReady) { ttsReady = tts.init() }
                 if (!ttsReady) return@execute
+                // 音色/语速运行中可切（SherpaTtsEngine 已重写）
+                try { tts.setSpeaker(vp.speaker) } catch (_: Throwable) {}
+                try { tts.setSpeed(vp.speed) } catch (_: Throwable) {}
+                if (emotion != Emotion.NEUTRAL) log("音色：${emotion.label}")
                 ttsAudible.set(true)
-                try { tts.speak(text) } catch (_: Throwable) {}
+                try { tts.speak(body) } catch (_: Throwable) {}
                 ttsAudible.set(false)
             } finally {
                 speakPending.decrementAndGet()
@@ -567,6 +576,27 @@ class VoiceEngineListen(
             setState(VoiceState.SPEAKING)
             try { tts.speak(text) } catch (_: Throwable) {}
             finishSpeaking()
+        }
+    }
+
+    /**
+     * 2026-12-12（道友：要带感情的语音）：从 UI 切音色。
+     * @param id >=0 锁定该说话人；-2 = 解锁，交给情绪自动分配
+     * 只改引擎字段，不重建模型，下一句生效。`tts` 是 lazy，未初始化时直接跳过
+     * （下次 speak 时 enqueueSpeak 会按情绪设一次，所以不会丢设置）。
+     */
+    fun setTtsVoice(id: Int) {
+        if (!ttsReady) return
+        try {
+            if (id >= 0) {
+                tts.setSpeaker(id)
+                tts.setSpeed(1.0f)
+                log("音色锁定为 $id")
+            } else {
+                log("音色恢复为跟随情绪")
+            }
+        } catch (t: Throwable) {
+            Log.w("VoiceEngine", "切音色失败: ${t.message}")
         }
     }
 

@@ -992,6 +992,13 @@ class NativeBridge(private val context: Context) {
                 }
             }
             "stop" -> { VoiceController.stop(); ok(JSONObject().put("stopped", true)) }
+        // 2026-12-12（道友：要带感情的语音）：UI 也能选语音风格
+        "style" -> {
+            val em = a.optBoolean("emotionVoice", true)
+            val sp = a.optInt("speaker", -1)
+            VoiceController.setVoiceStyle(em, sp)
+            ok(JSONObject().put("emotionVoice", em).put("speaker", sp))
+        }
             "destroy" -> { VoiceController.destroy(); ok(JSONObject().put("destroyed", true)) }
             "interrupt" -> { VoiceController.interrupt(); ok(JSONObject().put("interrupted", true)) }
             "status" -> ok(VoiceController.infoJson())

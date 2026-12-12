@@ -349,6 +349,7 @@ jobs:
           #     治：App 内起 loopback SearXNG 代理，转给 SearchKit（bing/百度/sogou 实测可通）。
           #     守：协议对齐、只绑 127.0.0.1、env 与 config 两处同时写入。
           node ci/test_search_proxy.js
+          node ci/test_emotion_voice.js
 
           # 5) 最终产物校验：APK 里 lib/arm64-v8a/ 必须真有 11 个 .so。
           #    这一步就是“能用”与“看着构建成功”的分界线 —— 打包完直接查 APK 索引。
