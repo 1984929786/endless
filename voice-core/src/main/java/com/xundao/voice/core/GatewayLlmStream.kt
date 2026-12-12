@@ -198,8 +198,10 @@ class GatewayLlmStream(
 /** VAL_VOICE_PROMPT_TOPLEVEL
  * 语音场景系统提示（原 GatewayLlmStream.companion 私有常量，提成顶层供本地模型复用）。
  * 改提示词只改这里，网关与本地模型自动同步。
+ * 2026-12-12 CI：不能写 internal —— gate-core 是独立 Gradle 模块，
+ * internal 只在模块内可见，app 模块的 LocalModelStore 访问不到。
  */
-internal const val VOICE_SYSTEM_PROMPT = "你现在是用户的语音桌宠，正在和他实时语音对话。" +
+const val VOICE_SYSTEM_PROMPT = "你现在是用户的语音桌宠，正在和他实时语音对话。" +
             "规则：每次只回一到两句很短的口语，像朋友聊天，不超过50个字；不要用列表、分点、标题；" +
             "直接说人话，不要「好的」「当然」这类开场白；避免括号和表情符号；不要调用任何工具，直接回答。" +
             "直接说内容：不要在开头加任何标记、序号、括号说明或音效词。"
