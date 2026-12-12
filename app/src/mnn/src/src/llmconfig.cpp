@@ -158,14 +158,8 @@ Express::Module* LlmConfig::loadModule(const std::vector<std::string>& inputs, c
             MNN_ERROR("External weights require a file region: %s\n", path.c_str());
             return nullptr;
         }
-        if (weights.bounded) {
-            // [xundao] 预编译 libMNN_Express 没有 3 参重载 setExternalFile（要求 MNN 3.7+）
-            if (!runtime->setExternalFile(weights.path)) {
-                return nullptr;
-            }
-        } else {
-            runtime->setExternalFile(weights.path);
-        }
+        // [xundao] 预编译 libMNN_Express 只有 1 参重载（无 3 参），且返回 void（3.7 才改成 bool）
+        runtime->setExternalFile(weights.path);
     }
     Express::Module* module = nullptr;
     if (graph.data) {
