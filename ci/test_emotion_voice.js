@@ -154,5 +154,27 @@ for (const f of ['SherpaTtsEngine.kt', 'TtsEngine.kt', 'SystemTtsEngine.kt']) {
   if (/[^a-zA-Z.]of\(\s*m\.groupValues/.test(emo)) fail('stripTag 仍在裸调 of('); else ok('stripTag 调 emotionOf');
 }
 
+// 10) 2026-12-12 s36：提示词字符串拼接断裂（行尾 "..." 后面直接跟 const val）。
+// 症状：GatewayLlmStream.kt:59 Property getter or setter expected / Unresolved reference: const。
+// 根因：用脚本改提示词时删掉了一行末尾的 +，续行变成 companion object 里的裸表达式。
+{
+  const llm = fs.readFileSync(path.resolve(__dirname,'..','voice-core/src/main/java/com/xundao/voice/core/GatewayLlmStream.kt'),'utf8');
+  if (!/val VOICE_SYSTEM_PROMPT =/.test(llm)) fail('找不到 VOICE_SYSTEM_PROMPT');
+  else {
+    // 唯一可靠的判据：从赋值行起，拼接段之间必须有 +；遇到不是字符串行就结束。
+    const lines = llm.split('\n');
+    const start = lines.findIndex(l => /val VOICE_SYSTEM_PROMPT =/.test(l));
+    let broken = -1, segs = 0;
+    for (let i = start; i < start + 20 && i < lines.length; i++) {
+      const t = lines[i].trimEnd();
+      if (i > start && !t.includes('"')) break;          // 表达式已结束
+      if (i > start && !lines[i - 1].trimEnd().endsWith('+')) { broken = i; break; } // 上一段没 + 就接下一段
+      segs++;
+    }
+    if (broken > 0) fail('VOICE_SYSTEM_PROMPT 第 ' + broken + ' 行前一段缺 + （编译必断）');
+    else ok('提示词拼接完整（' + segs + ' 段）');
+  }
+}
+
 console.log(bad ? `FAIL 共 ${bad} 项` : 'PASS 情绪语音链路完整');
 process.exit(bad ? 1 : 0);

@@ -1,5 +1,11 @@
 package com.xundao.voice.core
 
+// 2026-12-12 s36 修编译失败（Unresolved reference: of）的根治写法：
+// 枚举伴生方法在 Kotlin 里必须走类名限定（Emotion.of），裸调 of 或依赖 import 都不进作用域。
+// 这里包一层顶层函数，调用点不写类名也不会再炸，且 null / 大小写 / 中文标记一并吃掉。
+fun emotionOf(key: String?): Emotion =
+    Emotion.values().firstOrNull { it.key.equals(key?.trim()?.lowercase()) } ?: Emotion.NEUTRAL
+
 /**
  * 情绪 → 语音参数映射（2026-12-12 道友：要带感情的语音）。
  *
@@ -14,12 +20,6 @@ package com.xundao.voice.core
  *  - 要做真情绪（哭腔/笑意）得上 EmotiVoice 那类模型（VITS 声学模型 + HiFTNet 声码器 +
  *    BERT 风格编码，约 500MB、要自写推理），体积与工程量另算。
  */
-// 2026-12-12 s36 修编译失败（Unresolved reference: of）的根治写法：
-// 枚举伴生方法在 Kotlin 里必须走类名限定（Emotion.of），裸调 of 或依赖 import 都不进作用域。
-// 这里包一层顶层函数，调用点不写类名也不会再炸，且 null / 大小写 / 中文标记一并吃掉。
-fun emotionOf(key: String?): Emotion =
-    Emotion.values().firstOrNull { it.key.equals(key?.trim()?.lowercase()) } ?: Emotion.NEUTRAL
-
 enum class Emotion(val key: String, val label: String) {
     NEUTRAL("neutral", "平常"),
     HAPPY("happy", "开心"),
