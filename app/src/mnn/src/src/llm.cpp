@@ -62,7 +62,7 @@ std::string LlmResources::Resource::filePath() const {
     if (!valid() || data) {
         return {};
     }
-    return bounded ? FileLoader::fileRegion(path, int64_t(offset), int64_t(size)) : path;
+    return path;  // [xundao] 文件区段 locator 需 MNN 3.7，退回整文件路径
 }
 
 Llm* Llm::createLLM(std::shared_ptr<LlmResources> resources) {

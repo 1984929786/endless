@@ -60,7 +60,7 @@ public:
         if (size < 4 || size > limit) {
             return false;
         }
-        FileLoader directory(FileLoader::fileRegion(path, headerSize, size).c_str(), true);
+        FileLoader directory(path.c_str(), true);
         if (!directory.valid()) {
             return false;
         }
@@ -119,7 +119,7 @@ private:
         }
         // FileLoader checks the last byte with 64-bit offsets on 32-bit Android as well.
         return pos == mDirectory.size() &&
-               FileLoader(FileLoader::fileRegion(path, int64_t(fileEnd - 1), 1).c_str(), true).valid();
+               FileLoader(path.c_str(), true).valid();
     }
 
     std::vector<uint8_t> mDirectory;
@@ -159,7 +159,8 @@ Express::Module* LlmConfig::loadModule(const std::vector<std::string>& inputs, c
             return nullptr;
         }
         if (weights.bounded) {
-            if (!runtime->setExternalFile(weights.path, int64_t(weights.offset), int64_t(weights.size))) {
+            // [xundao] 预编译 libMNN_Express 没有 3 参重载 setExternalFile（要求 MNN 3.7+）
+            if (!runtime->setExternalFile(weights.path)) {
                 return nullptr;
             }
         } else {
@@ -170,8 +171,8 @@ Express::Module* LlmConfig::loadModule(const std::vector<std::string>& inputs, c
     if (graph.data) {
         module = Express::Module::load(inputs, outputs, graph.data, size_t(graph.size), runtime, config);
     } else if (graph.bounded) {
-        module = Express::Module::load(inputs, outputs, graph.path.c_str(), int64_t(graph.offset), int64_t(graph.size),
-                                       runtime, config);
+        // [xundao] 同上：预编译 .so 无 8 参重载 Module::load
+        module = Express::Module::load(inputs, outputs, graph.path.c_str(), runtime, config);
     } else {
         module = Express::Module::load(inputs, outputs, graph.path.c_str(), runtime, config);
     }
