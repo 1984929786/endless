@@ -144,5 +144,15 @@ for (const f of ['SherpaTtsEngine.kt', 'TtsEngine.kt', 'SystemTtsEngine.kt']) {
   if (!/fun emotionOf\(/.test(emo)) fail('缺顶层 emotionOf 包装函数'); else ok('emotionOf 存在');
 }
 
+
+// 9) 2026-12-12 s36：Emotion 伴生对象里的 of() 在 object 作用域里裸调会 Unresolved reference，
+//    已删掉伴生 of，改用顶层 emotionOf。断言不许再出现伴生 of / 裸调 of(。
+{
+  const emo = read('EmotionMap.kt');
+  if (/fun of\(/.test(emo)) fail('Emotion 伴生对象又有 of()（会编译失败）'); else ok('无伴生 of()');
+  if (!/fun emotionOf\(/.test(emo)) fail('缺顶层 emotionOf()'); else ok('有顶层 emotionOf');
+  if (/[^a-zA-Z.]of\(\s*m\.groupValues/.test(emo)) fail('stripTag 仍在裸调 of('); else ok('stripTag 调 emotionOf');
+}
+
 console.log(bad ? `FAIL 共 ${bad} 项` : 'PASS 情绪语音链路完整');
 process.exit(bad ? 1 : 0);
