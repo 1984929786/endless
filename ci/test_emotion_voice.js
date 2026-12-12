@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const R = path.resolve(__dirname, '..', 'voice-core/src/main/java/com/xundao/voice/core');
+const APP = path.resolve(__dirname, '..', 'app/src/main/java/com/xundao/yongwuzhijing');
 const read = f => fs.readFileSync(path.join(R, f), 'utf8');
 let bad = 0;
 const fail = m => { console.log('FAIL ' + m); bad++; };
@@ -84,6 +85,26 @@ for (const f of ['SherpaTtsEngine.kt', 'TtsEngine.kt', 'SystemTtsEngine.kt']) {
       else ok('解析对: ' + inp + ' → ' + tag + '/' + JSON.stringify(body));
     }
   }
+}
+
+// 6) 2026-12-12 道友实机反馈“一句话里有男声也有女声”“还是不行”的回归守卫。
+//    三个必须同时成立的约定，任何一个被改回去都会重新出现“忽男忽女”。
+{
+  const eng = read('SherpaTtsEngine.kt');
+  if (!/vits-aishell3\.onnx/.test(eng)) fail('引擎不再认 vits-aishell3.onnx'); else ok('引擎支持 vits-aishell3.onnx');
+  if (!/noiseScale\s*=\s*0?\.(1|2|3)/.test(eng)) fail('noiseScale 回到高噪声（句内音色会抖）'); else ok('noiseScale 压低');
+  if (/noiseScale\s*=\s*0\.667f/.test(eng)) fail('noiseScale 又是 0.667'); else ok('noiseScale 不再是 0.667');
+
+  const live = read('VoiceEngineListen.kt');
+  if (!/fun turnSpeaker\(/.test(live)) fail('VoiceEngineListen 缺 turnSpeaker（句间音色不再锁定）'); else ok('turnSpeaker 存在');
+  if (!/tts\.setSpeaker\(lockSp\)/.test(live)) fail('入队分句没用锁定 speaker'); else ok('播放用锁定 speaker');
+  // 旧写法：每句按情绪切音色（= 一句里换人）不能回来
+  if (/tts\.setSpeaker\(vp\.speaker\)/.test(live)) fail('又回成每句换音色'); else ok('不再每句换音色');
+
+  const vcPath = path.join(APP, 'VoiceController.kt');
+  const vc = fs.existsSync(vcPath) ? fs.readFileSync(vcPath, 'utf8') : '';
+  if (!vc) fail('读不到 VoiceController.kt: ' + vcPath);
+  else if (/releaseAssets\(app, ASSET_TTS, "model\.onnx"\)/.test(vc)) fail('TTS 哨兵又改回 model.onnx（旧机器会重拷/误判）'); else ok('TTS 哨兵对齐新模型名');
 }
 
 console.log(bad ? `FAIL 共 ${bad} 项` : 'PASS 情绪语音链路完整');

@@ -524,15 +524,23 @@ class VoiceEngineListen(
         val emotion = EmotionMap.stripTag(text).first
         val body = EmotionMap.stripTag(text).second
         val vp = if (config.emotionVoice) EmotionMap.params(emotion) else VoiceParams(config.fixedSpeaker, 1.0f)
+        // 2026-12-12（道友：“一句话有男声有女声”）：情绪先只调语速，**音色不随句变**。
+        // 根因：每句一个情绪→一句一个 speaker，加上多说话人模型音域差异大，听感就是“忽男忽女”。
+        // 改法：emotionVoice 模式下，一句轮内锁定同一个 speaker（取第一句算出的），
+        //       只让语速随情绪走 —— “语气起伏”仍在，“换人”消失。
+        //       想换声音就让用户用 UI 的“嗓音A/B/C”，那是明确意图。
+        // 一轮内以**第一句算出的 speaker** 为准：后面分句的 want 可能因情绪不同而变化，
+        // 但我们只采纳首个，避免一句里跳音色。
+        val lockSp = if (config.emotionVoice) turnSpeaker(myTurn, vp.speaker) else vp.speaker
         speakQ.execute {
             try {
                 if (myTurn != turnSeq.get()) return@execute   // 已被插话，丢弃
                 if (!ttsReady) { ttsReady = tts.init() }
                 if (!ttsReady) return@execute
-                // 音色/语速运行中可切（SherpaTtsEngine 已重写）
-                try { tts.setSpeaker(vp.speaker) } catch (_: Throwable) {}
+                // 音色：锁本轮的 speaker；语速：跟情绪
+                try { tts.setSpeaker(lockSp) } catch (_: Throwable) {}
                 try { tts.setSpeed(vp.speed) } catch (_: Throwable) {}
-                if (emotion != Emotion.NEUTRAL) log("音色：${emotion.label}")
+                if (emotion != Emotion.NEUTRAL) log("情绪：${emotion.label}（语速 ${vp.speed}）")
                 ttsAudible.set(true)
                 try { tts.speak(body) } catch (_: Throwable) {}
                 ttsAudible.set(false)
@@ -541,6 +549,21 @@ class VoiceEngineListen(
                 maybeFinishAfterSpeak(myTurn)
             }
         }
+    }
+
+    /**
+     * 2026-12-12：一轮（一次提问到回答完）内锁定同一说话人。
+     * 第一个入队分句的 speaker 定为本轮音色，后续分句一律用它 —— 但语速仍各自按情绪调。
+     * 新一轮（turnSeq 变了）自然重置。
+     */
+    @Volatile private var speakerTurn = -1
+    @Volatile private var speakerIdThisTurn = -1
+    private fun turnSpeaker(myTurn: Int, want: Int): Int {
+        if (speakerTurn != myTurn) {
+            speakerTurn = myTurn
+            speakerIdThisTurn = want
+        }
+        return speakerIdThisTurn
     }
 
     @Volatile private var speakEndMarked = 0

@@ -63,7 +63,12 @@ class SherpaTtsEngine(
         ttsUnstable = false
         stopFlag = false
         val dir = File(modelDir)
-        val model = File(dir, "model.onnx")
+        // 2026-12-12：支持两代模型文件名。
+        //   旧：model.onnx + G_multisperaker_latest.json（sherpa-onnx-vits-zh-ll，6 说话人）
+        //   新：vits-aishell3.onnx（vits-zh-aishell3，真实多说话人女声，无 json 映射）
+        // 优先级：有 vits-aishell3.onnx 就用它 —— 文件名本身就是“这批资源是 aishell3”的标志，
+        // 不依赖 assets 里残留什么，避免旧 model.onnx 没被清掉时又选回旧模型。
+        val model = File(dir, "vits-aishell3.onnx").takeIf { it.exists() } ?: File(dir, "model.onnx")
         val tokens = File(dir, "tokens.txt")
         val lexicon = File(dir, "lexicon.txt")
         if (!model.exists() || !tokens.exists()) {
@@ -75,8 +80,14 @@ class SherpaTtsEngine(
             this.lexicon = lexicon.absolutePath
             this.dataDir = ""
             this.dictDir = ""
-            this.noiseScale = 0.667f
-            this.noiseScaleW = 0.8f
+            // 2026-12-12（道友“一句话有男声也有女声”）：
+            // 两个根源：① 每句断回切被独立合成，进度随机 → 一句里音高/metadata 差别很大；
+            //                  ② 不同说话人的分句被分到不同 speaker（vits-zh-ll 的 json 映射不稳定）。
+            // 修法：把噪声下限压低（noiseScale/noiseScaleW）→ 同一 speaker 的合成结果接近确定，
+            //        不再“同一句里随机变声”；音色差异完全由 speaker 控制。
+            // 音质代价：略干一点，但比“忽男忽女”可接受。
+            this.noiseScale = 0.25f
+            this.noiseScaleW = 0.4f
             this.lengthScale = 1.0f
         }
         val mc = OfflineTtsModelConfig().apply {

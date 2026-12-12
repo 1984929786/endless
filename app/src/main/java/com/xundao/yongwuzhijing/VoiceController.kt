@@ -154,7 +154,7 @@ object VoiceController {
             try {
                 val app = ctx.applicationContext
                 Diag.step(ctx, "开始 releaseAssets TTS")
-                val ttsDir = releaseAssets(app, ASSET_TTS, "model.onnx")
+                val ttsDir = releaseAssets(app, ASSET_TTS, "vits-aishell3.onnx")
                 Diag.step(ctx, "TTS 释放完 → 开始 ASR")
                 val asrDir = releaseAssets(app, ASSET_ASR, "encoder-epoch-99-avg-1.int8.onnx")
                 Diag.step(ctx, "ASR 释放完 → VAD")
@@ -220,8 +220,11 @@ object VoiceController {
                 val app = ctx.applicationContext
                 loadPref(ctx)   // 2026-12-12：预热也可能先于 start 建引擎，这里一并读回音色
                 // 仅当三套模型尚未就位时才拷（releaseAssets 内部有哨兵校验，幂等）
+                // 2026-12-12：TTS 哨兵从 model.onnx 换成 vits-aishell3.onnx（新模型文件名）。
+                // 原因：旧机器上 model.onnx 已存在，与新 assets 大小永不相等 → 每次重拷；
+                // 且 SherpaTtsEngine 优先选 vits-aishell3.onnx，哨兵不对齐会让人误判“没换模型”。
                 Diag.step(ctx, "模型预热：检查/拷贝 tts/asr/vad")
-                val ttsDir = releaseAssets(app, ASSET_TTS, "model.onnx")
+                val ttsDir = releaseAssets(app, ASSET_TTS, "vits-aishell3.onnx")
                 val asrDir = releaseAssets(app, ASSET_ASR, "encoder-epoch-99-avg-1.int8.onnx")
                 val vadPath = releaseSingle(app, ASSET_VAD, "silero_vad.onnx", asrDir)
                 Diag.step(ctx, "模型预热完成 tts=${if (ttsDir.isEmpty()) "缺" else "ok"} asr=${if (asrDir.isEmpty()) "缺" else "ok"} vad=${if (vadPath.isEmpty()) "缺" else "ok"}")

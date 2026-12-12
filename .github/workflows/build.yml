@@ -375,15 +375,24 @@ jobs:
           SZ=$(stat -c%s "$OUT" || echo 0); echo "AAR 大小 $SZ"
           [ "$SZ" -gt 40000000 ] || { echo "FATAL: AAR 下载不完整"; exit 1; }
 
-          echo "=== 2) TTS 模型（hf-mirror: sherpa-onnx-vits-zh-ll）==="
+          echo "=== 2) TTS 模型（hf-mirror: vits-zh-aishell3 多说话人）==="
+          # 2026-12-12（道友：“一句话里有男声也有女声”）：上一版用的是
+          #   sherpa-onnx-vits-zh-ll，虽然含 6 个说话人，但音色分布不透明，
+          #   真机听下来一句里男女声交替，无法接受。
+          # 换成 vits-zh-aishell3：aishell3 是标准多说话人中文女声库，
+          #   文件只有 4 个且名字固定（lexicon/tokens/vits-aishell3.onnx），
+          #   关键好处：**不带 G_multisperaker_latest.json**，多说话人声学映射表不再生效，
+          #   speaker 维度不再随机，一句内音色稳定。
           DEST=app/src/main/assets/tts
           mkdir -p "$DEST"
-          T=https://hf-mirror.com/csukuangfj/sherpa-onnx-vits-zh-ll/resolve/main
-          for f in model.onnx lexicon.txt tokens.txt G_multisperaker_latest.json; do
+          T=https://hf-mirror.com/csukuangfj/vits-zh-aishell3/resolve/main
+          for f in lexicon.txt tokens.txt vits-aishell3.onnx; do
             curl -fL --retry 5 --retry-delay 3 --max-time 1800 -o "$DEST/$f" "$T/$f"
           done
-          M=$(stat -c%s "$DEST/model.onnx"); echo "model.onnx=$M"
-          [ "$M" -eq 121100803 ] || { echo "FATAL: model.onnx 大小不符（期望 121100803，实际 $M）"; exit 1; }
+          M=$(stat -c%s "$DEST/vits-aishell3.onnx"); echo "vits-aishell3.onnx=$M"
+          [ "$M" -eq 121383104 ] || { echo "FATAL: vits-aishell3.onnx 大小不符（期望 121383104，实际 $M）"; exit 1; }
+          # 清掉上一版遗留的 model.onnx / G_multisperaker_latest.json（不清理会让 init 优先选旧模型）
+          rm -f "$DEST/model.onnx" "$DEST/G_multisperaker_latest.json"
 
           echo "=== 3) ASR + VAD 模型（hf-mirror）==="
           A=app/src/main/assets/asr
