@@ -548,6 +548,30 @@ class NativeBridge(private val context: Context) {
     // 和 agentStream 的差别：不发 HTTP。直接把拼好的历史拼成一段 prompt 丢给 JNI，
     // 逐块写进同一个 StreamHandle —— 界面用不用区分来源，所以不用改前端。
     // 不带工具：本地 0.5B 模型不会走 tool_calls，硬塞只会乱。
+    /**
+     * 2026-12-13 s46：把本地模型目录的实际情况报给界面。
+     * 道友实机：模型页显示“已下载”，聊天却报“加载失败”——说明界面的状态跟磁盘不一致。
+     * 不再猜，直接把目录、每个文件的真实字节数和校验结果摆出来。
+     */
+    private fun localDiag(id: String): String {
+        val d = try { com.xundao.direct.LocalModelStore.dir(context, id) } catch (t: Throwable) {
+            return "无法定位模型目录：" + (t.message ?: t.javaClass.simpleName)
+        }
+        val sb = StringBuilder()
+        sb.append("目录：").append(d.absolutePath).append('\n')
+        if (!d.exists()) {
+            sb.append("目录不存在 —— 模型根本没下载到这个位置")
+            return sb.toString()
+        }
+        val fs = d.listFiles()?.sortedBy { it.name } ?: emptyList()
+        sb.append("文件数：").append(fs.size).append('\n')
+        for (f in fs) sb.append(f.name).append("  ").append(f.length()).append(" B\n")
+        val libErr = com.xundao.direct.LocalLlmSession.loadLibrary()
+        sb.append("native 库：").append(if (libErr == null) "加载正常" else "加载失败 " + libErr).append('\n')
+        sb.append("就绪判定：").append(if (com.xundao.direct.LocalModelStore.isReady(context, id)) "通过" else "不通过")
+        return sb.toString()
+    }
+
     private fun agentLocal(modelId: String, history: JSONArray, h: StreamHandle) {
         try {
             val s = try { com.xundao.direct.LocalModelStore.session(context, modelId) } catch (e: Throwable) {
@@ -557,7 +581,7 @@ class NativeBridge(private val context: Context) {
                 return
             }
             if (s == null) {
-                h.fail("本地模型加载失败（" + modelId + "）：可能是模型文件不完整或内存不够")
+                h.fail("本地模型加载失败（" + modelId + "）：可能是模型文件不完整或内存不够\n===== 自检 =====\n" + localDiag(modelId))
                 return
             }
             s.setMaxNewTokens(1024)
