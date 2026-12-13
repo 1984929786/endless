@@ -79,9 +79,61 @@ void ReportLlmSetConfigToFirebase(const std::string& stage, const std::string& c
 
 extern "C" {
 
+// --------------------------------------------------------------------------
+// 2026-12-13 s48：JNI 注册改为 RegisterNatives 显式表。
+//
+// 实机根因：s47 已经把 dlopen 修通（libmnnllmapp.so 能加载），但调 initNative 时报
+//   No implementation found for long com.xundao.direct.LocalLlmSession.initNative(
+//       java.lang.String, java.util.List, java.lang.String, java.lang.String)
+// 而 .dynsym 里 Java_com_xundao_direct_LocalLlmSession_initNative 确实存在。
+// 也就是说：符号在、名字对，但 JNI 还是没认 —— 靠「名字长路径」匹配的方式太脆，
+// 一个参数类型差一点（比如接口 vs 类、varargs、nullable 变了）就全静默失效，
+// 而且报错只给你一句 No implementation found，完全看不出是哪一位不对。
+//
+// 改成显式表：签名写在表里，JNI 自己按签名去 Kotlin 声明里核对；
+// 对不上就在 loadLibrary() 时直接抛，报错里带方法名和签名，不再等到调用时才炸。
+// 原来那些 Java_... 导出函数保留不动（表里引用的就是它们），零逻辑改动。
+// --------------------------------------------------------------------------
+static const JNINativeMethod kXundaoMethods[] = {
+    {"initNative",
+     "(Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;)J",
+     (void *) Java_com_xundao_direct_LocalLlmSession_initNative},
+    {"submitNative",
+     "(JLjava/lang/String;ZLcom/xundao/direct/GenerateProgressListener;)Ljava/util/HashMap;",
+     (void *) Java_com_xundao_direct_LocalLlmSession_submitNative},
+    {"resetNative", "(J)V", (void *) Java_com_xundao_direct_LocalLlmSession_resetNative},
+    {"releaseNative", "(J)V", (void *) Java_com_xundao_direct_LocalLlmSession_releaseNative},
+    {"updateSystemPromptNative", "(JLjava/lang/String;)V",
+     (void *) Java_com_xundao_direct_LocalLlmSession_updateSystemPromptNative},
+    {"updateMaxNewTokensNative", "(JI)V",
+     (void *) Java_com_xundao_direct_LocalLlmSession_updateMaxNewTokensNative},
+};
+
 JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     g_jvm = vm;
     __android_log_print(ANDROID_LOG_DEBUG, "MNN_DEBUG", "JNI_OnLoad");
+    JNIEnv *env = nullptr;
+    if (vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_4) != JNI_OK || env == nullptr) {
+        return JNI_VERSION_1_4;
+    }
+    jclass cls = env->FindClass("com/xundao/direct/LocalLlmSession");
+    if (cls == nullptr) {
+        __android_log_print(ANDROID_LOG_ERROR, "MNN_DEBUG", "RegisterNatives: LocalLlmSession class not found");
+        return JNI_VERSION_1_4;
+    }
+    const int n = static_cast<int>(sizeof(kXundaoMethods) / sizeof(kXundaoMethods[0]));
+    if (env->RegisterNatives(cls, kXundaoMethods, n) != JNI_OK) {
+        // 注册失败必然意味着 Kotlin 声明与上表签名不一致。抛出去比静默留雷好：
+        // Java 侧 System.loadLibrary 会拿到 UnsatisfiedLinkError，直接看到原因。
+        __android_log_print(ANDROID_LOG_ERROR, "MNN_DEBUG",
+                            "RegisterNatives FAILED (%d methods) - Java declaration mismatch", n);
+        jclass ex = env->FindClass("java/lang/UnsatisfiedLinkError");
+        if (ex) {
+            env->ThrowNew(ex, "JNI RegisterNatives failed: Kotlin 声明与 kXundaoMethods 签名不一致");
+        }
+        return JNI_VERSION_1_4;
+    }
+    __android_log_print(ANDROID_LOG_DEBUG, "MNN_DEBUG", "RegisterNatives ok (%d methods)", n);
     return JNI_VERSION_1_4;
 }
 
@@ -89,6 +141,14 @@ JNIEXPORT void JNI_OnUnload(JavaVM *vm, void *reserved) {
     g_jvm = nullptr;
     __android_log_print(ANDROID_LOG_DEBUG, "MNN_DEBUG", "JNI_OnUnload");
 }
+
+// 2026-12-13 s48：为了 RegisterNatives 表能引用它，先声明。
+JNIEXPORT jlong JNICALL Java_com_xundao_direct_LocalLlmSession_initNative(JNIEnv *env,
+                                                                         jobject thiz,
+                                                                         jstring modelDir,
+                                                                         jobject chat_history,
+                                                                         jstring mergeConfigStr,
+                                                                         jstring configJsonStr);
 
 JNIEXPORT jlong JNICALL Java_com_xundao_direct_LocalLlmSession_initNative(JNIEnv *env,
                                                                                   jobject thiz,
@@ -146,6 +206,13 @@ JNIEXPORT jlong JNICALL Java_com_xundao_direct_LocalLlmSession_initNative(JNIEnv
     return reinterpret_cast<jlong>(llm_session);
 }
 
+
+JNIEXPORT jobject JNICALL Java_com_xundao_direct_LocalLlmSession_submitNative(JNIEnv *env,
+                                                                              jobject thiz,
+                                                                              jlong llmPtr,
+                                                                              jstring inputStr,
+                                                                              jboolean keepHistory,
+                                                                              jobject progressListener);
 
 JNIEXPORT jobject JNICALL Java_com_xundao_direct_LocalLlmSession_submitNative(JNIEnv *env,
                                                                                       jobject thiz,
@@ -484,6 +551,11 @@ Java_com_xundao_direct_LocalLlmSession_updateMaxNewTokensNative(JNIEnv *env, job
 
 }
 extern "C"
+JNIEXPORT void JNICALL
+Java_com_xundao_direct_LocalLlmSession_updateSystemPromptNative(JNIEnv *env, jobject thiz,
+                                                                        jlong llm_ptr,
+                                                                        jstring system_promp_j);
+
 JNIEXPORT void JNICALL
 Java_com_xundao_direct_LocalLlmSession_updateSystemPromptNative(JNIEnv *env, jobject thiz,
                                                                         jlong llm_ptr,
