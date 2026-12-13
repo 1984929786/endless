@@ -35,6 +35,10 @@ object Boot {
             if (!bs.hasActive()) return
             val id = bs.activeId()
             val model = bs.activeModel()
+            // 2026-12-13 s42：本地模型（mnn-local）是假 provider —— 它不走 HTTP，本地推理走 JNI。
+            // 把它写进 openclaw.json 的 models.providers 会让网关判 api 非法、整份配置作废、进程直接退出
+            // （实机：Invalid config ... models.providers.mnn-local.api）。所以这条不补。
+            if (id == "mnn-local") return
             val cfgFile = File(ctx.filesDir, "openclaw/home/openclaw.json")
             val cfg = try { org.json.JSONObject(cfgFile.readText()) } catch (_: Throwable) { org.json.JSONObject() }
             val primary = cfg.optJSONObject("agents")?.optJSONObject("defaults")

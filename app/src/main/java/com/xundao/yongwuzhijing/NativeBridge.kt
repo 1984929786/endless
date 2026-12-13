@@ -478,9 +478,26 @@ class NativeBridge(private val context: Context) {
         if (text.isNotBlank()) {
             try { Knowledge.appendDaily(context, "用户：" + text.replace(Regex("\\s+"), " ").take(200)) } catch (_: Throwable) {}
         }
+        // 本地模型走哪条路：brain 里 active 就是 mnn-local，或前端点名 mnn-local/xxx
+        val isLocal = BrainStore.get(context).isLocalActive() || a.optString("model").startsWith("mnn-local/")
         val strategy: String
-        when (mode) {
-            "direct" -> {
+        when {
+            // 2026-12-13 s42（实机：聊天区报 `unknown protocol: local`）：
+            // 「本机运行」的模型不走 HTTP —— 网关收到 model=mnn-local/xxx 会当成未知协议拒掉（还连带拒绝启动）。
+            // 所以聊天要走 JNI，和语音同一条路。
+            isLocal -> {
+                strategy = "local_mnn"
+                val mid = BrainStore.get(context).activeModel()
+                gw.appendUserMessage(sessionId, text, imgPath, imgMime)
+                h.onFinish = { done -> gw.appendAssistantMessage(sessionId, done) }
+                val hist = gw.openaiHistoryMulti(sessionId, userText, imgPaths, imgMime)
+                if (!com.xundao.direct.LocalModelStore.isReady(context, mid)) {
+                    h.fail("本地模型 " + mid + " 还没下载完，去「添加模型 → 本机运行」下载")
+                } else {
+                    pool.execute { agentLocal(mid, hist, h) }
+                }
+            }
+            mode == "direct" -> {
                 strategy = "direct"
                 gw.appendUserMessage(sessionId, text, imgPath, imgMime)
                 val hist = gw.directHistoryMulti(sessionId, userText, imgPaths, imgMime)
@@ -492,7 +509,7 @@ class NativeBridge(private val context: Context) {
                 h.onFinish = { done -> gw.appendAssistantMessage(sessionId, done) }
                 pool.execute { agentStream(store.currentProvider(), model, hist, h) }
             }
-            "gateway_cli" -> {
+            mode == "gateway_cli" -> {
                 strategy = "gateway_cli"
                 // 2026-12-01：CLI 模式由 openclaw agent 自己写会话文件，
                 // 以前这里先 appendUserMessage 会写出一条孤立的用户消息，读回时对不上。
@@ -526,6 +543,64 @@ class NativeBridge(private val context: Context) {
     // 真正的"放开"不是给个开关，而是让模型自己能把事做完：
     //   想查 → search_web；要记 → remember_fact；要写代码 → file_write → code_check → 自己修。
     // 这一层就是那个闭环。上限 6 轮，防止它在两个工具之间打转。
+    // ================= 本地模型（MNN）聊天流（2026-12-13 s42） =================
+    //
+    // 和 agentStream 的差别：不发 HTTP。直接把拼好的历史拼成一段 prompt 丢给 JNI，
+    // 逐块写进同一个 StreamHandle —— 界面用不用区分来源，所以不用改前端。
+    // 不带工具：本地 0.5B 模型不会走 tool_calls，硬塞只会乱。
+    private fun agentLocal(modelId: String, history: JSONArray, h: StreamHandle) {
+        try {
+            val s = com.xundao.direct.LocalModelStore.session(context, modelId)
+            if (s == null) {
+                h.fail("本地模型加载失败（" + modelId + "）：可能是模型文件不完整或内存不够")
+                return
+            }
+            s.setMaxNewTokens(1024)
+            s.setSystemPrompt(Knowledge.sysPrompt(context, "", ""))
+            // 历史只在本次调用拼：keepHistory=false，避免引擎内部累积出重复上下文
+            val sb = StringBuilder()
+            for (i in 0 until history.length()) {
+                val m = history.optJSONObject(i) ?: continue
+                val role = m.optString("role")
+                if (role != "user" && role != "assistant") continue
+                val c = m.opt("content")
+                val t = when (c) {
+                    is String -> c
+                    is JSONArray -> {
+                        val b = StringBuilder()
+                        for (k in 0 until c.length()) {
+                            val p = c.optJSONObject(k) ?: continue
+                            if (p.optString("type") == "text") b.append(p.optString("text"))
+                        }
+                        b.toString()
+                    }
+                    else -> ""
+                }
+                if (t.isBlank()) continue
+                sb.append(if (role == "user") "用户：" else "助手：").append(t.trim()).append("\n")
+            }
+            sb.append("助手：")
+            h.step("本地模型 " + modelId + " 推理中…")
+            h.markStarted()
+            s.generate(sb.toString(), false) { chunk ->
+                if (h.isCancelled()) {
+                    true
+                } else {
+                    if (!chunk.isNullOrEmpty()) {
+                        h.appendText(chunk)
+                        h.progress()
+                    }
+                    false
+                }
+            }
+            if (h.isCancelled()) h.fail("已停止")
+            else if (h.textOf().isBlank()) h.fail("本地模型没有输出" + (s.lastError?.let { "：" + it } ?: ""))
+            else h.markDone()
+        } catch (t: Throwable) {
+            h.fail("本地推理失败：" + (t.message ?: t.javaClass.simpleName))
+        }
+    }
+
     private fun agentStream(provider: JSONObject, model: String, history: JSONArray, h: StreamHandle) {
         val projRoot = ProjectKit.root(context)
         val tools = try { ToolLoop.spec() } catch (t: Throwable) { JSONArray() }

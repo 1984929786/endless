@@ -612,6 +612,9 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             val stamped = File(root, "config.stamp")
             val freshInstall = !stamped.exists() || stamped.readText().trim() != ver
             val changed = writeConfigIfNeeded()
+            // 2026-12-13 s42：哪怕配置不需要重写，也要把 mnn-local 这类假 provider 清掉——
+            // 只要它在，网关就会「Invalid config」直接退出，界面只显示“进程已退出”。
+            sanitizeConfigFile()
             if (changed) {
                 // 2026-12-05 修「加模型后网关反复起停」：
                 // restart() 已经先 stop() 过了，这里再无条件 stop() 就是**第二次 stop**：
@@ -1075,6 +1078,49 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         agents.put("defaults", defaults)
         cfg.put("agents", agents)
         return cfg
+    }
+
+    /** 清掉假 provider（mnn-local），防止一份坏配置把网关锁死在「进程已退出」 */
+    fun sanitizeConfigFile() {
+        try {
+            val f = cfgFile()
+            if (!f.exists()) return
+            val cfg = JSONObject(f.readText())
+            val before = cfg.toString()
+            sanitizeConfig(cfg)
+            if (cfg.toString() != before) {
+                f.writeText(cfg.toString(2))
+                Boot.trace(ctx, "已从 openclaw.json 清掉 mnn-local 假 provider")
+            }
+        } catch (t: Throwable) {
+            Boot.trace(ctx, "清理配置失败: " + (t.message ?: t.javaClass.simpleName))
+        }
+    }
+
+    private fun sanitizeConfig(cfg: JSONObject) {
+        // 2026-12-13 s42（实机：网关一启动就退出，界面只显示「网关进程已退出」）：
+        // 真因是 models.providers.mnn-local.api 非法 —— 网关校整个配置，一个字段错就拒绝读取，
+        // 连 gateway.port 都读不到。本地模型不走 HTTP，它就不该出现在这个表里。
+        // 所以启动前一律删掉：宁可让用户重选一次模型，也不能让网关起不来。
+        try {
+            val prov = cfg.optJSONObject("models")?.optJSONObject("providers") ?: return
+            val bad = ArrayList<String>()
+            val keys = prov.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                if (k == "mnn-local" || k.startsWith("mnn-local-")) bad.add(k)
+            }
+            for (k in bad) prov.remove(k)
+            if (bad.isNotEmpty()) {
+                // 当前模型如果指着假的 provider，改成空 letting 用户重选（不能让它停在无效值上）
+                val defs = cfg.optJSONObject("agents")?.optJSONObject("defaults")
+                val pm = defs?.optJSONObject("model")?.optString("primary", "") ?: ""
+                if (pm.startsWith("mnn-local/")) defs?.put("model", JSONObject().put("primary", ""))
+                val allow = defs?.optJSONObject("models")
+                if (allow != null) for (k in bad) allow.remove(k)
+                Boot.trace(ctx, "清理无效 provider：" + bad.joinToString(","))
+            }
+        } catch (_: Throwable) {}
     }
 
     /**
