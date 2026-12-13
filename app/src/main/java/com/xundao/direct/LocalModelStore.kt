@@ -255,11 +255,14 @@ object LocalModelStore {
         // 加载日志：真因写进 logcat，用户截图时能看见到底哪一步失败
         Log.d(TAG, "load " + id + " files=" + (d.list()?.joinToString(",") ?: "none") + " llmCfg=" + llmConfig.length + "B")
         val s = LocalLlmSession(id, d.absolutePath)
+        // 2026-12-13 s43：native 现在会抛带真因的 IllegalStateException，必须原样往上抛，
+        // 不能吞成 null —— 否则界面永远只能显示“可能是文件不完整”这句猜的话。
         val ok = s.load(null, llmConfig, runConfig)
         if (!ok) {
-            Log.e(TAG, "load 失败: ${s.lastError}")
+            val err = s.lastError ?: "未知原因"
+            Log.e(TAG, "load 失败: $err")
             s.release()
-            return null
+            throw IllegalStateException(err)
         }
         cachedSession = s
         cachedId = id
@@ -300,7 +303,10 @@ class LocalLlmStream(
             // 另外 session() 返回可空，val 局部变量在判空后才能 smart cast。
             run job@{
             try {
-                val s = LocalModelStore.session(ctx, modelId)
+                val s = try { LocalModelStore.session(ctx, modelId) } catch (e: Throwable) {
+                    onError(e)
+                    return@job
+                }
                 if (s == null) {
                     onError(IllegalStateException("本地模型未就绪：请先在「添加模型 → 本机运行」里下载"))
                     return@job
