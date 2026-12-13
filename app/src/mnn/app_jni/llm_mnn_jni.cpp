@@ -27,6 +27,32 @@ constexpr const char* kReportMethodName = "reportLlmSetConfig";
 constexpr const char* kReportMethodSignature = "(Ljava/lang/String;Ljava/lang/String;)V";
 }
 
+// 2026-12-13 s48b：所有 JNI 函数的前置声明必须放在这里（文件顶部、extern "C" 块之前），
+// 因为 RegisterNatives 函数表在 JNI_OnLoad 里就要引用它们的地址。
+// 教训：声明写在定义旁边没用——表在文件前面，编译器按顺序看，前面看不到后面。
+extern "C" {
+JNIEXPORT jlong JNICALL Java_com_xundao_direct_LocalLlmSession_initNative(JNIEnv *env, jobject thiz,
+                                                                         jstring modelDir,
+                                                                         jobject chat_history,
+                                                                         jstring mergeConfigStr,
+                                                                         jstring configJsonStr);
+JNIEXPORT jobject JNICALL Java_com_xundao_direct_LocalLlmSession_submitNative(JNIEnv *env, jobject thiz,
+                                                                              jlong llmPtr,
+                                                                              jstring inputStr,
+                                                                              jboolean keepHistory,
+                                                                              jobject progressListener);
+JNIEXPORT void JNICALL Java_com_xundao_direct_LocalLlmSession_resetNative(JNIEnv *env, jobject thiz,
+                                                                          jlong llmPtr);
+JNIEXPORT void JNICALL Java_com_xundao_direct_LocalLlmSession_releaseNative(JNIEnv *env, jobject thiz,
+                                                                            jlong llmPtr);
+JNIEXPORT void JNICALL Java_com_xundao_direct_LocalLlmSession_updateSystemPromptNative(JNIEnv *env, jobject thiz,
+                                                                                       jlong llm_ptr,
+                                                                                       jstring system_promp_j);
+JNIEXPORT void JNICALL Java_com_xundao_direct_LocalLlmSession_updateMaxNewTokensNative(JNIEnv *env, jobject thiz,
+                                                                                       jlong llm_ptr,
+                                                                                       jint max_new_tokens);
+}
+
 void ReportLlmSetConfigToFirebase(const std::string& stage, const std::string& config_json) {
     // [xundao] crash report disabled：不依赖 com.alibaba.mnnllm 的 Java 类
     return;
@@ -142,14 +168,7 @@ JNIEXPORT void JNI_OnUnload(JavaVM *vm, void *reserved) {
     __android_log_print(ANDROID_LOG_DEBUG, "MNN_DEBUG", "JNI_OnUnload");
 }
 
-// 2026-12-13 s48：为了 RegisterNatives 表能引用它，先声明。
-JNIEXPORT jlong JNICALL Java_com_xundao_direct_LocalLlmSession_initNative(JNIEnv *env,
-                                                                         jobject thiz,
-                                                                         jstring modelDir,
-                                                                         jobject chat_history,
-                                                                         jstring mergeConfigStr,
-                                                                         jstring configJsonStr);
-
+// 2026-12-13 s48：声明已统一提到文件顶部（见 kXundaoMethods 上方），这里不再重复。
 JNIEXPORT jlong JNICALL Java_com_xundao_direct_LocalLlmSession_initNative(JNIEnv *env,
                                                                                   jobject thiz,
                                                                                   jstring modelDir,
@@ -206,13 +225,6 @@ JNIEXPORT jlong JNICALL Java_com_xundao_direct_LocalLlmSession_initNative(JNIEnv
     return reinterpret_cast<jlong>(llm_session);
 }
 
-
-JNIEXPORT jobject JNICALL Java_com_xundao_direct_LocalLlmSession_submitNative(JNIEnv *env,
-                                                                              jobject thiz,
-                                                                              jlong llmPtr,
-                                                                              jstring inputStr,
-                                                                              jboolean keepHistory,
-                                                                              jobject progressListener);
 
 JNIEXPORT jobject JNICALL Java_com_xundao_direct_LocalLlmSession_submitNative(JNIEnv *env,
                                                                                       jobject thiz,
@@ -551,11 +563,6 @@ Java_com_xundao_direct_LocalLlmSession_updateMaxNewTokensNative(JNIEnv *env, job
 
 }
 extern "C"
-JNIEXPORT void JNICALL
-Java_com_xundao_direct_LocalLlmSession_updateSystemPromptNative(JNIEnv *env, jobject thiz,
-                                                                        jlong llm_ptr,
-                                                                        jstring system_promp_j);
-
 JNIEXPORT void JNICALL
 Java_com_xundao_direct_LocalLlmSession_updateSystemPromptNative(JNIEnv *env, jobject thiz,
                                                                         jlong llm_ptr,
