@@ -503,9 +503,14 @@ jobs:
               cp -f "$f" "$DEST/$out"; echo "copy $out"
             fi
           done
-          ls -l $DEST/libMNN.so $DEST/libMNN_Express.so $DEST/libllm.so $DEST/libc++_shared.so
+          ls -l $DEST/libMNN.so $DEST/libMNN_Express.so $DEST/libc++_shared.so
+          # 2026-12-13 s47：libllm.so 必须彻底跑跑 —— 我们的 libmnnllmapp.so 已自己编了引擎源码，
+          # 而官方 prebuilt libllm.so 的 NEEDED 里有 libMNN_Vulkan/CL/OpenCV/Audio 四个库
+          # （只有 MNN 官方 APK 才带），留着它下次谁 dlopen 就又死。
+          rm -f $DEST/libllm.so
+          echo "已剔除 libllm.so（引擎源码已编入 libmnnllmapp.so）"
           # CMAKE 读的就是这个目录，断言三个 MNN 导入文件都在（不含 c++_shared）
-          for n in MNN MNN_Express llm; do
+          for n in MNN MNN_Express; do
             [ -f "$DEST/lib$n.so" ] || { echo "::error title=MNN::缺失 $DEST/lib$n.so"; exit 1; }
           done
 
@@ -542,7 +547,16 @@ jobs:
           # 2026-12-12 s39：MNN 引擎产物必须在。只查存在不算通过 —— s39 的验收就是这一条。
           grep -q 'lib/arm64-v8a/libmnnllmapp\.so$' /tmp/apklibs.txt \
             || { echo "::error title=MNN::APK 里没有 libmnnllmapp.so"; exit 1; }
-          echo "--- MNN 引擎 libmnnllmapp.so 已打包 ---"
+          # 2026-12-13 s47：libllm.so 不能出现在 APK 里（见上）。
+          if grep -q 'lib/arm64-v8a/libllm\.so$' /tmp/apklibs.txt; then
+            echo "::error title=MNN::APK 里不应出现 libllm.so（会引发 libMNN_Vulkan.so 缺失的 dlopen 失败）"; exit 1
+          fi
+          # s47 守护：libmnnllmapp.so 的 NEEDED 不得再包含 MNN 插件库
+          unzip -p "$APK" lib/arm64-v8a/libmnnllmapp.so > /tmp/apk_engine.so
+          if strings /tmp/apk_engine.so 2>/dev/null | grep -qE '^libMNN_(Vulkan|CL)\.so$|^libMNN(OpenCV|Audio)\.so$'; then
+            echo "::error title=MNN::libmnnllmapp.so 仍依赖 MNN 插件库（Vulkan/CL/OpenCV/Audio）"; exit 1
+          fi
+          echo "--- MNN 引擎 libmnnllmapp.so 已打包，且不依赖插件库 ---"
           # 2026-12-13 s41 守护：APK 里只能有一份 libc++_shared.so，且必须是 Termux 那份（给 node 用）。
           # 判据用真实字节数比对，不是靠「看起来没问题」：NDK 那份更大且缺 __hash_memory。
           TERMUX_CXX=$(stat -c%s app/src/main/jniLibs/arm64-v8a/libc++_shared.so)

@@ -63,7 +63,15 @@ set(LIB_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../main/jniLibs/arm64-v8a")
 # needs (e.g. _ZNSt6__ndk113__hash_memoryEPKvm) -> node fails to start -> gateway can't
 # bind -> "port unreachable". So this engine uses its own static STL
 # (ANDROID_STL=c++_static set in app/build.gradle), never the shared one.
-foreach(lib MNN MNN_Express llm)
+# 2026-12-13 s47：**不能** link prebuilt 的 libllm.so。
+# 它的 NEEDED 里硬绑了 4 个 MNN 官方 APK 才带的插件：
+#   libMNN_Vulkan.so / libMNN_CL.so / libMNNOpenCV.so / libMNNAudio.so
+# 本仓库从来没有这 4 个文件 → dlopen libllm.so 直接失败（实机报 "library libMNN_Vulkan.so not found"）。
+# 而这些符号我们自己编的引擎源码全都提供了：
+#   MNN::Transformer::Llm / LlmConfig / Sampler / Tokenizer / Generate 全在 ENGINE_SRCS 里。
+# 所以引擎源码直接跟 libMNN + libMNN_Express 连（它们 NEEDED 只有系统库），绕开这个死结。
+# 真实 CPU 推算路径也不碰 Vulkan/CL/OpenCV/Audio。
+foreach(lib MNN MNN_Express)
     add_library(${lib} SHARED IMPORTED)
     set_target_properties(${lib} PROPERTIES IMPORTED_LOCATION "${LIB_PATH}/lib${lib}.so")
     target_link_libraries(mnnllmapp ${lib})
@@ -73,3 +81,5 @@ target_link_libraries(mnnllmapp android log)
 
 target_compile_definitions(mnnllmapp PRIVATE GIT_COMMIT_ID="unknown")
 target_compile_options(mnnllmapp PRIVATE -std=c++17 -fexceptions -frtti -O2)
+# 2026-12-13 s47：不再 link libllm.so 后，APK 也不能再带它 —— 否则它在那躺着，
+# 以后谁 dlopen 一下就又踩同一个坑。构建后由 CI 从 jniLibs 和 APK 里双双剔除。

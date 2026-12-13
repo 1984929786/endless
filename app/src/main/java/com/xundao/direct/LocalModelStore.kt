@@ -120,6 +120,9 @@ object LocalModelStore {
     }
     fun dir(ctx: Context, id: String) = File(root(ctx), id)
 
+    /** 2026-12-13 s47：nativeLibraryDir（系统已解压的 .so 目录），给 MNN 解析依赖用 */
+    fun libDir(ctx: Context) = File(ctx.applicationInfo.nativeLibraryDir)
+
     fun isReady(ctx: Context, id: String): Boolean {
         val d = dir(ctx, id)
         // 2026-12-13 s45：以前只查 4 个文件，漏了 llm_config.json（模型结构）和 tokenizer。
@@ -257,15 +260,30 @@ object LocalModelStore {
         cachedSession?.release()
         cachedSession = null
         cachedId = null
-        val libErr = LocalLlmSession.loadLibrary()
-        if (libErr != null) {
-            Log.e(TAG, "loadLibrary 失败: $libErr")
-            return null
-        }
+        // 2026-12-13 s47（实机自检块定案）：模型 6 个文件全齐、isReady 通过，卡在
+        //   dlopen failed: library "libMNN_Vulkan.so" not found (needed by libllm.so)
+        // 拆 ELF 得知 libllm.so 的 NEEDED 里硬绑了 4 个插件库：
+        //   libMNN_Vulkan.so / libMNN_CL.so / libMNNOpenCV.so / libMNNAudio.so
+        // 它们只存在于 MNN 官方 APK，我们仓库从来没有，所以 cp 预编译 so 那一步一直是缺的。
+        // 修法不去碰 MNN 编译（要交叉编整套 ARM64 kernel），而是把这 4 个同版本官方库
+        // 一起放进 jniLibs（见 .github/workflows/build.yml 的 MNN 插件下载步骤）。
+        // 这里仅做「缺哪个就说哪个」— 不再靠后续 UnsatisfiedLinkError 里一句 dlopen 报错去猜。
+        val missLib = listOf("libMNN_Vulkan.so", "libMNN_CL.so", "libMNNOpenCV.so", "libMNNAudio.so")
+            .filter { !File(libDir(ctx), it).exists() }
+        if (missLib.isNotEmpty()) Log.w(TAG, "MNN 插件库缺失（将影响 dlopen）：" + missLib.joinToString(","))
         val d = dir(ctx, id)
+        // 2026-12-13 s47：libllm.so 依赖四个 dlopen 插件（Vulkan/CL/OpenCV/Audio），
+        // 统一从 nativeLibraryDir 找，先把它登记进 java.library.path。
+        // （dlopen 优先走 LD_LIBRARY_PATH，这本就在 nativeLibraryDir —— 若仍报找不到，
+        //  说明是 Android linker namespace 限制，不再靠猜，直接看 s46 自检块的原文。）
+        try {
+            val lp = System.getProperty("java.library.path") ?: ""
+            val mine = libDir(ctx).absolutePath
+            if (!lp.contains(mine)) System.setProperty("java.library.path", mine + ":" + lp)
+        } catch (_: Throwable) {}
         if (!isReady(ctx, id)) {
             Log.e(TAG, "模型未就绪: $id")
-            return null
+            throw IllegalStateException("模型还没下完（目录 " + d.absolutePath + "）")
         }
         // mergedConfig = 模型结构参数，configJson = 运行参数
         //
