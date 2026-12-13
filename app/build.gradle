@@ -110,6 +110,10 @@ android {
         cmake {
             path 'src/mnn/app_jni/CMakeLists.txt'
             version '3.22.1'
+            // 2026-12-13 s41：本地模型引擎必须静态链接自己的 C++ 运行库。
+            // 原因：APK 里已有 Termux 的 libc++_shared.so（libnode.so 依赖它）。
+            // NDK 默认编出来的同名库 ABI 更新，装进 APK 会把它覆盖掉，node 启动失败 → 网关端口不通。
+            arguments '-DANDROID_STL=c++_static'
         }
     }
 

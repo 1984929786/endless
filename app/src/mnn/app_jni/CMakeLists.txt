@@ -57,7 +57,13 @@ include_directories(
 # （Gradle 传的是 app/ 作为 source dir，CMAKE_SOURCE_DIR 会指向 app/，路径算错）
 # 本文件在 app/src/mnn/app_jni ; ../../main/jniLibs = app/src/main/jniLibs
 set(LIB_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../main/jniLibs/arm64-v8a")
-foreach(lib MNN MNN_Express llm c++_shared)
+# 2026-12-13: do NOT link c++_shared here.
+# APK already ships Termux's libc++_shared.so (needed by libnode.so = node runtime).
+# NDK's libc++_shared.so has the SAME soname but a NEWER ABI: it drops symbols node
+# needs (e.g. _ZNSt6__ndk113__hash_memoryEPKvm) -> node fails to start -> gateway can't
+# bind -> "port unreachable". So this engine uses its own static STL
+# (ANDROID_STL=c++_static set in app/build.gradle), never the shared one.
+foreach(lib MNN MNN_Express llm)
     add_library(${lib} SHARED IMPORTED)
     set_target_properties(${lib} PROPERTIES IMPORTED_LOCATION "${LIB_PATH}/lib${lib}.so")
     target_link_libraries(mnnllmapp ${lib})
