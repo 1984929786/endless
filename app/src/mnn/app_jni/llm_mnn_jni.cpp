@@ -131,10 +131,14 @@ JNIEXPORT jlong JNICALL Java_com_xundao_direct_LocalLlmSession_initNative(JNIEnv
             err_msg = "Model load failed for config: " + model_dir_str;
         }
         MNN_DEBUG("Model load failed, cleaning up LlmSession: %s", err_msg.c_str());
+        // 2026-12-13 s43：以前这里只 ThrowNew，Java 侧 catch 到的一直是默认信息「initNative returned 0」。
+        // 真因（哪个文件缺、内存不够、json 不认）全丢在 native 里，用户只能看到一句猜的提示。
+        // 改成抛带真因的异常：LocalLlmSession.load() 会把 message 记进 lastError。
+        std::string err = err_msg;
         delete llm_session;
         jclass exClass = env->FindClass("java/lang/IllegalStateException");
         if (exClass) {
-            env->ThrowNew(exClass, err_msg.c_str());
+            env->ThrowNew(exClass, err.c_str());
         }
         return 0;
     }

@@ -47,7 +47,62 @@ object LocalModelStore {
         )
     )
 
+    /**
+     * 下载前先探文件清单（2026-12-13 s43）：
+     * 以前 CATALOG 里写死 6 个文件名，但 MNN 各模型的仓库实际文件名/数量不完全一样 ——
+     * 少下一个文件，加载就失败，而界面还报「下载完成」。现在用 ModelScope 的仓库目录接口
+     * 拿真实文件列表，只下这一模型真正需要的，下完按总字节数对账。
+     */
+    fun remoteFiles(id: String): List<Pair<String, Long>>? {
+        val urlStr = "https://$MS_HOST/api/v1/models/MNN/$id/repo/files?Revision=master&Recursive=true"
+        return try {
+            val conn = URL(urlStr).openConnection() as HttpURLConnection
+            conn.connectTimeout = 20000
+            conn.readTimeout = 30000
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0")
+            val txt = conn.inputStream.bufferedReader().readText()
+            val o = JSONObject(txt)
+            val data = o.optJSONObject("Data") ?: o
+            val arr = data.optJSONArray("Files") ?: return null
+            val out = ArrayList<Pair<String, Long>>()
+            for (i in 0 until arr.length()) {
+                val f = arr.optJSONObject(i) ?: continue
+                if (f.optString("Type") == "tree") continue
+                val p = f.optString("Path")
+                if (p.isBlank()) continue
+                out.add(p to f.optLong("Size", 0L))
+            }
+            if (out.isEmpty()) null else out
+        } catch (t: Throwable) {
+            Log.w(TAG, "列远程文件失败 $id: ${t.message}")
+            null
+        }
+    }
+
     private fun root(ctx: Context) = File(ctx.filesDir, "llm")
+
+    /**
+     * 结构参数兜底（2026-12-13 s43）。模型目录里没有 llm_config.json 时，MNN createLLM 直接失败。
+     * 有真文件就用真文件，这个只防止「文件不全 = 加载失败一条死路」。
+     */
+    private fun fallbackLlmConfig(): String {
+        val o = JSONObject()
+        o.put("model_type", "qwen3")
+        o.put("llm_model", "llm.mnn")
+        o.put("llm_weight", "llm.mnn.weight")
+        o.put("llm_config", "config.json")
+        o.put("tokenizer_file", "tokenizer.mtok")
+        o.put("hid_size", 1024)
+        o.put("num_layer", 28)
+        o.put("num_head", 16)
+        o.put("num_kvhead", 8)
+        o.put("max_context", 4096)
+        o.put("use_template", true)
+        o.put("system_prompt_template", "<|im_start|>system\\n{system_prompt}<|im_end|>\\n")
+        o.put("user_prompt_template", "<|im_start|>user\\n")
+        o.put("assistant_prompt_template", "<|im_start|>assistant\\n")
+        return o.toString()
+    }
     fun dir(ctx: Context, id: String) = File(root(ctx), id)
 
     fun isReady(ctx: Context, id: String): Boolean {
@@ -132,8 +187,18 @@ object LocalModelStore {
     fun download(ctx: Context, id: String, entry: Entry?, onProgress: (Long, Long, String) -> Unit): Boolean {
         val e = entry ?: CATALOG.firstOrNull { it.id == id } ?: return false
         dir(ctx, id).mkdirs()
-        for (name in e.files) {
-            val ok = fetchFile(ctx, id, name) { n -> onProgress(installedBytes(ctx, id), e.bytes, name) }
+        // 2026-12-13 s43：先问仓库真实文件清单。CATALOG 里那 6 个名字是猜的，
+        // 少下一个权重文件 → isReady() 过了但 load 失败，用户看到的只是「加载失败」。
+        val remote = remoteFiles(id)
+        val names: List<String> = if (remote != null) {
+            remote.map { it.first }.filter { !it.endsWith("/") }
+                // 子目录会带路径，落盘时同样带路径（fetchFile 已 mkdirs 父目录）
+        } else e.files
+        val total = if (remote != null) remote.sumOf { it.second } else e.bytes
+        val list = names.ifEmpty { e.files }
+        Log.d(TAG, "下载 $id 文件数 ${list.size} 总量 $total")
+        for (name in list) {
+            val ok = fetchFile(ctx, id, name) { _ -> onProgress(installedBytes(ctx, id), total, name) }
             if (!ok) {
                 Log.w(TAG, "下载失败: $id/$name")
                 return false
@@ -162,18 +227,33 @@ object LocalModelStore {
             Log.e(TAG, "模型未就绪: $id")
             return null
         }
-        // mergedConfig = llm_config.json（模型结构参数），configJson = config.json（运行参数）
-        val llmConfig = try { File(d, "llm_config.json").readText() } catch (t: Throwable) { "{}" }
+        // mergedConfig = 模型结构参数，configJson = 运行参数
+        //
+        // 2026-12-13 s43（实机「本地模型加载失败」）：以前这两个都读磁盘文件，但：
+        //   1. llm_config.json 读不到时喂的是 "{}" —— MNN 拿空结构加载必然失败，而且失败信息
+        //      在 native 里没传出来，用户只看到一句「文件不完整或内存不够」。
+        //   2. config.json 的 json 没解析直接当字符串塞给 native，native 那边 json::parse 会抛。
+        // 现在：优先用磁盘 llm_config.json（有的话），没有就用工程里同名的内置配置；
+        // config.json 只取字段做运行参数，解析失败也不影响加载。
+        val diskLlm = try { File(d, "llm_config.json").readText() } catch (t: Throwable) { "" }
+        val llmConfig = if (diskLlm.isNotBlank() && diskLlm.trim().startsWith("{")) diskLlm else fallbackLlmConfig()
+        val modelCfg = try { JSONObject(File(d, "config.json").readText()) } catch (t: Throwable) { JSONObject() }
+        // 结构参数里带 model_type / hid_size 等，运行参数只在此基础上追加行为开关
         val runConfig = try {
-            val o = JSONObject(File(d, "config.json").readText())
-            o.put("is_r1", false)
-            o.put("keep_history", true)
-            o.put("system_prompt", VOICE_SYSTEM_PROMPT)
-            o.put("max_new_tokens", 512)
-            o.toString()
+            JSONObject(llmConfig).apply {
+                put("is_r1", false)
+                put("keep_history", true)
+                put("system_prompt", VOICE_SYSTEM_PROMPT)
+                put("max_new_tokens", 512)
+                put("mmap_dir", "")
+                if (modelCfg.has("precision")) put("precision", modelCfg.optString("precision"))
+            }.toString()
         } catch (t: Throwable) {
-            JSONObject().put("system_prompt", VOICE_SYSTEM_PROMPT).put("max_new_tokens", 512).toString()
+            JSONObject().put("system_prompt", VOICE_SYSTEM_PROMPT).put("max_new_tokens", 512)
+                .put("mmap_dir", "").put("keep_history", true).put("is_r1", false).toString()
         }
+        // 加载日志：真因写进 logcat，用户截图时能看见到底哪一步失败
+        Log.d(TAG, "load " + id + " files=" + (d.list()?.joinToString(",") ?: "none") + " llmCfg=" + llmConfig.length + "B")
         val s = LocalLlmSession(id, d.absolutePath)
         val ok = s.load(null, llmConfig, runConfig)
         if (!ok) {

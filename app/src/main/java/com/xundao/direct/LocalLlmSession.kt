@@ -42,7 +42,10 @@ class LocalLlmSession(private val modelId: String, private val configPath: Strin
             if (ptr == 0L) lastError = "initNative returned 0（模型目录或 config.json 不对？）"
             ptr != 0L
         } catch (t: Throwable) {
-            lastError = "${t.javaClass.simpleName}: ${t.message}"
+            // 2026-12-13 s43：native 现在会把真因（哪个文件缺 / 内存不够 / json 不认）放在异常 message 里。
+            // 以前这里只读 message，null 时就成了个空字符串，用户看到的永远是同一句猜的话。
+            lastError = t.message ?: "${t.javaClass.simpleName}"
+            Log.e(TAG, "load 失败：$lastError")
             false
         }
     }

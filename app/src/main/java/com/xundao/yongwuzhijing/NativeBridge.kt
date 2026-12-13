@@ -550,7 +550,12 @@ class NativeBridge(private val context: Context) {
     // 不带工具：本地 0.5B 模型不会走 tool_calls，硬塞只会乱。
     private fun agentLocal(modelId: String, history: JSONArray, h: StreamHandle) {
         try {
-            val s = com.xundao.direct.LocalModelStore.session(context, modelId)
+            val s = try { com.xundao.direct.LocalModelStore.session(context, modelId) } catch (e: Throwable) {
+                // 2026-12-13 s43：native 现在会把真因（哪个文件缺/内存不够）包在 IllegalStateException 里，
+                // 这里必须显式接住并报给用户，否则异常被外层 catch 吞成「推理失败」看不到原因。
+                h.fail("本地模型加载失败（" + modelId + "）：" + (e.message ?: e.javaClass.simpleName))
+                return
+            }
             if (s == null) {
                 h.fail("本地模型加载失败（" + modelId + "）：可能是模型文件不完整或内存不够")
                 return
