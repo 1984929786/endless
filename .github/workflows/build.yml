@@ -465,7 +465,7 @@ jobs:
           # 第三方 token 拉不到日志正文。这里把编译器输出落成文件，再用
           # ::error:: workflow command 打成正儿八经的 annotation —— 不用登进网页就能取到。
           set +e
-          bash ./gradlew :app:compileReleaseKotlin --no-daemon --stacktrace > /tmp/kt.log 2>&1 || bash ./gradlew :app:compileReleaseKotlin --no-daemon --stacktrace > /tmp/kt.log 2>&1
+          gradle :app:compileReleaseKotlin --no-daemon --stacktrace > /tmp/kt.log 2>&1
           rc=$?
           set -e
           if [ $rc -ne 0 ]; then
