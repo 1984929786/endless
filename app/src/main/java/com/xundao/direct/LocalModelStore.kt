@@ -33,17 +33,17 @@ object LocalModelStore {
         Entry(
             id = "Qwen3-0.6B-MNN", name = "Qwen3 0.6B", note = "中文最稳，推荐（约 400MB）",
             bytes = 419_000_000L,
-            files = listOf("config.json", "llm_config.json", "llm.mnn", "llm.mnn.json", "llm.mnn.weight", "tokenizer.mtok")
+            files = listOf("llm_config.json", "llm.mnn", "llm.mnn.json", "llm.mnn.weight")
         ),
         Entry(
             id = "MiniCPM4-0.5B-MNN", name = "MiniCPM4 0.5B", note = "中文好、更小（约 297MB）",
             bytes = 311_000_000L,
-            files = listOf("config.json", "llm_config.json", "llm.mnn", "llm.mnn.json", "llm.mnn.weight", "tokenizer.mtok")
+            files = listOf("llm_config.json", "llm.mnn", "llm.mnn.weight")
         ),
         Entry(
             id = "gemma-3-270m-it-MNN", name = "Gemma3 270M", note = "最小最快，中文一般（约 294MB）",
             bytes = 308_000_000L,
-            files = listOf("config.json", "llm_config.json", "llm.mnn", "llm.mnn.json", "llm.mnn.weight", "tokenizer.mtok")
+            files = listOf("llm_config.json", "llm.mnn", "llm.mnn.json", "llm.mnn.weight")
         )
     )
 
@@ -53,8 +53,27 @@ object LocalModelStore {
      * 少下一个文件，加载就失败，而界面还报「下载完成」。现在用 ModelScope 的仓库目录接口
      * 拿真实文件列表，只下这一模型真正需要的，下完按总字节数对账。
      */
+    /**
+     * 只保留模型真正需要的文件（2026-12-13 s45）。
+     * 以前把仓库里的 README/LICENSE/.gitattributes/refresh_metadata 也照单全下，
+     * 既浪费流量，也把“文件数”搞得不一致（MiniCPM4 根本没有 llm.mnn.json）。
+     */
+    private fun isModelFile(p: String, id: String): Boolean {
+        val n = p.substringAfterLast('/')
+        return when {
+            n == "config.json" || n == "llm_config.json" -> true
+            n == "llm.mnn" || n == "llm.mnn.weight" || n == "llm.mnn.json" -> true
+            n.startsWith("tokenizer") -> true
+            else -> false
+        }
+    }
+
     fun remoteFiles(id: String): List<Pair<String, Long>>? {
-        val urlStr = "https://$MS_HOST/api/v1/models/MNN/$id/repo/files?Revision=master&Recursive=true"
+        // 2026-12-13 s45：URL 之前写成了 /api/v1/models/MNN/<id>/repo/files —— 实际路径是
+        // /api/v1/models/<namespace>/<name>/repo/files，多了一层 models/，永远 404，
+        // 于是 remoteFiles 永远返回 null、回退到写死的 6 个名字（还漏了配置/子目录）。
+        // Recursive=false：拿根目录平铺列表，Path 就是文件名，落盘位置才对。
+        val urlStr = "https://$MS_HOST/api/v1/models/MNN/$id/repo/files?Revision=master&Recursive=false"
         return try {
             val conn = URL(urlStr).openConnection() as HttpURLConnection
             conn.connectTimeout = 20000
@@ -69,7 +88,7 @@ object LocalModelStore {
                 val f = arr.optJSONObject(i) ?: continue
                 if (f.optString("Type") == "tree") continue
                 val p = f.optString("Path")
-                if (p.isBlank()) continue
+                if (p.isBlank() || !isModelFile(p, id)) continue
                 out.add(p to f.optLong("Size", 0L))
             }
             if (out.isEmpty()) null else out
@@ -86,29 +105,30 @@ object LocalModelStore {
      * 有真文件就用真文件，这个只防止「文件不全 = 加载失败一条死路」。
      */
     private fun fallbackLlmConfig(): String {
+        // 2026-12-13 s45：旧版本这里写的是 hid_size / num_head / num_kvhead / max_context —— 全是猜的，
+        // Qwen3 官方 llm_config.json 里根本没有这些 key。用真实导出字段（从 ModelScope 拿的实测值）。
         val o = JSONObject()
         o.put("model_type", "qwen3")
-        o.put("llm_model", "llm.mnn")
-        o.put("llm_weight", "llm.mnn.weight")
-        o.put("llm_config", "config.json")
-        o.put("tokenizer_file", "tokenizer.mtok")
-        o.put("hid_size", 1024)
-        o.put("num_layer", 28)
-        o.put("num_head", 16)
-        o.put("num_kvhead", 8)
-        o.put("max_context", 4096)
-        o.put("use_template", true)
-        o.put("system_prompt_template", "<|im_start|>system\\n{system_prompt}<|im_end|>\\n")
-        o.put("user_prompt_template", "<|im_start|>user\\n")
-        o.put("assistant_prompt_template", "<|im_start|>assistant\\n")
+        o.put("hidden_size", 1024)
+        o.put("layer_nums", 28)
+        o.put("attention_mask", "float")
+        o.put("attention_type", "full")
+        o.put("is_mrope", false)
+        o.put("max_position_embeddings", 40960)
+        o.put("attn_scale", 0.08838834764831845)
         return o.toString()
     }
     fun dir(ctx: Context, id: String) = File(root(ctx), id)
 
     fun isReady(ctx: Context, id: String): Boolean {
         val d = dir(ctx, id)
-        return File(d, "config.json").exists() && File(d, "llm.mnn").exists() &&
-            File(d, "llm.mnn.weight").exists() && File(d, "tokenizer.mtok").exists()
+        // 2026-12-13 s45：以前只查 4 个文件，漏了 llm_config.json（模型结构）和 tokenizer。
+        // 少任一一个，MNN 加载都会失败，而界面早就报了“已下载”——这是「文件不完整」的真正来源。
+        val need = listOf("config.json", "llm_config.json", "llm.mnn", "llm.mnn.weight")
+        if (need.any { !File(d, it).exists() }) return false
+        if (!File(d, "tokenizer.mtok").exists() && !File(d, "tokenizer.txt").exists()) return false
+        // 权重文件必须是有内容的（0 字节 / 下载中断会留下空文件）
+        return File(d, "llm.mnn.weight").length() > 1_000_000L
     }
 
     fun installedBytes(ctx: Context, id: String): Long {
@@ -198,10 +218,30 @@ object LocalModelStore {
         val list = names.ifEmpty { e.files }
         Log.d(TAG, "下载 $id 文件数 ${list.size} 总量 $total")
         for (name in list) {
+            // 2026-12-13 s45：已存在但字节数不对的（旧版本少下的/空文件）必须重下，
+            // 不能让 fetchFile 的断点续传把半截文件当成完整。
+            val expect = remote?.firstOrNull { it.first == name }?.second ?: 0L
+            val local = File(dir(ctx, id), name)
+            if (expect > 0 && local.exists() && local.length() == expect) {
+                Log.d(TAG, "跳过（已完整）$name ${local.length()}")
+                onProgress(installedBytes(ctx, id), total, name)
+                continue
+            }
+            if (local.exists() && expect > 0 && local.length() > expect) local.delete()
             val ok = fetchFile(ctx, id, name) { _ -> onProgress(installedBytes(ctx, id), total, name) }
             if (!ok) {
                 Log.w(TAG, "下载失败: $id/$name")
                 return false
+            }
+        }
+        // 最终对账：每一个文件的字节数都必须跟仓库一致，否则不算下完
+        if (remote != null) {
+            for ((p, sz) in remote) {
+                val lf = File(dir(ctx, id), p)
+                if (sz > 0 && (!lf.exists() || lf.length() != sz)) {
+                    Log.w(TAG, "字节数不对 $p ${lf.length()}/$sz")
+                    return false
+                }
             }
         }
         return isReady(ctx, id)
@@ -235,7 +275,24 @@ object LocalModelStore {
         //   2. config.json 的 json 没解析直接当字符串塞给 native，native 那边 json::parse 会抛。
         // 现在：优先用磁盘 llm_config.json（有的话），没有就用工程里同名的内置配置；
         // config.json 只取字段做运行参数，解析失败也不影响加载。
+        // 2026-12-13 s45（全面排查后的结论）：MNN 自己会从模型目录读这些文件——
+        //   1. config.json（运行时指针：base_dir / llm_model / llm_weight / tokenizer_file）
+        //   2. llm_config.json（模型结构：model_type / hidden_size / layer_nums / chat 模板）
+        //   3. llm.mnn + llm.mnn.weight / tokenizer.*
+        // 缺任一个 createLLM 都可能返 nullptr，而 nullptr 只能报一句笼统错误。
+        // 所以这里先自己逐个查一遍，把「到底缺哪个」当场说清楚，再进 native。
+        val missing = ArrayList<String>()
+        for (f in listOf("config.json", "llm_config.json", "llm.mnn")) {
+            if (!File(d, f).exists()) missing.add(f)
+        }
+        if (!File(d, "llm.mnn.weight").exists()) missing.add("llm.mnn.weight") else if (File(d, "llm.mnn.weight").length() < 1_000_000L) missing.add("llm.mnn.weight(没下完)")
+        if (!File(d, "tokenizer.mtok").exists() && !File(d, "tokenizer.txt").exists()) missing.add("tokenizer")
+        if (missing.isNotEmpty()) {
+            throw IllegalStateException("模型文件缺：" + missing.joinToString("、") + "，请在模型页删掉重下")
+        }
         val diskLlm = try { File(d, "llm_config.json").readText() } catch (t: Throwable) { "" }
+        // 2026-12-13 s45：llm_config.json 才是模型结构真相（model_type/hidden_size/layer_nums/chat 模板）。
+        // 之前把 config.json（只有 457 字节元信息）当结构参数，加载必失败。
         val llmConfig = if (diskLlm.isNotBlank() && diskLlm.trim().startsWith("{")) diskLlm else fallbackLlmConfig()
         val modelCfg = try { JSONObject(File(d, "config.json").readText()) } catch (t: Throwable) { JSONObject() }
         // 结构参数里带 model_type / hid_size 等，运行参数只在此基础上追加行为开关
