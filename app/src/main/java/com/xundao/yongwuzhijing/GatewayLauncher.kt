@@ -1491,65 +1491,42 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         if (!linked) src.copyTo(dst, overwrite = true)
     }
 
-    /** 从 ELF 的 .dynstr 读 DT_SONAME；读不到返回 null（不走猜测） */
-    private fun elfSoname(file: File): String? = try {
-        val b = file.readBytes()
-        if (b.size < 64 || b[0] != 0x7f.toByte() || b[1] != 'E'.code.toByte()) return null
-        val le = b[5] == 1.toByte()
-        fun u16(o: Int) = if (le) (b[o].toInt() and 0xff) or ((b[o + 1].toInt() and 0xff) shl 8)
-                          else ((b[o].toInt() and 0xff) shl 8) or (b[o + 1].toInt() and 0xff)
-        fun u32(o: Int) = (0..3).fold(0) { acc, i ->
-            val shift = if (le) 8 * i else 8 * (3 - i); acc or ((b[o + i].toInt() and 0xff) shl shift)
-        }
-        fun u64(o: Int) = (0..7).fold(0L) { acc, i ->
-            val shift = if (le) 8 * i else 8 * (7 - i); acc or ((b[o + i].toLong() and 0xffL) shl shift)
-        }
-        val shoff = u64(0x28).toInt(); val shentsize = u16(0x3a); val shnum = u16(0x3c)
-        var dynOff = -1; var dynSize = 0; var strOff = -1
-        for (i in 0 until shnum) {
-            val o = shoff + i * shentsize
-            val type = u32(o + 4)
-            if (type == 6) { dynOff = u64(o + 0x18).toInt(); dynSize = u64(o + 0x20).toInt() }
-            if (type == 3) { strOff = u64(o + 0x18).toInt() }
-        }
-        if (dynOff < 0 || strOff < 0) return null
-        var o = dynOff
-        while (o < dynOff + dynSize) {
-            val tagLo = u32(o)
-            if (tagLo == 0) break
-            if (tagLo == 14) {
-                val nameOff = u64(o + 8).toInt()
-                var s = strOff + nameOff; val sb = StringBuilder()
-                while (s < b.size && b[s] != 0.toByte()) { sb.append(b[s].toInt().toChar()); s++ }
-                return sb.toString()
-            }
-            o += 16
-        }
-        null
-    } catch (_: Throwable) { null }
-
-    /** 在 /data/app 下按包名找旧 App 的 lib/<abi>/libnode.so */
-    private fun siblingLibDir(): File? {
-        // 2026-11-30 修：原来写成 expression body + `?: return null`，Kotlin 不允许
-        // （"Returns are not allowed for functions with expression body"）→ CI Kotlin 编译失败。
-        // 改成 block body；任何异常都吞掉返回 null，不让它把启动流程带崩。
+    /** 从 ELF 的 .dynstr 读 DT_SONAME；读不到返回 null（不走猜测）。块体写法——表达式体不允许 return。 */
+    private fun elfSoname(file: File): String? {
         return try {
-            val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
-            val dirAbi = if (abi.startsWith("arm64")) "arm64" else abi
-            val roots = File("/data/app").listFiles()
-            var hit: File? = null
-            if (roots != null) {
-                for (r in roots) {
-                    val subs = r.listFiles() ?: continue
-                    for (sub in subs) {
-                        if (!sub.name.startsWith("com.xundao.openclaw")) continue
-                        val lib = File(sub, "lib/$dirAbi/libnode.so")
-                        if (lib.exists() && isElf(lib)) { hit = lib.parentFile; break }
-                    }
-                    if (hit != null) break
-                }
+            val b = file.readBytes()
+            if (b.size < 64 || b[0] != 0x7f.toByte() || b[1] != 'E'.code.toByte()) return null
+            val le = b[5] == 1.toByte()
+            fun u16(o: Int) = if (le) (b[o].toInt() and 0xff) or ((b[o + 1].toInt() and 0xff) shl 8)
+                              else ((b[o].toInt() and 0xff) shl 8) or (b[o + 1].toInt() and 0xff)
+            fun u32(o: Int) = (0..3).fold(0) { acc, i ->
+                val shift = if (le) 8 * i else 8 * (3 - i); acc or ((b[o + i].toInt() and 0xff) shl shift)
             }
-            hit
+            fun u64(o: Int) = (0..7).fold(0L) { acc, i ->
+                val shift = if (le) 8 * i else 8 * (7 - i); acc or ((b[o + i].toLong() and 0xffL) shl shift)
+            }
+            val shoff = u64(0x28).toInt(); val shentsize = u16(0x3a); val shnum = u16(0x3c)
+            var dynOff = -1; var dynSize = 0; var strOff = -1
+            for (i in 0 until shnum) {
+                val o = shoff + i * shentsize
+                val type = u32(o + 4)
+                if (type == 6) { dynOff = u64(o + 0x18).toInt(); dynSize = u64(o + 0x20).toInt() }
+                if (type == 3) { strOff = u64(o + 0x18).toInt() }
+            }
+            if (dynOff < 0 || strOff < 0) return null
+            var o = dynOff
+            while (o < dynOff + dynSize) {
+                val tagLo = u32(o)
+                if (tagLo == 0) break
+                if (tagLo == 14) {
+                    val nameOff = u64(o + 8).toInt()
+                    var s = strOff + nameOff; val sb = StringBuilder()
+                    while (s < b.size && b[s] != 0.toByte()) { sb.append(b[s].toInt().toChar()); s++ }
+                    return sb.toString()
+                }
+                o += 16
+            }
+            null
         } catch (_: Throwable) { null }
     }
 
