@@ -396,11 +396,23 @@ jobs:
             [ -s /tmp/apt/sonames.txt ] || return 1
             awk -v n="$1" 'NF>=2 { if ($2==n) f=1 } END{exit !f}' /tmp/apt/sonames.txt
           }
+          has_soname() {  # $1=NEEDED 真名；jniLibs 里有哪个 so 的 DT_SONAME 就是它
+            for so in "$OUT"/lib*.so; do
+              sn=$(readelf -d "$so" 2>/dev/null | sed -n 's/.*(SONAME).*\[\(.*\)\].*/\1/p' | head -1)
+              if [ "$sn" = "$1" ]; then return 0; fi
+            done
+            return 1
+          }
           for need in $(readelf -d "$OUT/libnode.so" 2>/dev/null | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p'); do
             case "$need" in
               libandroid.so|libc.so|libm.so|libdl.so|liblog.so|libstdc++.so) continue ;;
             esac
+            # 2026-12-14 s51b（自己踩的坑，写下来）：这里一开始用「jniLibs 文件名 == NEEDED 名」做判断，
+            #   当场报 5 个假红（libz.so.1 / libcrypto.so.4 / ...）。因为 jniLibs 叫 libz1.so，
+            #   DT_SONAME 才是 libz.so.1 —— 运行时 prepareSonameLinks 也正是读 SONAME 建链的。
+            #   **校验必须和被测对象用同一个偏据**，否则查的是两件事。
             if [ -s "$OUT/$need" ]; then continue; fi
+            if has_soname "$need"; then continue; fi
             if is_registered "$need"; then continue; fi
             LINKWARN="$LINKWARN $need"
           done
