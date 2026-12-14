@@ -1462,6 +1462,11 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             for (libs in jniLibs) {
                 val all = libs.listFiles { f -> f.isFile && f.name.startsWith("lib") && f.name.endsWith(".so") } ?: continue
                 for (f in all) {
+                    // 2026-12-14 s50g：libc++_shared.so 是 Termux 那份，绝不能按它的 soname
+                    // （= libc++_shared.so）再链一次 —— 否则 runtime 里同名项与 nativeLibraryDir
+                    // 那份撞车，AGP/加载器可能取到 NDK 版，node 就缺 __hash_memory。
+                    // 已经存在就跳过；NDK STL 用独立 soname libc++_ndkstl.so 自己链。
+                    if (f.name == "libc++_shared.so") continue
                     val soname = elfSoname(f) ?: continue
                     if (soname.isEmpty() || soname == f.name) continue
                     linkTo(dir, soname, f)
@@ -1484,6 +1489,9 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     private fun linkTo(dir: File, soname: String, src: File) {
         val dst = File(dir, soname)
         if (dst.exists() && dst.length() == src.length() && dst.lastModified() >= src.lastModified()) return
+        // 2026-12-14 s50g：绝不覆盖同名的已有实体（如 Termux 的 libc++_shared.so）。
+        // 上游 AGP 若把 NDK 版打进 APK，它已被加载到进程内；再链到别处只会更乱。保留原文件。
+        if (dst.exists()) return
         try { dst.delete() } catch (_: Throwable) {}
         val linked = try {
             java.nio.file.Files.createSymbolicLink(dst.toPath(), src.toPath()); true
