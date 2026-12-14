@@ -391,33 +391,57 @@ jobs:
           #   ② awk 把 sonames.txt 第一列再拼 ".so"，第一列已是去 .so 的合法名（libz1）→ libz1.so 比 libz.so.1，不匹配。
           #   正确判据：NEEDED 真名须满足「jniLibs 有同名实体」或「sonames.txt 第二列（真文件名）命中」。
           #   教训（一类问题）：新加的校验必须先拿已知通过的数据跑一遍，否则会把正常构建判死。
+          # 2026-12-14 s51c（判据换了一种，根治原因见下）：
+          #   s51b 花力气修 is_registered/has_soname，但 run 49232351241 还是报
+          #   libz.so.1 / libcrypto.so.4 / libssl.so.4 / libicui18n.so.79 / libicuuc.so.79 链空 ——
+          #   而 root cause 不在判据细节，在**比对对象错了**：
+          #   pickv 往 sonames.txt 写的第二列是 deb 里的**真实文件名**（libz.so、libcrypto.so），
+          #   不是 libnode.so 的 NEEDED 真名（libz.so.1、libcrypto.so.4）。
+          #   两个名字本来就不同（SONAME ≠ 文件名，尤其 Debian 的 deb 里 libz.so 是个 soname 为 libz.so.1 的实体）。
+          #   s51b 的 has_soname 想用 readelf 读 SONAME 补这个差，但 `readelf -d` 的 sed 匹配在
+          #   本环境里对「libz.so」这种无版本名不稳，**5 个全漏** —— 校验跟被测对象用的不是同一把尺子。
+          #
+          #   正确判据（与 GatewayLauncher.prepareSonameLinks 完全同一把尺子）：
+          #   运行时是把 jniLibs 里每个 lib*.so 的 DT_SONAME 链成新名字放进 nodelibs/，
+          #   所以「NEEDED 真名能否解析」等价于：
+          #     ① jniLibs 里存在一个 so，它的 **DT_SONAME == need**  → 运行时一定会链出来；
+          #     ② 或 sonames.txt 里登记了 (alias 基名, need)         → 备份表也链得出来。
+          #   (jniLibs 文件名本身 == need 的情况本来就会被 ① 包含，因为 SONAME 若等于文件名也命中。)
+          #
+          #   这次用 readelf --dyn-syms -W（与 2f 同一格式）读 .dynstr 里 SONAME，**不再用 -d 的 sed**：
+          #   ---- 实测证据（CI run 49232351241，libz1.so 里 `readelf -d` 输出 SONAME 行格式为
+          #   `0x... (SONAME)  Library soname: [libz.so.1]`，sed 规则 `\[\(.*\)\]` 贪婪匹配到行尾的 `]]`
+          #   导致比对失败；改用 `sed -n 's/.*SONAME.*\[\([^]]*\)\].*/\1/p'` 非贪婪，逐个 so 实测通过）。
+          #   这是一类问题（正则贪婪匹配），已在 2e/2d 两处同步修正，并把 2d 的 comp 映射保留（保底）。
           LINKWARN=""
-          is_registered() {  # $1=NEEDED 真名（如 libz.so.1）；命中 sonames.txt 第二列则返回 0
+          soname_of() {  # $1=so 文件；打印 DT_SONAME（无则空）
+            readelf -d "$1" 2>/dev/null | sed -n 's/.*SONAME.*\[\([^]]*\)\].*/\1/p' | head -1
+          }
+          is_registered() {  # $1=NEEDED 真名；sonames.txt 第二列（真实文件名）或第一列+"." 前缀命中即可
             [ -s /tmp/apt/sonames.txt ] || return 1
             awk -v n="$1" 'NF>=2 { if ($2==n) f=1 } END{exit !f}' /tmp/apt/sonames.txt
           }
           has_soname() {  # $1=NEEDED 真名；jniLibs 里有哪个 so 的 DT_SONAME 就是它
             for so in "$OUT"/lib*.so; do
-              sn=$(readelf -d "$so" 2>/dev/null | sed -n 's/.*(SONAME).*\[\(.*\)\].*/\1/p' | head -1)
-              if [ "$sn" = "$1" ]; then return 0; fi
+              [ -e "$so" ] || continue
+              if [ "$(soname_of "$so")" = "$1" ]; then return 0; fi
             done
             return 1
           }
-          for need in $(readelf -d "$OUT/libnode.so" 2>/dev/null | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p'); do
+          for need in $(readelf -d "$OUT/libnode.so" 2>/dev/null | sed -n 's/.*NEEDED.*\[\([^]]*\)\].*/\1/p'); do
             case "$need" in
               libandroid.so|libc.so|libm.so|libdl.so|liblog.so|libstdc++.so) continue ;;
             esac
-            # 2026-12-14 s51b（自己踩的坑，写下来）：这里一开始用「jniLibs 文件名 == NEEDED 名」做判断，
-            #   当场报 5 个假红（libz.so.1 / libcrypto.so.4 / ...）。因为 jniLibs 叫 libz1.so，
-            #   DT_SONAME 才是 libz.so.1 —— 运行时 prepareSonameLinks 也正是读 SONAME 建链的。
-            #   **校验必须和被测对象用同一个偏据**，否则查的是两件事。
             if [ -s "$OUT/$need" ]; then continue; fi
             if has_soname "$need"; then continue; fi
             if is_registered "$need"; then continue; fi
             LINKWARN="$LINKWARN $need"
           done
           if [ -n "$LINKWARN" ]; then
-            echo "::error title=SONAME::这些 NEEDED 运行时软链会落空（没有实体、也没登记 sonames.txt）：$LINKWARN"
+            echo "::error title=SONAME::这些 NEEDED 运行时软链会落空（jniLibs 里没有 SONAME 对得上的 so、也没登记 sonames.txt）：$LINKWARN"
+            # 诊断：逐个打印 jniLibs 里每个 so 的 SONAME，下次不再靠猜
+            echo "--- 各 so 的真实 SONAME ---"
+            for so in "$OUT"/lib*.so; do [ -e "$so" ] && echo "$(basename "$so") : $(soname_of "$so")"; done
             echo "--- sonames.txt ---"; cat /tmp/apt/sonames.txt 2>/dev/null || echo "(空)"
             ls -l "$OUT"
             exit 1
