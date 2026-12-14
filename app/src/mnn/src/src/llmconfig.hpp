@@ -196,6 +196,13 @@ public:
         }
         // using config's base_dir
         base_dir_ = config_.value("base_dir", base_dir_);
+        // 2026-12-15 s54：base_dir_ 末尾必须带 /，否则拼接会变成
+        //   /…/Qwen3-0.6B-MNNtokenizer.txt（s53 实机报「Tokenizer::createTokenizer 失败」的真因）。
+        // 上边 lines 70-73 在 LlmConfig(resources) 分支里做了这件事，这里漏了。
+        // （传入裸目录时走了 else 分支：base_dir_ = path，没有任何补斜杠。）
+        if (!base_dir_.empty() && base_dir_.back() != '/') {
+            base_dir_ += '/';
+        }
         // load llm_config for model info
         LlmResources::Resource modelConfig;
         modelConfig.path = llm_config();

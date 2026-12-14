@@ -9,6 +9,7 @@
 #include <algorithm>
 #include "MNN/MNNForwardType.h"
 #include "MNN/expr/ExecutorScope.hpp"
+#include "core/FileLoader.hpp"
 #include "mls_log.h"
 #include "mls_config.h"
 #include "utf8_stream_processor.hpp"
@@ -206,9 +207,32 @@ bool LlmSession::Load() {
     last_load_error_.clear();
     std::string root_cache_dir_str = extra_config_["mmap_dir"];
     bool use_mmap = !extra_config_["mmap_dir"].get<std::string>().empty();
-    llm_ = Llm::createLLM(model_path_);
+    // 2026-12-15 s54（s53 实机报「Tokenizer::createTokenizer 失败:
+    //   /…/Qwen3-0.6B-MNNtokenizer.txt」的真正根因）：
+    //   传进来的是裸目录 → LlmConfig(path) 走 else 分支 → config_ = {}（根本不读磁盘上的
+    //   config.json）→ config_.value("tokenizer_file") 拿默认 "tokenizer.txt"（官方是
+    //   "tokenizer.mtok"）→ 拼成 …/Qwen3-0.6B-MNNtokenizer.txt，自然打不开。
+    //   同一个根又让 llm_config.json 找不到（同样拼成 …MNNllm_config.json）→
+    //   模型结构参数全空。
+    //   正解：传目录时自己接上 config.json 的完整路径（走 has_suffix(".json") 分支，
+    //   那条路径会真读磁盘 config.json，且 base_dir(path) 自带尾斜杠）。
+    std::string cfg_path = model_path_;
+    {
+        auto ends = [](const std::string& s, const char* suf) {
+            const size_t n = std::char_traits<char>::length(suf);
+            return s.size() >= n && s.compare(s.size() - n, n, suf) == 0;
+        };
+        if (!ends(cfg_path, ".json") && !ends(cfg_path, ".mnn") && !ends(cfg_path, ".mpack") &&
+            !ends(cfg_path, ".llm") && !ends(cfg_path, ".mnnllm")) {
+            const std::string joined = cfg_path + (cfg_path.empty() || cfg_path.back() == '/' ? "" : "/") + "config.json";
+            if (FileLoader(joined.c_str(), true).valid()) {
+                cfg_path = joined;
+            }
+        }
+    }
+    llm_ = Llm::createLLM(cfg_path);
     if (llm_ == nullptr) {
-        last_load_error_ = "createLLM failed for config path: " + model_path_ +
+        last_load_error_ = "createLLM failed for config path: " + cfg_path +
             " (config file missing or invalid)";
         MNN_DEBUG("Failed to create LLM instance: %s", last_load_error_.c_str());
         model_loaded_ = false;
