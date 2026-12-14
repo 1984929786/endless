@@ -331,12 +331,17 @@ jobs:
           fi
 
           # 2c) MNN 预编译库进 jniLibs（2026-12-14 补：s49 之前这两步一直在 build.yml 里，被删了就断链）
-          #     mnnprebuilt/ = libMNN.so libMNN_Express.so libc++_shared.so libmnncore.so（不含 libllm.so，F: s47）
+          #     mnnprebuilt/ = libMNN.so libMNN_Express.so libc++_ndkstl.so libmnncore.so（不含 libllm.so，F: s47）
+          # 2c) MNN 预编译库进 jniLibs（2026-12-14 补：s49 之前这两步一直在 build.yml 里，被删了就断链）
+          # 2026-12-14 s50f：**这一步必须排在 2a 之后（node 依赖已经落进 $OUT）**，
+          #   否则 prebuilt 的 libc++_shared.so 会把 Termux 那份覆盖掉。
+          #   现在 prebuilt 里已改名为 libc++_ndkstl.so，但这里仍显式跳过同名文件，双保险。
           MP=app/src/mnn/prebuilt
           if [ -d "$MP" ]; then
             for f in "$MP"/*.so; do
               base=$(basename "$f"); base=${base#arm64-v8a_}
               case "$base" in libllm.so) continue ;; esac
+              if [ "$base" = "libc++_shared.so" ]; then echo "  skip libc++_shared.so (must stay Termux's)"; continue; fi
               cp -f "$f" "$OUT/$base"; echo "  jniLibs <- $base ($(stat -c%s "$f")B)"
             done
           else
