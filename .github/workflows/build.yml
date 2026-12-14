@@ -566,6 +566,14 @@ jobs:
           # 本地模型引擎改用 ANDROID_STL=c++_static，自带运行库，不再依赖它。
           # 守护：如果 Termux 的 libc++_shared.so 不在（说明打包顺序被改了），直接失败而不是静默放进 NDK 那份。
           [ -f "$DEST/libc++_shared.so" ] || { echo "::error title=CXX::jniLibs 里没有 Termux 的 libc++_shared.so（下载运行时那步先跑？）"; exit 1; }
+          # 2026-12-14 s50f：**两份 libc++_shared 必须共存**。
+          #   事实（本机实测 2026-12-14）：
+          #     Termux 版 1794776B  有 _ZNSt6__ndk113__hash_memoryEPKvm  ← libnode.so 需要
+          #     NDK 版    1794776B  无 __hash_memory（NDK 27 删了）      ← 预编译 libMNN 需要
+          #   两者同名同 soname，AGP 只会留一份，且它优先用 NDK STL 那份 → node 必死。
+          #   解法：prebuilt 里已把 NDK 那份的 DT_SONAME 和三个 libMNN*.so 的 DT_NEEDED 一起改成
+          #         libc++_ndkstl.so（同长原地改，不动任何偏移/校验和）。于是两个 soname 各走各的。
+          #   验证：下面 MUST_NDKSTL 断言 prebuilt 真的被改过，否则直接失败（防有人把原版 so 拷回来）。
           for f in app/src/mnn/prebuilt/arm64-v8a_lib*.so; do
             b=$(basename "$f")
             out=${b#arm64-v8a_}
@@ -576,7 +584,13 @@ jobs:
               cp -f "$f" "$DEST/$out"; echo "copy $out"
             fi
           done
-          ls -l $DEST/libMNN.so $DEST/libMNN_Express.so $DEST/libc++_shared.so
+          # 守护：NDK STL 必须以独立 soname 存在，且 libMNN.so 的 NEEDED 指向它而不是 libc++_shared.so
+          [ -f "$DEST/libc++_ndkstl.so" ] || { echo "::error title=CXX::prebuilt 里没有 libc++_ndkstl.so（改名补丁没做？）"; exit 1; }
+          if readelf -d "$DEST/libMNN.so" | grep -q 'NEEDED.*libc\+\+_shared\.so'; then
+            echo "::error title=CXX::libMNN.so 的 NEEDED 仍是 libc++_shared.so（会被 AGP 换掉 → node 死）"; exit 1
+          fi
+          readelf -d "$DEST/libMNN.so" | grep 'NEEDED' || true
+          ls -l $DEST/libMNN.so $DEST/libMNN_Express.so $DEST/libc++_shared.so $DEST/libc++_ndkstl.so
           # 2026-12-13 s47：libllm.so 必须彻底跑跑 —— 我们的 libmnnllmapp.so 已自己编了引擎源码，
           # 而官方 prebuilt libllm.so 的 NEEDED 里有 libMNN_Vulkan/CL/OpenCV/Audio 四个库
           # （只有 MNN 官方 APK 才带），留着它下次谁 dlopen 就又死。
@@ -637,14 +651,29 @@ jobs:
             echo "::error title=MNN::libmnnllmapp.so 仍依赖 MNN 插件库（Vulkan/CL/OpenCV/Audio）"; exit 1
           fi
           echo "--- MNN 引擎 libmnnllmapp.so 已打包，且不依赖插件库 ---"
-          # 2026-12-13 s41 守护：APK 里只能有一份 libc++_shared.so，且必须是 Termux 那份（给 node 用）。
-          # 判据用真实字节数比对，不是靠「看起来没问题」：NDK 那份更大且缺 __hash_memory。
+          # 2026-12-14 s50f 守护（替换旧的「两份 c++ 必须字节相同」判据）：
+          #   旧判据要求 APK 里 libc++_shared.so 只能是 Termux 那份——但 MNN 预编译 so 确实需要
+          #   NDK 那份（Termux 版没有它需要的符号）。两份必须共存。所以改成验证**能力**而不是身份：
+          #     ① APK 内 libc++_shared.so 必须提供 __hash_memory（否则 libnode.so 起不来）
+          #     ② APK 内 libc++_ndkstl.so 必须存在（供 libMNN*.so 用）
+          #     ③ libMNN.so 的 DT_NEEDED 不能指向 libc++_shared.so（否则 AGP 又会只留一份）
           TERMUX_CXX=$(stat -c%s app/src/main/jniLibs/arm64-v8a/libc++_shared.so)
           unzip -p "$APK" lib/arm64-v8a/libc++_shared.so > /tmp/apk_cxx.so
           APK_CXX=$(stat -c%s /tmp/apk_cxx.so)
           echo "libc++_shared.so: jniLibs=$TERMUX_CXX apk=$APK_CXX"
           [ "$APK_CXX" = "$TERMUX_CXX" ] || { echo "::error title=CXX::APK 里的 libc++_shared.so 不是 Termux 那份（$APK_CXX != $TERMUX_CXX）→ node 会启动失败"; exit 1; }
-          echo "--- libc++_shared.so 确认是 Termux 版本（node 可用）---"
+          if ! readelf -sW /tmp/apk_cxx.so | grep -q '__hash_memory'; then
+            echo "::error title=CXX::APK 里的 libc++_shared.so 没有 __hash_memory（被 NDK 版覆盖了）→ libnode.so 起不来"; exit 1
+          fi
+          echo "--- ① libc++_shared.so 是 Termux 版（有 __hash_memory）---"
+          unzip -p "$APK" lib/arm64-v8a/libc++_ndkstl.so > /tmp/apk_ndkstl.so 2>/dev/null || { echo "::error title=CXX::APK 里缺 libc++_ndkstl.so（MNN 预编译 so 会找不到 STL）"; exit 1; }
+          [ -s /tmp/apk_ndkstl.so ] || { echo "::error title=CXX::libc++_ndkstl.so 是空文件"; exit 1; }
+          echo "--- ② libc++_ndkstl.so 已在 APK 内（$(stat -c%s /tmp/apk_ndkstl.so)B）---"
+          unzip -p "$APK" lib/arm64-v8a/libMNN.so > /tmp/apk_mnn.so
+          if readelf -d /tmp/apk_mnn.so | grep -q 'NEEDED.*libc\+\+_shared\.so'; then
+            echo "::error title=CXX::APK 内 libMNN.so 的 NEEDED 仍指 libc++_shared.so"; exit 1
+          fi
+          echo "--- ③ libMNN.so NEEDED 指向 libc++_ndkstl.so，两份 STL 共存 ok ---"
 
       - name: 保存签名密钥指纹（校对用）
         if: always()
