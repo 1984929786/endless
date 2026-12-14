@@ -1515,11 +1515,20 @@ class GatewayLauncher private constructor(private val ctx: Context) {
             }
             val shoff = u64(0x28).toInt(); val shentsize = u16(0x3a); val shnum = u16(0x3c)
             var dynOff = -1; var dynSize = 0; var strOff = -1
+            // 2026-12-14 s51d（实机「libz.so.1 not found」的第二个真因）：这里原来写的是
+            //   `if (type == 3) strOff = ...` —— 拿的是 SHT_STRTAB，也就是第一个撞上的
+            //   .strtab（甚至 .shstrtab），**不是** .dynstr。读出来的名字是乱码/空串，
+            //   于是 elfSoname 返回 ""，最后那句 `if (soname.isEmpty()) continue` 把它静默跳过，
+            //   软链一个都没建 —— 而报错只说「库找不到」，完全看不出是这里出的问题。
+            //   正确做法：DYNAMIC 段的 sh_link 才是它的伴生字符串表。
             for (i in 0 until shnum) {
                 val o = shoff + i * shentsize
                 val type = u32(o + 4)
-                if (type == 6) { dynOff = u64(o + 0x18).toInt(); dynSize = u64(o + 0x20).toInt() }
-                if (type == 3) { strOff = u64(o + 0x18).toInt() }
+                if (type == 6) {
+                    dynOff = u64(o + 0x18).toInt(); dynSize = u64(o + 0x20).toInt()
+                    val link = u32(o + 40).toInt()   // El64_Shdr.sh_link 在偏移 40
+                    if (link in 0 until shnum) strOff = u64(shoff + link * shentsize + 0x18).toInt()
+                }
             }
             if (dynOff < 0 || strOff < 0) return null
             var o = dynOff

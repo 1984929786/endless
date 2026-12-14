@@ -329,6 +329,17 @@ object LocalModelStore {
         }
         // 加载日志：真因写进 logcat，用户截图时能看见到底哪一步失败
         Log.d(TAG, "load " + id + " files=" + (d.list()?.joinToString(",") ?: "none") + " llmCfg=" + llmConfig.length + "B")
+        // 2026-12-14 s51d（实机报「No implementation found for ... initNative」的**真正原因**）：
+        //   loadLibrary() 全工程只有一个调用点，还是在 localDiag() 里（只有手动点开自检才跑）。
+        //   真正的推理路径 session() 从来没调过它 —— System.loadLibrary("mnnllmapp") 根本没执行，
+        //   so 没进进程，所以 external 方法自然找不到实现。
+        //   教训（一类问题）：写了一个「加载库」的函数，却没接进真正的调用链，等于没写。
+        val libErr = LocalLlmSession.loadLibrary()
+        if (libErr != null) {
+            val trace = LocalLlmSession.lastLoadTrace ?: "(无加载跟踪)"
+            Log.e(TAG, "native 库加载失败: " + libErr + "\n" + trace)
+            throw IllegalStateException("native 库加载失败：" + libErr + "\n===== 加载跟踪 =====\n" + trace)
+        }
         val s = LocalLlmSession(id, d.absolutePath)
         // 2026-12-13 s43：native 现在会抛带真因的 IllegalStateException，必须原样往上抛，
         // 不能吞成 null —— 否则界面永远只能显示“可能是文件不完整”这句猜的话。
