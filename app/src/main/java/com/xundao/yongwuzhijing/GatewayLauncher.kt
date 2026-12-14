@@ -1444,15 +1444,15 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         // 先读 assets/node_dir/sonames.txt（行格式 "<alias 基名> <实际文件名>"，如 "libcrypto3 libcrypto.so.4"），
         // 然后：把 jniLibs 里每个 lib*.so 都按它自己的真实 soname 链一份（用 ELF 读 DT_SONAME）。
         // 只有当 ELF 读不到 SONAME 时，才用文件名猜测兜底。
-        val fromAsset = try {
+        val fromAsset: List<Pair<String, String>> = try {
             val txt = ctx.assets.open("node_dir/sonames.txt").bufferedReader().use { it.readText() }
-            txt.lineSequence().mapNotNull { ln ->
-                val t = ln.trim().split(RegExp("\\s+"))
-                if (t.size == 2) t[0] + ".so" to t[1] else null
+            txt.lineSequence().mapNotNull { ln: String ->
+                val t: List<String> = ln.trim().split(Regex("\\s+"))
+                if (t.size == 2) Pair(t[0] + ".so", t[1]) else null
             }.toList()
         } catch (_: Throwable) { emptyList() }
         // 文件名里的版本号只能做提示：真正 soname 从 ELF 读
-        val fileNameHints = fromAsset.toMap()
+        val fileNameHints: Map<String, String> = fromAsset.toMap()
         val dir = File(root, "nodelibs")
         try {
             dir.mkdirs()
@@ -1527,6 +1527,31 @@ class GatewayLauncher private constructor(private val ctx: Context) {
                 o += 16
             }
             null
+        } catch (_: Throwable) { null }
+    }
+
+    /** 在 /data/app 下按包名找旧 App 的 lib/<abi>/libnode.so */
+        private fun siblingLibDir(): File? {
+        // 2026-11-30 修：原来写成 expression body + `?: return null`，Kotlin 不允许
+        // （"Returns are not allowed for functions with expression body"）→ CI Kotlin 编译失败。
+        // 改成 block body；任何异常都吞掉返回 null，不让它把启动流程带崩。
+        return try {
+            val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
+            val dirAbi = if (abi.startsWith("arm64")) "arm64" else abi
+            val roots = File("/data/app").listFiles()
+            var hit: File? = null
+            if (roots != null) {
+                for (r in roots) {
+                    val subs = r.listFiles() ?: continue
+                    for (sub in subs) {
+                        if (!sub.name.startsWith("com.xundao.openclaw")) continue
+                        val lib = File(sub, "lib/$dirAbi/libnode.so")
+                        if (lib.exists() && isElf(lib)) { hit = lib.parentFile; break }
+                    }
+                    if (hit != null) break
+                }
+            }
+            hit
         } catch (_: Throwable) { null }
     }
 
