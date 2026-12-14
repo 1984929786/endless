@@ -21,7 +21,12 @@
 // #include "video/video_processor.h"
 // #endif
 
-void ReportLlmSetConfigToFirebase(const std::string& stage, const std::string& config_json);
+// 2026-12-14：上游这个函数是 MNN-LLM demo 里的 Firebase 打点，本仓库没有它的实现 → 链接期
+// undefined symbol: ReportLlmSetConfigToFirebase。这里给它一个空实现（打点无功能价值）。
+// 不改调用点：保持与上游源码一致，方便以后同步。
+void ReportLlmSetConfigToFirebase(const std::string& stage, const std::string& config_json) {
+    (void)stage; (void)config_json;
+}
 
 namespace mls {
 
