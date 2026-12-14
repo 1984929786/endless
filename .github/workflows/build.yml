@@ -276,7 +276,17 @@ jobs:
           #   旧写法 pick 保留给无版本号依赖。
           pickv() {  # $1=jniLibs 名  $2=soname 前缀（如 libcrypto.so）
             local sn="$1" pre; pre=$(echo "$2" | sed 's/\./\\./g')
-            if [ -s "$TLR/lib/$2" ]; then cp -f "$TLR/lib/$2" "$OUT/$sn"; echo "  $sn <- $2"; return 0; fi
+            # 2026-12-14 s51：**每一条成功分支都必须登记 soname 映射**，否则运行时软链落空。
+            # 实机报错「library "libz.so.1" not found: needed by main executable」的根因：
+            #   Termux zlib 包里只有 libz.so（无版本后缀），走了下面这条提前 return，
+            #   却没写 /tmp/apt/sonames.txt → assets/sonames.txt 里没有 zlib 行 →
+            #   GatewayLauncher.prepareSonameLinks 链不出 libz.so.1 → libnode.so 起不来。
+            # 教训（一类问题）：凡是「拷贝成功」的路径都要同时「登记真名」，不能只有一条路径登记。
+            if [ -s "$TLR/lib/$2" ]; then
+              cp -f "$TLR/lib/$2" "$OUT/$sn"
+              echo "$(basename "$sn" .so) $2" >> /tmp/apt/sonames.txt
+              echo "  $sn <- $2"; return 0
+            fi
             # 取版本号最大者（sort -V），跳过符号链接/空文件
             local best=""
             for f in $(ls "$TLR/lib" 2>/dev/null | grep -E "^${pre}\.[0-9]" || true); do
@@ -299,9 +309,9 @@ jobs:
           pickv libcrypto3.so    libcrypto.so || miss="$miss libcrypto.so"
           pickv libssl3.so       libssl.so    || miss="$miss libssl.so"
           pickv libcares.so      libcares.so  || pick libcares.so libcares.so || miss="$miss libcares.so"
-          pick libsqlite3.so      libsqlite3.so.3.54.1 libsqlite3.so || miss="$miss libsqlite3.so"
+          pick libsqlite3.so      libsqlite3.so.3 libsqlite3.so || miss="$miss libsqlite3.so"
           pickv libz1.so         libz.so      || miss="$miss libz.so"
-          pick libffi.so          libffi.so.8.3 libffi.so || miss="$miss libffi.so"
+          pick libffi.so          libffi.so.8 libffi.so || miss="$miss libffi.so"
           # libicu 也已从 .79 升到 .80（2026-12-14）：同样改成按 soname 前缀取最大版本。
           pickv libicui18n79.so   libicui18n.so || miss="$miss libicui18n.so"
           pickv libicuuc79.so     libicuuc.so   || miss="$miss libicuuc.so"
@@ -367,6 +377,44 @@ jobs:
           done
           if [ -n "$missing2" ]; then echo "::error title=NEEDED::jniLibs 缺 libnode.so 的 NEEDED：$missing2"; ls -l "$OUT"; exit 1; fi
           echo "--- NEEDED 全齐 ---"
+
+          # 2e) 运行时软链完整性校验（2026-12-14 s51）。
+          #     2d 只证明「jniLibs 里有实体」，不能证明「运行时能按 soname 找到它」——
+          #     实机就是这样蒙过的：「library "libz.so.1" not found」虽然 libz1.so 在 APK 里。
+          #     运行时靠 assets/node_dir/sonames.txt 把 <别名> -> <真名> 链回去，
+          #     所以对 libnode.so 的每个非系统 NEEDED，要么 sonames.txt 里有它，要么 jniLibs 同名实体存在。
+          LINKWARN=""
+          for need in $(readelf -d "$OUT/libnode.so" 2>/dev/null | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p'); do
+            case "$need" in
+              libandroid.so|libc.so|libm.so|libdl.so|liblog.so|libstdc++.so) continue ;;
+            esac
+            if [ -s "$OUT/$need" ]; then continue; fi
+            if [ -s /tmp/apt/sonames.txt ] && awk -v n="$need" '{a=$1".so"; if (a==n) f=1} END{exit !f}' /tmp/apt/sonames.txt; then continue; fi
+            LINKWARN="$LINKWARN $need"
+          done
+          if [ -n "$LINKWARN" ]; then
+            echo "::error title=SONAME::这些 NEEDED 运行时软链会落空（没有实体、也没登记 sonames.txt）：$LINKWARN"
+            echo "--- sonames.txt ---"; cat /tmp/apt/sonames.txt 2>/dev/null || echo "(空)"
+            ls -l "$OUT"
+            exit 1
+          fi
+          echo "--- 运行时软链映射完整 ---"
+
+          # 2f) 无依据的校验也要打依据（2026-12-14 s51）。
+          #     实机报「No implementation found for initNative」时，我手里没有任何证据能判断
+          #     JNI_OnLoad 到底跑没跑，全靠猜。这里把构建时的客观事实落成 assets 里的报告，
+          #     运行时自检直接读出来展示—— 不靠 adb logcat，不靠猜。
+          {
+            echo "# 构建期 JNI 事实（自动生成，勿手改）"
+            echo "# so JNI_OnLoad 导出?    本地方法名导出数"
+            for so in "$OUT"/lib*.so; do
+              b=$(basename "$so")
+              jl=$(readelf --dyn-syms -W "$so" 2>/dev/null | awk '$8=="JNI_OnLoad" && $7!="UND"' | wc -l)
+              jm=$(readelf --dyn-syms -W "$so" 2>/dev/null | awk '$8 ~ /^(Java_com_xundao|xundao_)/ && $7!="UND"' | wc -l)
+              [ "$jl" -gt 0 ] || [ "$jm" -gt 0 ] && echo "$b $jl $jm"
+            done
+          } > app/src/main/assets/node_dir/jni_report.txt
+          echo "--- jni_report.txt ---"; cat app/src/main/assets/node_dir/jni_report.txt
 
           # GatewayLauncher 仍然照着 assets/node_dir/libnode.so 找节点（老代码兼容保留）
           cp -f "$OUT/libnode.so" app/src/main/assets/node_dir/libnode.so

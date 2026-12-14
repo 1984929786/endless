@@ -90,14 +90,53 @@ class LocalLlmSession(private val modelId: String, private val configPath: Strin
     companion object {
         private const val TAG = "LocalLlmSession"
         @Volatile private var libOk = false
+
+        // 2026-12-14 s51：问题不能只报「No implementation found」。
+        // 那个报错把三件事揉成了一句：①so 没加载上 ②so 加载了但 JNI_OnLoad 没跑 ③注册表没盖到这个方法。
+        // 这里把三步分开探，每一步都给客观结果，并附上构建期生成的 jni_report.txt。
+        @Volatile var lastLoadTrace: String? = null
+            private set
+
         fun loadLibrary(): String? {
             if (libOk) return null
-            return try {
+            val trace = StringBuilder()
+            // MNN 引擎 so 的 NEEDED 含 libMNN/libMNN_Express，它们自己又依赖 libc++_ndkstl。
+            // Android 的 linker 从 API 24 起不再传递性解析 loadLibrary 的依赖，
+            // 所以按依赖顺序显式预加载；失败也不算致命（主 so 加载时会再试一次）。
+            for (dep in listOf("c++_ndkstl", "MNN", "MNN_Express")) {
+                try {
+                    System.loadLibrary(dep)
+                    trace.append("load ").append(dep).append(": ok\n")
+                } catch (t: Throwable) {
+                    trace.append("load ").append(dep).append(": ").append(t.javaClass.simpleName).append(' ')
+                        .append((t.message ?: "").take(160)).append('\n')
+                }
+            }
+            val err = try {
                 System.loadLibrary("mnnllmapp")
                 libOk = true
+                trace.append("load mnnllmapp: ok\n")
+                trace.append("report:\n").append(buildAssetReport())
+                lastLoadTrace = trace.toString()
                 null
             } catch (t: Throwable) {
-                "${t.javaClass.simpleName}: ${t.message}"
+                trace.append("load mnnllmapp: ").append(t.javaClass.simpleName).append(' ')
+                    .append(t.message ?: "").append('\n')
+                trace.append("report:\n").append(buildAssetReport())
+                lastLoadTrace = trace.toString()
+                "${t.javaClass.simpleName}: ${t.message}\n===== 加载跟踪 =====\n" + lastLoadTrace
+            }
+            return err
+        }
+
+        /** 读构建期写进 assets 的 JNI 事实（哪个 so 导出 JNI_OnLoad / 本地方法）。读不到返回提示。 */
+        private fun buildAssetReport(): String {
+            val cp = LocalLlmSession::class.java.classLoader ?: return "(classLoader 为 null)"
+            return try {
+                val ins = cp.getResourceAsStream("node_dir/jni_report.txt") ?: return "(无 jni_report.txt，旧包)"
+                ins.bufferedReader().use { it.readText() }.ifBlank { "(jni_report.txt 为空)" }
+            } catch (t: Throwable) {
+                "(读 jni_report.txt 失败: ${t.message})"
             }
         }
     }
