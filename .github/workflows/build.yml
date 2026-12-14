@@ -383,13 +383,25 @@ jobs:
           #     实机就是这样蒙过的：「library "libz.so.1" not found」虽然 libz1.so 在 APK 里。
           #     运行时靠 assets/node_dir/sonames.txt 把 <别名> -> <真名> 链回去，
           #     所以对 libnode.so 的每个非系统 NEEDED，要么 sonames.txt 里有它，要么 jniLibs 同名实体存在。
+          #
+          # 2026-12-14 s51b（本检查第一次上线就误杀自己，根因记在这里）：
+          #   实跑曾报 libz.so.1 / libcrypto.so.4 / libssl.so.4 / libicui18n.so.79 / libicuuc.so.79 链空，
+          #   而 jniLibs 里这些文件全在、sonames.txt 也全登记了。病根是判据写错两处：
+          #   ① [ -s "$OUT/$need" ] 拿 NEEDED 真名（libz.so.1）比对 jniLibs 合法名（libz1.so）——永远不匹配；
+          #   ② awk 把 sonames.txt 第一列再拼 ".so"，第一列已是去 .so 的合法名（libz1）→ libz1.so 比 libz.so.1，不匹配。
+          #   正确判据：NEEDED 真名须满足「jniLibs 有同名实体」或「sonames.txt 第二列（真文件名）命中」。
+          #   教训（一类问题）：新加的校验必须先拿已知通过的数据跑一遍，否则会把正常构建判死。
           LINKWARN=""
+          is_registered() {  # $1=NEEDED 真名（如 libz.so.1）；命中 sonames.txt 第二列则返回 0
+            [ -s /tmp/apt/sonames.txt ] || return 1
+            awk -v n="$1" 'NF>=2 { if ($2==n) f=1 } END{exit !f}' /tmp/apt/sonames.txt
+          }
           for need in $(readelf -d "$OUT/libnode.so" 2>/dev/null | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p'); do
             case "$need" in
               libandroid.so|libc.so|libm.so|libdl.so|liblog.so|libstdc++.so) continue ;;
             esac
             if [ -s "$OUT/$need" ]; then continue; fi
-            if [ -s /tmp/apt/sonames.txt ] && awk -v n="$need" '{a=$1".so"; if (a==n) f=1} END{exit !f}' /tmp/apt/sonames.txt; then continue; fi
+            if is_registered "$need"; then continue; fi
             LINKWARN="$LINKWARN $need"
           done
           if [ -n "$LINKWARN" ]; then
