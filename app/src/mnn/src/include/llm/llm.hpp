@@ -33,6 +33,10 @@ struct KVMeta;
 namespace Transformer {
 using MNN::KVMeta;
 
+// 2026-12-14 s53：Llm::load() 失败时卡在哪一步（定义在 llm.cpp）。
+// 读它拼进报错，代替看不见的 MNN_ERROR。
+extern std::string gLastLoadStage;
+
 // ChatMessage: pair<role, content> for multi-turn conversation.
 //   first  = role: "system", "user", "assistant", "tool", etc.
 //   second = content: plain text message content.

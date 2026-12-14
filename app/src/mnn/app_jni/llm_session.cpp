@@ -232,8 +232,12 @@ bool LlmSession::Load() {
     MNN_DEBUG("dumped config: %s", llm_->dump_config().c_str());
     model_loaded_ = llm_->load();
     if (!model_loaded_) {
+        // 2026-12-14 s53：把 Llm::load() 卡住的具体阶段一起带上。
+        // 官方的 MNN_ERROR 走 libMNN.so 的 __android_log_print，界面根本看不到。
+        std::string stage = MNN::Transformer::gLastLoadStage;
+        if (stage.empty()) stage = "（本地源码没拿到阶段）";
         last_load_error_ = "Module load failed for config: " + model_path_ +
-            ". Common causes: model file (.mnn) missing or corrupted, wrong backend (e.g. NPU on CPU-only device), insufficient memory.";
+            "\n失败阶段: " + stage;
         MNN_DEBUG("Model load() returned false: %s", last_load_error_.c_str());
     }
     return model_loaded_;

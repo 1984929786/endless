@@ -45,6 +45,11 @@ namespace MNN {
 using namespace Express;
 namespace Transformer {
 
+// 2026-12-14 s53：Llm::load() 失败时到底卡在哪一步。
+// 定义在 llm.cpp，llm_session.cpp 里读出来拼进报错信息。
+// （全局变量，不是线程安全的一一推理只在一条加载路径上，够用。）
+std::string gLastLoadStage;
+
 bool LlmResources::Resource::valid() const {
     if (data) {
         return size > 0 && size <= std::numeric_limits<size_t>::max() && path.empty() && !bounded && offset == 0;
@@ -428,6 +433,10 @@ bool Llm::checkFile(const std::string& path, const char* name) {
 }
 
 bool Llm::load() {
+    // 2026-12-14 s53：实机报「Module load failed for config」，只是笼统一句。
+    //   MNN 内部真正的 MNN_ERROR 走 libMNN.so 的 __android_log_print，界面看不到。
+    //   这里在本地源码里把失败阶段记进一个全局字符串，qllm_session 绑到报错里一起吐给界面。
+    gLastLoadStage.clear();
     // check required files before loading
     std::string tokenizer_path = mConfig->tokenizer_file();
     std::string model_path = mConfig->llm_model();
@@ -436,6 +445,7 @@ bool Llm::load() {
         const auto r = mConfig->resource(path);
         if (!r.valid() || (!r.data && !FileLoader(r.filePath().c_str(), true).valid())) {
             MNN_ERROR("Cannot read model resource: %s\n", path.c_str());
+            gLastLoadStage = std::string("readable(") + path + ") 不可读";
             return false;
         }
         return true;
@@ -443,6 +453,13 @@ bool Llm::load() {
     if (!readable(model_path) || !readable(tokenizer_path) || !readable(weight_path) ||
         (mConfig->needsEmbeddingFile() && !readable(mConfig->embedding_file())) ||
         (mConfig->has_ple() && !readable(mConfig->ple_embed_file()))) {
+        if (gLastLoadStage.empty()) {
+            gLastLoadStage = std::string("必需文件检查不通过: needsEmbeddingFile=") +
+                (mConfig->needsEmbeddingFile() ? "yes" : "no") +
+                " embedding_file=" + mConfig->embedding_file() +
+                " tokenizer=" + tokenizer_path +
+                " model=" + model_path + " weight=" + weight_path;
+        }
         return false;
     }
     MNN::Express::ExecutorScope s(mExecutor);
@@ -459,6 +476,7 @@ bool Llm::load() {
     mTokenizer.reset(Tokenizer::createTokenizer(mConfig->resource(tokenizer_path)));
     if (mTokenizer == nullptr) {
         MNN_ERROR("[Error]: Failed to load tokenizer from: %s\n", tokenizer_path.c_str());
+        gLastLoadStage = "Tokenizer::createTokenizer 失败: " + tokenizer_path;
         return false;
     }
     // 2. load context
@@ -482,6 +500,8 @@ bool Llm::load() {
     }
     mDiskEmbedding.reset(new DiskEmbedding(mConfig));
     if (!mDiskEmbedding->valid()) {
+        gLastLoadStage = "DiskEmbedding 无效（needsEmbeddingFile=" + std::string(mConfig->needsEmbeddingFile() ? "true" : "false") +
+            " embedding_file=" + mConfig->embedding_file() + "）";
         return false;
     }
     // PLE (Per-Layer Embeddings) for gemma4
@@ -538,6 +558,7 @@ bool Llm::load() {
         if(outputNames.size() > 1) {
             MNN_ERROR("[Warning]: Set module multi outputs, please double check.\n");
         }
+        gLastLoadStage = "loadModule 返回 nullptr（模型 .mnn / 权重加载失败）";
         return false;
     }
     // set speculative decoding params
