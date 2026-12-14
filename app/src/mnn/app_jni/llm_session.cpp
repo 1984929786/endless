@@ -225,7 +225,7 @@ bool LlmSession::Load() {
         if (!ends(cfg_path, ".json") && !ends(cfg_path, ".mnn") && !ends(cfg_path, ".mpack") &&
             !ends(cfg_path, ".llm") && !ends(cfg_path, ".mnnllm")) {
             const std::string joined = cfg_path + (cfg_path.empty() || cfg_path.back() == '/' ? "" : "/") + "config.json";
-            if (FileLoader(joined.c_str(), true).valid()) {
+            if (MNN::FileLoader(joined.c_str(), true).valid()) {
                 cfg_path = joined;
             }
         }
