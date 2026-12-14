@@ -232,6 +232,7 @@ jobs:
             deb_get "$fn"
           }
           : > /tmp/apt/chosen.txt
+          : > /tmp/apt/sonames.txt
           pick_deb nodejs-lts  nodejs-lts_
           pick_deb libc++      libc++_
           pick_deb openssl     openssl_
@@ -263,18 +264,48 @@ jobs:
             return 1
           }
           miss=""
+          # 2026-12-14 修（s49 CI 失败根因）：
+          #   FATAL: 依赖缺失: libcrypto.so.3 libssl.so.3
+          #   上游 Termux openssl 已升到 4.1.1 → soname 变成 libcrypto.so.4 / libssl.so.4，
+          #   硬写 .3 的候选名 + 内部 glob（glob 以 sn 全名做前缀：libcrypto.so.3*）都 100% 落空。
+          #   病根不是「又缺一个库」：是**soname 版本号写死**这一类做法必然被上游升版打死（同 F: 版本炸弹）。
+          #   修法：一律「按 soname 前缀 glob、取最大版本」——后缀 .3/.4 由实际 deb 决定，新版本自动跟上。
+          #   pick_glob <jniLibs 里的合法名> <soname 前缀>
+          #   名字对不上（.3 vs .4）也不要紧：AGP 只认 lib<...>.so，运行时软链用 actual_soname 动态生成即可
+          #   （见 GatewayLauncher.prepareSonameLinks(NODE_LIB_MAP_DEPS)）。
+          #   旧写法 pick 保留给无版本号依赖。
+          pickv() {  # $1=jniLibs 名  $2=soname 前缀（如 libcrypto.so）
+            local sn="$1" pre; pre=$(echo "$2" | sed 's/\./\\./g')
+            if [ -s "$TLR/lib/$2" ]; then cp -f "$TLR/lib/$2" "$OUT/$sn"; echo "  $sn <- $2"; return 0; fi
+            # 取版本号最大者（sort -V），跳过符号链接/空文件
+            local best=""
+            for f in $(ls "$TLR/lib" 2>/dev/null | grep -E "^${pre}\.[0-9]" || true); do
+              if [ -s "$TLR/lib/$f" ]; then best="$f"; fi
+            done
+            # grep 结果已是 ls 排序，再用 sort -V 加固一层
+            local cands; cands=$(ls "$TLR/lib" 2>/dev/null | grep -E "^${pre}\.[0-9]" | while read x; do [ -s "$TLR/lib/$x" ] && echo "$x"; done | sort -V | tail -1 || true)
+            if [ -n "$cands" ]; then
+              cp -f "$TLR/lib/$cands" "$OUT/$sn"
+              # 把实际版本号记下来，运行时软链用它（写 .3 而实际是 .4 会链空）
+              echo "$(basename "$sn" .so) $cands" >> /tmp/apt/sonames.txt
+              echo "  $sn <- $cands"; return 0
+            fi
+            return 1
+          }
           # 候选文件名里带版本号的地方一律用 glob 兜底（pick 内部已有 glob 退路），
           # 硬编码的 3.54.1 / 1.4 / 8.3 / 79.1 只是“优先猜”，不是唯一路径。
           pick libc++_shared.so libc++_shared.so || miss="$miss libc++_shared.so"
-          pick libcrypto3.so     libcrypto.so.3 || miss="$miss libcrypto.so.3"
-          pick libssl3.so        libssl.so.3 || miss="$miss libssl.so.3"
-          pick libcares.so        libcares.so || miss="$miss libcares.so"
+          # crypto/ssl/zlib：用 pickv 按 soname 前缀自动取最大版本（上游升版不再 404 / 不再“缺失”）
+          pickv libcrypto3.so    libcrypto.so || miss="$miss libcrypto.so"
+          pickv libssl3.so       libssl.so    || miss="$miss libssl.so"
+          pickv libcares.so      libcares.so  || pick libcares.so libcares.so || miss="$miss libcares.so"
           pick libsqlite3.so      libsqlite3.so.3.54.1 libsqlite3.so || miss="$miss libsqlite3.so"
-          pick libz1.so           libz.so.1.4 libz.so.1 || miss="$miss libz.so.1"
+          pickv libz1.so         libz.so      || miss="$miss libz.so"
           pick libffi.so          libffi.so.8.3 libffi.so || miss="$miss libffi.so"
-          pick libicui18n79.so    libicui18n.so.79.1 || miss="$miss libicui18n.so.79"
-          pick libicuuc79.so      libicuuc.so.79.1 || miss="$miss libicuuc.so.79"
-          pick libicudata79.so    libicudata.so.79.1 || miss="$miss libicudata.so.79"
+          # libicu 也已从 .79 升到 .80（2026-12-14）：同样改成按 soname 前缀取最大版本。
+          pickv libicui18n79.so   libicui18n.so || miss="$miss libicui18n.so"
+          pickv libicuuc79.so     libicuuc.so   || miss="$miss libicuuc.so"
+          pickv libicudata79.so   libicudata.so || miss="$miss libicudata.so"
           if [ -n "$miss" ]; then echo "FATAL: 依赖缺失:$miss"; ls -l "$TLR/lib"; exit 1; fi
 
           echo "--- jniLibs ---"; ls -la "$OUT"
@@ -289,6 +320,48 @@ jobs:
           # sherpa/onnxruntime 的 .so 由 AAR 自动并入（不在这个目录），所以这里只校验 node 那 11 个“ присутствует”，不强求总数恰好 11。
           [ "$n" -ge 11 ] || { echo "FATAL: jniLibs 应有 ≥11 个 .so，实际 $n 个"; ls -l "$OUT"; exit 1; }
           echo "--- node 依赖 .so 齐（$n 个）---"
+
+          # 2b) soname 对照表：把实际版本号（如 .4）落到 assets，由 GatewayLauncher.prepareSonameLinks 按表软链。
+          #     2026-12-14：上游 openssl 4.1.1 实际 soname 是 libcrypto.so.4，硬写 .3 会链空。
+          if [ -s /tmp/apt/sonames.txt ]; then
+            cp -f /tmp/apt/sonames.txt app/src/main/assets/node_dir/sonames.txt
+            echo "--- assets/sonames.txt ---"; cat app/src/main/assets/node_dir/sonames.txt
+          else
+            : > app/src/main/assets/node_dir/sonames.txt
+          fi
+
+          # 2c) MNN 预编译库进 jniLibs（2026-12-14 补：s49 之前这两步一直在 build.yml 里，被删了就断链）
+          #     mnnprebuilt/ = libMNN.so libMNN_Express.so libc++_shared.so libmnncore.so（不含 libllm.so，F: s47）
+          MP=app/src/mnn/prebuilt
+          if [ -d "$MP" ]; then
+            for f in "$MP"/*.so; do
+              base=$(basename "$f"); base=${base#arm64-v8a_}
+              case "$base" in libllm.so) continue ;; esac
+              cp -f "$f" "$OUT/$base"; echo "  jniLibs <- $base ($(stat -c%s "$f")B)"
+            done
+          else
+            echo "FATAL: 缺 $MP（MNN 预编译库）"; exit 1
+          fi
+
+          # 2d) 用 NEEDED 真实名字校验：libnode.so 需要的每个库真在 jniLibs 里都有对应实体（2026-12-14）。
+          #     教训：上游升版（openssl .3→.4、icu .79→.80）导致「依赖缺失」，而报错没指向版本号。
+          #     改成从 ELF 直接读 NEEDED，缺什么立刻报什么（F: 判据不可靠时换判据）。
+          missing2=""
+          for need in $(readelf -d "$OUT/libnode.so" 2>/dev/null | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p'); do
+            case "$need" in
+              libandroid.so|libc.so|libm.so|libdl.so|liblog.so) continue ;;
+              libz.so*)  comp="libz1.so" ;;
+              libcrypto.so*) comp="libcrypto3.so" ;;
+              libssl.so*) comp="libssl3.so" ;;
+              libicui18n.so*) comp="libicui18n79.so" ;;
+              libicuuc.so*) comp="libicuuc79.so" ;;
+              libicudata.so*) comp="libicudata79.so" ;;
+              *) comp="$need" ;;
+            esac
+            [ -s "$OUT/$comp" ] || missing2="$missing2 $need(->$comp)"
+          done
+          if [ -n "$missing2" ]; then echo "::error title=NEEDED::jniLibs 缺 libnode.so 的 NEEDED：$missing2"; ls -l "$OUT"; exit 1; fi
+          echo "--- NEEDED 全齐 ---"
 
           # GatewayLauncher 仍然照着 assets/node_dir/libnode.so 找节点（老代码兼容保留）
           cp -f "$OUT/libnode.so" app/src/main/assets/node_dir/libnode.so
@@ -535,6 +608,9 @@ jobs:
           unzip -l "$APK" | grep -E 'lib/arm64-v8a/' | tee /tmp/apklibs.txt
           n=$(grep -c 'lib/arm64-v8a/.*\.so$' /tmp/apklibs.txt || true)
           echo "lib/arm64-v8a .so 个数 = $n"
+          # 2026-12-14 s50：先列全清单（不 grep 掉），看见什么才算数。
+          # 痛点：之前只 grep 自己关心的名字，别的库静默丢了没人发现（F20 同型）。
+          echo "--- APK 内 lib/arm64-v8a ---"; grep 'lib/arm64-v8a/' /tmp/apklibs.txt | awk '{print $NF}'
           # 2026-12-07：桌宠语音（sherpa-onnx）额外带入 libsherpa-onnx-jni.so + libonnxruntime.so，
           # 总数从 11 变 13。不再卡“恰好 11”，改成：≥11 且下面逐个点名必须都在。
           [ "$n" -ge 11 ] || { echo "FATAL: APK 里只有 $n 个 .so，应 ≥11"; exit 1; }
@@ -544,6 +620,10 @@ jobs:
             grep -q "lib/arm64-v8a/$f$" /tmp/apklibs.txt || { echo "FATAL: APK 缺 $f"; exit 1; }
           done
           echo "--- APK 原生库校验通过：$n 个（含 sherpa/onnxruntime）---"
+          # 2026-12-14 s50：MNN 预编译库必须进 APK（本轮 CI 曾因未拷贝而断链）。
+          for f in libMNN.so libMNN_Express.so libmnncore.so; do
+            grep -q "lib/arm64-v8a/$f$" /tmp/apklibs.txt || { echo "::error title=MNN::APK 缺 $f（mnnprebuilt 未拷进 jniLibs）"; exit 1; }
+          done
           # 2026-12-12 s39：MNN 引擎产物必须在。只查存在不算通过 —— s39 的验收就是这一条。
           grep -q 'lib/arm64-v8a/libmnnllmapp\.so$' /tmp/apklibs.txt \
             || { echo "::error title=MNN::APK 里没有 libmnnllmapp.so"; exit 1; }

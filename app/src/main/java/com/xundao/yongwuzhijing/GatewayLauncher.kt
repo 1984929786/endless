@@ -1440,32 +1440,93 @@ class GatewayLauncher private constructor(private val ctx: Context) {
      * **改这里必须同步改 .github/workflows/build.yml 里的 pick 列表。**
      */
     private fun prepareSonameLinks(libDir: File): File {
-        val map = listOf(
-            "libcrypto3.so" to "libcrypto.so.3",
-            "libssl3.so" to "libssl.so.3",
-            "libz1.so" to "libz.so.1",
-            "libicui18n79.so" to "libicui18n.so.79",
-            "libicuuc79.so" to "libicuuc.so.79",
-            "libicudata79.so" to "libicudata.so.79"
-        )
+        // 2026-12-14：新设备升到 openssl 1:4.1.1，libssl.so -> libssl.so.4；按 soname 升版会再链空，所以**全部对象都链一遍**。
+        // 先读 assets/node_dir/sonames.txt（行格式 "<alias 基名> <实际文件名>"，如 "libcrypto3 libcrypto.so.4"），
+        // 然后：把 jniLibs 里每个 lib*.so 都按它自己的真实 soname 链一份（用 ELF 读 DT_SONAME）。
+        // 只有当 ELF 读不到 SONAME 时，才用文件名猜测兜底。
+        val fromAsset = try {
+            val txt = ctx.assets.open("node_dir/sonames.txt").bufferedReader().use { it.readText() }
+            txt.lineSequence().mapNotNull { ln ->
+                val t = ln.trim().split(RegExp("\\s+"))
+                if (t.size == 2) t[0] + ".so" to t[1] else null
+            }.toList()
+        } catch (_: Throwable) { emptyList() }
+        // 文件名里的版本号只能做提示：真正 soname 从 ELF 读
+        val fileNameHints = fromAsset.toMap()
         val dir = File(root, "nodelibs")
         try {
             dir.mkdirs()
-            for ((alias, soname) in map) {
-                val src = File(libDir, alias)
-                val dst = File(dir, soname)
-                if (!src.exists()) continue
-                if (dst.exists() && dst.length() == src.length() && dst.lastModified() >= src.lastModified()) continue
-                try { dst.delete() } catch (_: Throwable) {}
-                // 先试软链（不占空间）；ROM 不允许就复制
-                val linked = try {
-                    java.nio.file.Files.createSymbolicLink(dst.toPath(), src.toPath()); true
-                } catch (_: Throwable) { false }
-                if (!linked) src.copyTo(dst, overwrite = true)
+            // ① 对 jniLibs 里每个 lib*.so 求它真正的 soname，逐个链
+            val jniLibs = listOf(libDir).filter { it.isDirectory } // 只用传入的 libDir；nativeLibraryDir 在 Android 11+ 可能是压缩的
+            val done = HashSet<String>()
+            for (libs in jniLibs) {
+                val all = libs.listFiles { f -> f.isFile && f.name.startsWith("lib") && f.name.endsWith(".so") } ?: continue
+                for (f in all) {
+                    val soname = elfSoname(f) ?: continue
+                    if (soname.isEmpty() || soname == f.name) continue
+                    linkTo(dir, soname, f)
+                    done.add(f.name)
+                }
+            }
+            // ② 再按 assets 里的对照表补齐（ELF 可能被裁掉 SONAME 的情况）
+            for ((alias, soname) in fileNameHints) {
+                if (done.contains(alias)) continue
+                val src = libDir.takeIf { File(it, alias).exists() }?.let { File(it, alias) }
+                    ?: File(ctx.applicationInfo.nativeLibraryDir, alias).takeIf { it.exists() }
+                    ?: continue
+                linkTo(dir, soname, src); done.add(alias)
             }
         } catch (t: Throwable) { CrashCatcher.stage("soname 链接失败", t) }
         return dir
     }
+
+    /** 直接链一份：src -> dir/soname；已存在且大小一致就跳过 */
+    private fun linkTo(dir: File, soname: String, src: File) {
+        val dst = File(dir, soname)
+        if (dst.exists() && dst.length() == src.length() && dst.lastModified() >= src.lastModified()) return
+        try { dst.delete() } catch (_: Throwable) {}
+        val linked = try {
+            java.nio.file.Files.createSymbolicLink(dst.toPath(), src.toPath()); true
+        } catch (_: Throwable) { false }
+        if (!linked) src.copyTo(dst, overwrite = true)
+    }
+
+    /** 从 ELF 的 .dynstr 读 DT_SONAME；读不到返回 null（不走猜测） */
+    private fun elfSoname(file: File): String? = try {
+        val b = file.readBytes()
+        if (b.size < 64 || b[0] != 0x7f.toByte() || b[1] != 'E'.code.toByte()) return null
+        val le = b[5] == 1.toByte()
+        fun u16(o: Int) = if (le) (b[o].toInt() and 0xff) or ((b[o + 1].toInt() and 0xff) shl 8)
+                          else ((b[o].toInt() and 0xff) shl 8) or (b[o + 1].toInt() and 0xff)
+        fun u32(o: Int) = (0..3).fold(0) { acc, i ->
+            val shift = if (le) 8 * i else 8 * (3 - i); acc or ((b[o + i].toInt() and 0xff) shl shift)
+        }
+        fun u64(o: Int) = (0..7).fold(0L) { acc, i ->
+            val shift = if (le) 8 * i else 8 * (7 - i); acc or ((b[o + i].toLong() and 0xffL) shl shift)
+        }
+        val shoff = u64(0x28).toInt(); val shentsize = u16(0x3a); val shnum = u16(0x3c)
+        var dynOff = -1; var dynSize = 0; var strOff = -1
+        for (i in 0 until shnum) {
+            val o = shoff + i * shentsize
+            val type = u32(o + 4)
+            if (type == 6) { dynOff = u64(o + 0x18).toInt(); dynSize = u64(o + 0x20).toInt() }
+            if (type == 3) { strOff = u64(o + 0x18).toInt() }
+        }
+        if (dynOff < 0 || strOff < 0) return null
+        var o = dynOff
+        while (o < dynOff + dynSize) {
+            val tagLo = u32(o)
+            if (tagLo == 0) break
+            if (tagLo == 14) {
+                val nameOff = u64(o + 8).toInt()
+                var s = strOff + nameOff; val sb = StringBuilder()
+                while (s < b.size && b[s] != 0.toByte()) { sb.append(b[s].toInt().toChar()); s++ }
+                return sb.toString()
+            }
+            o += 16
+        }
+        null
+    } catch (_: Throwable) { null }
 
     /** 在 /data/app 下按包名找旧 App 的 lib/<abi>/libnode.so */
     private fun siblingLibDir(): File? {
