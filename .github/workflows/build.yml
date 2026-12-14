@@ -454,12 +454,19 @@ jobs:
           #     运行时自检直接读出来展示—— 不靠 adb logcat，不靠猜。
           {
             echo "# 构建期 JNI 事实（自动生成，勿手改）"
-            echo "# so JNI_OnLoad 导出?    本地方法名导出数"
+            echo "# so | JNI_OnLoad | Java_/xundao_ 本地方法导出数"
             for so in "$OUT"/lib*.so; do
               b=$(basename "$so")
               jl=$(readelf --dyn-syms -W "$so" 2>/dev/null | awk '$8=="JNI_OnLoad" && $7!="UND"' | wc -l)
               jm=$(readelf --dyn-syms -W "$so" 2>/dev/null | awk '$8 ~ /^(Java_com_xundao|xundao_)/ && $7!="UND"' | wc -l)
-              [ "$jl" -gt 0 ] || [ "$jm" -gt 0 ] && echo "$b $jl $jm"
+              # 2026-12-14 s52：这里原来写的是 `[ jl ] || [ jm ] && echo ...`。
+              #   两个操作符优先级相同、从左往右组合，当 jl>0 时前半为真 → || 短路 →
+              #   后面的 `&& echo` 根本不执行 —— 于是「导出 JNI_OnLoad 的那个库」的行全丢了。
+              #   实测：报告里只有 libMNN.so 一行，libmnnllmapp.so 凭空消失，我还差点据此
+              #   判定「它没导出 JNI_OnLoad」。改成显式的 if 就没这个坑。
+              if [ "$jl" -gt 0 ] || [ "$jm" -gt 0 ]; then
+                echo "$b $jl $jm"
+              fi
             done
           } > app/src/main/assets/node_dir/jni_report.txt
           echo "--- jni_report.txt ---"; cat app/src/main/assets/node_dir/jni_report.txt
