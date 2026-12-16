@@ -60,59 +60,9 @@ struct AndroidSteppingStreamState {
     const char* result_log_tag;
     bool pending_eop = false;
 
-    // 2026-12-16 s55：重复生成止损。
-    // 实测 s54 会出现「同一句反复念、停不下来」：模型陷入解码循环。
-    // 这里用一个低成本判据：同一段 16 字文本重复出现 >= 4 次，或同一字符连续 >= 40 次，
-    // 直接置 stop_requested → 循环退出，把已经生成的文本原样交给界面。
-    std::string tail_window;
-    int max_repeat_run = 0;
-    int stop_reason = 0; // 1 = repeated substring, 2 = repeated char
-
-    bool checkRepeatStop(const std::string& chunk) {
-        tail_window += chunk;
-        if (tail_window.size() > 1024) {
-            tail_window.erase(0, tail_window.size() - 1024);
-        }
-        // (a) same char repeated >= 40
-        int run = 1;
-        for (size_t i = 1; i < tail_window.size(); ++i) {
-            if (tail_window[i] == tail_window[i - 1]) {
-                ++run;
-                if (run > max_repeat_run) max_repeat_run = run;
-            } else {
-                run = 1;
-            }
-        }
-        if (max_repeat_run >= 40) {
-            stop_reason = 2;
-            return true;
-        }
-        // (b) same 16-char window repeated >= 4 times in a row (allow 0 gap)
-        const size_t L = 16;
-        if (tail_window.size() >= L * 4) {
-            const std::string last = tail_window.substr(tail_window.size() - L);
-            int occ = 0;
-            size_t pos = 0;
-            while ((pos = tail_window.find(last, pos)) != std::string::npos) {
-                ++occ;
-                pos += L;
-                if (occ >= 4) break;
-            }
-            if (occ >= 4) {
-                stop_reason = 1;
-                return true;
-            }
-        }
-        return false;
-    }
-
     void processChunk(const std::string& utf8Char) {
         const bool is_eop = utf8Char.find("<eop>") != std::string::npos;
         if (!is_eop) {
-            if (checkRepeatStop(utf8Char)) {
-                MNN_DEBUG("s55 repeat-stop reason=%d run=%d", stop_reason, max_repeat_run);
-                stop_requested = true;
-            }
             response_buffer << utf8Char;
             if (on_progress) {
                 stop_requested = stop_requested || on_progress(utf8Char, false);
