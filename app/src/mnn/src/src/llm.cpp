@@ -214,6 +214,13 @@ void Llm::setChatTemplate() {
     if (mConfig->config_.contains("asr_language")) {
         context["asr_language"] = mConfig->asr_language();
     }
+    // 2026-12-16 s55c：Qwen3 模板默认（enable_thinking 未定义时为真）会给最后一条
+    // assistant 加 "<think>\n"，模型于是先输出一大段思考。豆包语音场景不需要思考，
+    // 在模板上下文里显式关掉：模板里有 `enable_thinking is defined and enable_thinking is false` 分支，
+    // 会把 "<think>\n\n</think>\n\n" 预置后直接出正文。
+    if (!context.contains("enable_thinking")) {
+        context["enable_thinking"] = ujson::json(false);
+    }
 
     if (jinja.contains("chat_template")) {
         mTokenizer->set_chat_template(jinja["chat_template"].get<std::string>(), jinja.value("eos", ""),

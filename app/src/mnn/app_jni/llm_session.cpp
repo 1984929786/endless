@@ -147,17 +147,41 @@ std::string GetSystemPromptString(std::string system_prompt,  bool is_r1) {
     }
 }
 
+// 2026-12-16 s55c：Qwen3 模板在 assistant 开头预置 "<think>\n"，
+// 即使 enable_thinking=false 也会输出 "<think>\n\n</think>\n\n" 再正文。
+// 之前 deleteThinkPart 只在「找到 </think>」时才删，流式头部截断/未闭合时
+// 思考段会原样漏到界面上。现在：
+//  1) 头部未闭合的 <think> 也直接丢掉（模型还没闭合就不该显示）
+//  2) 只有 </think> 没有 <think> 时删掉前缀
+// 这同时修掉「把思考的内容也显示出来」。
 std::string deleteThinkPart(std::string assistant_content) {
-    std::size_t think_start = assistant_content.find("<think>");
-    if (think_start == std::string::npos) {
-        return assistant_content;
+    for (int guard = 0; guard < 8; ++guard) {
+        std::size_t think_start = assistant_content.find("<think>");
+        std::size_t think_end = assistant_content.find("</think>");
+        if (think_start == std::string::npos && think_end == std::string::npos) {
+            break;
+        }
+        if (think_start != std::string::npos && think_end != std::string::npos && think_end > think_start) {
+            think_end += std::string("</think>").length();
+            assistant_content.erase(think_start, think_end - think_start);
+            continue;
+        }
+        if (think_start != std::string::npos) {
+            // 未闭合的 <think>：把思考段整段砍掉，正文从来不在里面
+            assistant_content.erase(think_start);
+            break;
+        }
+        // 只剩 </think>（开头被截了）：删掉到 </think> 为止的前缀
+        assistant_content.erase(0, think_end + std::string("</think>").length());
     }
-    std::size_t think_end = assistant_content.find("</think>", think_start);
-    if (think_end == std::string::npos) {
-        return assistant_content;
+    // 残留的孤立标记再清一次
+    for (const char* tag : {"<think>", "</think>"}) {
+        const std::string t(tag);
+        std::size_t p;
+        while ((p = assistant_content.find(t)) != std::string::npos) {
+            assistant_content.erase(p, t.size());
+        }
     }
-    think_end += std::string("</think>").length();
-    assistant_content.erase(think_start, think_end - think_start);
     return assistant_content;
 }
 
