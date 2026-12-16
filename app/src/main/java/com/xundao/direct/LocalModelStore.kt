@@ -360,6 +360,11 @@ object LocalModelStore {
         cachedSession = null
         cachedId = null
     }
+
+    /** 2026-12-17 s56：清掉当前已加载 session 的对话历史（系统提示保留）。 */
+    fun resetCached() {
+        cachedSession?.reset()
+    }
 }
 
 /**
@@ -375,6 +380,20 @@ class LocalLlmStream(
 
     private val cancelled = AtomicBoolean(false)
     @Volatile private var worker: Thread? = null
+
+    /**
+     * 2026-12-17 s56：本地模型 session 是复用的、且 keep_history=true，
+     * 历史会跨轮累积在 native 侧。语音链路同时又用 recentTurns 拼了一份纯文本历史，
+     * 两套历史叠在一起 → 称呼错乱、记忆串台。
+     * 修法：通话开始时调 resetConversation 把 native 历史清回只有 system 一条。
+     */
+    override fun resetConversation() {
+        // 只在已加载过时清历史（别在这里触发模型加载，那是 send 的活）。
+        try { LocalModelStore.resetCached() } catch (_: Throwable) {}
+    }
+
+    /** native session keep_history=true，自己会把每轮 user/assistant 写进 history_。 */
+    override val keepsOwnHistory: Boolean get() = true
 
     override fun send(
         text: String,
@@ -400,7 +419,10 @@ class LocalLlmStream(
                 s.setMaxNewTokens(512)
                 s.setSystemPrompt(VOICE_SYSTEM_PROMPT)
                 val sb = StringBuilder()
-                s.generate(text, false) { chunk ->
+                // 2026-12-17 s56：语音链路开启 native 历史（keepHistory=true），
+                // 由 VoiceEngineListen 不再拼 recentTurns 前缀 + 挂断/resetConversation 清空。
+                // 这样多轮对话是真的「记住」而不是两套文本历史打架。
+                s.generate(text, true) { chunk ->
                     if (cancelled.get()) {
                         true
                     } else {

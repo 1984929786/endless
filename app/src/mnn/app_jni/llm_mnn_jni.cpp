@@ -48,6 +48,8 @@ const MNN::Transformer::LlmContext* callResponse(mls::LlmSession* s, const std::
                                                 const std::function<bool(const std::string&)>& cb) {
     // LlmSession::Response 的回调是 (const std::string&, bool is_eop)；is_eop 表示流结束。
     // Java 侧 onProgress(String?):Boolean —— 结束帧传 null。
+    // 2026-12-17 s56：把 Java 传来的 keep_history 真正透传给本次 Response。
+    s->setResponseKeepHistory(keep_history);
     return s->Response(prompt, [&](const std::string& text, bool is_eop) -> bool {
         if (is_eop) return false;  // 结束帧不回调，避免 Kotlin 侧误判
         return cb(text);
@@ -160,7 +162,7 @@ xundao_submitNative(JNIEnv* env, jobject thiz, jlong llmPtr, jstring inputStr,
 
     const MNN::Transformer::LlmContext* ctx = nullptr;
     try {
-        ctx = callResponse(s, prompt, true, cb);
+        ctx = callResponse(s, prompt, keepHistory != 0, cb);
     } catch (const std::exception& ex) {
         XERR("submit exception: %s", ex.what());
         if (listenerGlobal) env->DeleteGlobalRef(listenerGlobal);

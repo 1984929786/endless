@@ -37,6 +37,13 @@ public:
     void SetWavformCallback(std::function<bool(const float*, size_t, bool)> callback);
     const MNN::Transformer::LlmContext *
     Response(const std::string &prompt, const std::function<bool(const std::string &, bool is_eop)> &on_progress);
+
+    // 2026-12-17 s56：Java 侧 submitNative 传下来的 keepHistory（每轮是否带历史）
+    // 以前被 drop 了 → 无论如何都会往 history_ 里累积，聊天/语音两套历史叠加。
+    // 这个开关只在本次 Response 生效（不改 keep_history_ 持久值）。
+    bool response_keep_history_override_ = true;
+    bool response_has_keep_override_ = false;
+    void setResponseKeepHistory(bool keep) { response_keep_history_override_ = keep; response_has_keep_override_ = true; }
     void SetMaxNewTokens(int i);
 
     void setSystemPrompt(std::string system_prompt);

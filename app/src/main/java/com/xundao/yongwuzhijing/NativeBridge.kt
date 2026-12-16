@@ -237,6 +237,14 @@ class NativeBridge(private val context: Context) {
         "apply" -> {
             val id = a.optString("id")
             val model = a.optString("model")
+            // 2026-12-17 s56：本地模型（mnn-local）是进程内推理的假 provider，
+            // 不能走 store.apply（那会把 mnn-local 写进 openclaw.json → 网关判 api 非法退不启动，
+            // 也不会触发 isLocalActive() 广播）。直接 applyLocal。
+            if (id == "mnn-local") {
+                val m = if (model.isNotBlank()) model else store.activeModel()
+                val okLocal = store.applyLocal(m)
+                ok(JSONObject().put("ok", okLocal).put("async", false).put("err", ""))
+            } else {
             val okApply = store.apply(id, model)
             if (okApply) {
                 // 2026-12-01：以前这里同步 gw.restart()（停进程 + sleep 1.2s + 起进程 + 等端口），
@@ -249,6 +257,7 @@ class NativeBridge(private val context: Context) {
                 }
                 ok(JSONObject().put("ok", true).put("restarted", true).put("async", true).put("err", ""))
             } else err("应用失败: 提供商不存在或缺少地址/模型")
+            }
         }
         "preset" -> {
             val pid = a.optString("id")
@@ -606,7 +615,11 @@ class NativeBridge(private val context: Context) {
                     else -> ""
                 }
                 if (t.isBlank()) continue
-                sb.append(if (role == "user") "用户：" else "助手：").append(t.trim()).append("\n")
+                // 2026-12-17 s56：语音/本地对话历史里可能混进「用户：」「助手：」前缀，
+                // 再拼一遍会变成「用户：用户：…」，模型把它当文本续写（乱称呼、乱引用）。
+                // 去掉历史文本里自带的同名前缀，并把角色边界交给 chat template。
+                val clean = t.trim().replace(Regex("^\\s*(用户|助手)\\s*[:：]\\s*"), "")
+                sb.append(if (role == "user") "用户：" else "助手：").append(clean).append("\n")
             }
             sb.append("助手：")
             h.step("本地模型 " + modelId + " 推理中…")

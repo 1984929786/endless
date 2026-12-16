@@ -23,6 +23,20 @@ interface LlmStream {
         onDone: () -> Unit,
         onError: (Throwable) -> Unit
     ): CancelHandle
+
+    /**
+     * 2026-12-17 s56：清空跨轮对话上下文。
+     * 语音通话开始时调一次，避免上一次通话的遗留历史混进新对话。
+     * 默认空实现——网关链路每轮本来就带全量 messages，不需要它。
+     */
+    fun resetConversation() {}
+
+    /**
+     * 2026-12-17 s56：该实现是否自己保存跨轮历史。
+     * true → 内核不再把 recentTurns 拼成纯文本前缀（否则两套历史叠一起，
+     * 本地模型会把“对方：…你：…”当成正文续写，称呼/记忆全乱）。
+     */
+    val keepsOwnHistory: Boolean get() = false
 }
 
 /** 打断句柄：调用后应停止产出 chunk、关掉底层连接、并尽力向服务端发取消（若支持）。 */

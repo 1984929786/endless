@@ -453,7 +453,10 @@ class VoiceEngineListen(
             }
         }, "turn-watchdog").start()
         val promptWithHistory = buildString {
-            if (recentTurns.isNotEmpty()) {
+            // 2026-12-17 s56：本地模型（keepsOwnHistory=true）自己的 native 历史里
+            // 已经有完整的 user/assistant 轮次，再拼「对方：…你：…」纯文本前缀只会变成
+            // 第二套历史 → 称呼错乱、记忆串台。只有不自带历史的链路（网关）才拼这段。
+            if (!llm.keepsOwnHistory && recentTurns.isNotEmpty()) {
                 append("（前面对话）\n")
                 recentTurns.forEach { (u, a) -> append("对方：").append(u).append("\n你：").append(a).append("\n") }
                 append("（以上是之前的对话，请自然地接着聊）\n\n")

@@ -311,7 +311,7 @@ const MNN::Transformer::LlmContext * LlmSession::Response(const std::string &pro
         return nullptr;
     }
 
-    if (!keep_history_) {
+    if (!keep_history_ || (response_has_keep_override_ && !response_keep_history_override_)) {
         history_.resize(1);
     }
     int current_size = 0;
@@ -462,11 +462,20 @@ void LlmSession::SetMaxNewTokens(int i) {
 }
 
 void LlmSession::setSystemPrompt(std::string system_prompt) {
-    system_prompt_= std::move(system_prompt);
-    if (history_.size() > 1) {
-        history_.at(0).second = GetSystemPromptString(system_prompt_, is_r1_);
+    system_prompt_ = std::move(system_prompt);
+    // 2026-12-17 s56：原来写的是 `if (history_.size() > 1) 改第 0 条 else emplace_back`。
+    // Reset() 后 history_.size()==1 时走 else → 把 system 追加到第 2 条，变成两条 system：
+    // history_[0] 是旧 system、history_[1] 是新 system。Qwen3 模板只取第一条 system，
+    // 新提示词被当成普通“历史文本”喂给模型 → 称呼错乱、记忆串台。
+    // 任何情况下都应该是：第 0 条 = system；空表才 emplace。
+    const std::string sp = GetSystemPromptString(system_prompt_, is_r1_);
+    if (!history_.empty() && history_.at(0).first == "system") {
+        history_.at(0).second = sp;
+    } else if (!history_.empty()) {
+        // 表头不是 system：插到最前，保持模板顺序正确
+        history_.emplace(history_.begin(), "system", sp);
     } else {
-        history_.emplace_back("system", GetSystemPromptString(system_prompt_, is_r1_));
+        history_.emplace_back("system", sp);
     }
 }
 

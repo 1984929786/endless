@@ -529,7 +529,7 @@
         row.classList.add('sel');
         row.style.background = 'rgba(255,180,60,.12)';
         var it = items[+row.getAttribute('data-i')];
-        if (it && it.installed) C.toast('已选 ' + it.name + '，点下面「保存并启用」');
+        if (it && it.installed) C.toast('已选 ' + it.name + '，点下面「保存」');
       });
     });
     C.$all('#mnnList button').forEach(function (b) {
@@ -558,7 +558,11 @@
   function useMnn(it) {
     var r = C.call('brain', 'localUse', { id: it.id });
     if (r && r.applied) {
-      C.toast('已切换到 ' + it.name);
+      C.toast('已保存到本地模型 ' + it.name);
+      // 2026-12-17 s56：先重绘再返回，否则回到脑页时列表的「● 使用中」
+      // 还是旧快照（道友看到的是 DeepSeek 那一行亮着）。
+      S.brain = { id: 'mnn-local', name: '本地模型（MNN）', model: it.id, cap: 'openai' };
+      renderBrain();
       back();
       renderBrain();
       refreshStatus();
@@ -602,7 +606,7 @@
         C.$('#fName').value = it.name || it.id || '';
         C.$('#fBase').value = it.baseUrl || '';
         C.$('#fModels').value = (it.models || []).join(', ');
-        C.$('#fetchHint').textContent = '已填入，点下面「保存并启用」';
+        C.$('#fetchHint').textContent = '已填入，点下面「保存」';
       });
     });
   }

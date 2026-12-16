@@ -3,6 +3,7 @@ package com.xundao.yongwuzhijing
 import android.content.Context
 import android.util.Log
 import com.xundao.voice.core.VoiceConfig
+import com.xundao.voice.core.LlmStream
 import com.xundao.voice.core.VoiceEngineListen
 import com.xundao.voice.core.VoiceState
 import java.io.File
@@ -41,6 +42,8 @@ object VoiceController {
     private const val DEFAULT_MODEL = "openclaw"
 
     @Volatile private var engine: VoiceEngineListen? = null
+    /** 2026-12-17 s56：当前 LlmStream（本地/网关），挂断时用它清历史。 */
+    @Volatile private var llmRef: LlmStream? = null
 
     // 2026-12-12：音色偏好。默认 emotionVoice=true（按情绪切音色/语速）。
     @Volatile private var emotionVoice: Boolean = true
@@ -164,6 +167,10 @@ object VoiceController {
                 }
                 Diag.step(ctx, "模型就位 → buildLlm")
                 val llm = buildLlm(app)
+                llmRef = llm
+                // 2026-12-17 s56：每次开新通话都把跨轮历史清回只有 system 一条，
+                // 否则上一次通话的对话会留本地 session 里（keep_history=true）→ 称呼错乱/记忆串台。
+                try { llm.resetConversation() } catch (_: Throwable) {}
                 Diag.step(ctx, "构造 VoiceEngineListen（加载 native 库+模型，内存峰值点）")
                 val built = VoiceEngineListen(
                     ctx = app,
@@ -206,6 +213,9 @@ object VoiceController {
 
     fun stop() {
         try { engine?.stop() } catch (_: Throwable) {}
+        // 2026-12-17 s56：挂断即清本地模型会话历史，下一次通话是干净的（否则上轮对话会串台）。
+        // 引擎实例保留（下次 start 走 engine!=null 分支直接 listen），所以清历史必须在这里做。
+        try { llmRef?.resetConversation() } catch (_: Throwable) {}
     }
 
     /**
