@@ -208,13 +208,18 @@ object DirectClient {
 
     fun stream(provider: JSONObject, model: String, history: JSONArray, h: StreamHandle,
                tools: JSONArray? = null, streamOut: StringBuilder? = null,
-               callsOut: MutableList<JSONObject>? = null, round: Int = 0) {
+               callsOut: MutableList<JSONObject>? = null, round: Int = 0,
+               reasoningOut: StringBuilder? = null) {
         val baseUrl = provider.optString("baseUrl").trimEnd('/')
         val key = provider.optString("key")
         val mid = model.ifBlank { provider.optJSONArray("models")?.optJSONObject(0)?.optString("id") ?: "" }
         if (baseUrl.isBlank() || mid.isBlank()) { h.fail("提供商地址或模型为空"); return }
         val body = JSONObject().put("model", mid).put("stream", true).put("messages", withSys(history))
-        // 2026-12-03：模型才能真正"动手" —— 只有提供了 tools 才允许它调用工具。
+        // 2026-12-17 s61：DeepSeek 思考模型（V4.1-Flash-1214 = deepseek-flash）的思考模式要求
+        // 带 tool_calls 的 assistant 消息回传 reasoning_content，否则下一轮 400：
+        //   "The reasoning_content in the thinking mode must be passed back to the API"。
+        // 传 reasoning_effort=none 可以免回传，但那样 V4 就不思考了。
+        // 选择：保留思考，由调用方把 reasoningOut 回填进 assistant 消息。
         if (tools != null && tools.length() > 0) {
             body.put("tools", tools)
             body.put("tool_choice", "auto")
@@ -236,6 +241,7 @@ object DirectClient {
                     val rsn = if (d.has("reasoning_content")) d.optString("reasoning_content") else d.optString("reasoning", "")
                     if (rsn.isNotEmpty()) {
                         h.appendReasoning(rsn)
+                        reasoningOut?.append(rsn)
                         // 2026-12-05：推理内容以前只存在句柄里，界面根本不显示 ——
                         // 但模型“正在想什么”恰恰是用户最想看见的过程。
                         h.upsertStep("思考中：" + rsn.trim().takeLast(60).replace("\n", " "))
@@ -587,6 +593,122 @@ object ToolLoop {
                 .put("why", JSONObject().put("type", "string").put("description", "为什么需要这条命令")),
             JSONArray().put("cmd").put("why"))
         return arr
+    }
+
+    /**
+     * 2026-12-17 s61：本地小模型的「工具清单」。
+     * MiniCPM5 的 chat template 原生按 <function name="..."><param name="...">值</param></function>
+     * 理解工具调用，但 native 侧的 apply_chat_template 没接 tools 参数（Tokenizer 只收 messages + context），
+     * 所以把这份精简工具表直接当纯文本写进 system prompt。
+     * 只给本地 1B 模型能真用的三个：查时间、联网搜、读记忆。
+     * file_write / run_shell 这类写了它也会乱，不放。
+     */
+    fun localSpec(): JSONArray {
+        val arr = JSONArray()
+        fun add(name: String, desc: String, params: JSONObject) {
+            arr.put(JSONObject().put("name", name).put("description", desc).put("params", params))
+        }
+        add("current_time", "当前日期、时间、星期（手机时间）", JSONObject())
+        add("search_web", "联网搜索实时信息：新闻、天气、股价、今天发生了什么", JSONObject().put("q", "搜索词"))
+        add("recall_memory", "在长期记忆里找相关内容（以前说过的事、偏好）", JSONObject().put("q", "关键词"))
+        return arr
+    }
+
+    /** 把 localSpec() 渲染成给本地小模型看的纯文本工具说明 */
+    fun localSpecText(): String {
+        val arr = localSpec()
+        val sb = StringBuilder()
+        sb.append("\n【可用工具】需要实时信息（时间/天气/新闻）或记忆时，必须先调用下面的工具，")
+            .append("格式：<function name=\"工具名\"><param name=\"参数名\">参数值</param></function>。")
+            .append("一次只给一个调用，不用回答别的话。\n")
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            sb.append("· ").append(o.optString("name")).append("：").append(o.optString("description"))
+            val ps = o.optJSONObject("params")
+            if (ps != null && ps.length() > 0) {
+                sb.append("  参数：")
+                val ks = ps.keys()
+                var first = true
+                while (ks.hasNext()) {
+                    val k = ks.next()
+                    if (!first) sb.append("、")
+                    first = false
+                    sb.append(k).append("（").append(ps.optString(k)).append("）")
+                }
+            }
+            sb.append("\n")
+        }
+        sb.append("不需要工具时直接回答，不要写 <function>。\n")
+        return sb.toString()
+    }
+
+    /**
+     * 2026-12-17 s61：从本地小模型的输出里宽容地解析出工具调用。
+     * 模型常有的几种写法都要能认：
+     *   1. <function name="x"><param name="q">值</param></function>（模板标准形式）
+     *   2. <function=x><param name="q">值</param></function>
+     *   3. 参数缺 name 属性：<param>值</param> → 取该工具的参数名位置
+     * 返回值：ArrayList<JSONObject>，每项 {name, args(JSONObject→JSON 串)}。
+     * 没找到 → 空列表。
+     */
+    fun parseLocalCalls(text: String): ArrayList<JSONObject> {
+        val out = ArrayList<JSONObject>()
+        if (text.isBlank()) return out
+        // 1) 标准/变体：<function name="..."> 或 <function=...>
+        val fnRe = Regex("<function\\s*(?:name\\s*=\\s*[\"']?([\\w.-]+)[\"']?|=([\\w.-]+))\\s*>([\\s\\S]*?)</function>")
+        for (m in fnRe.findAll(text)) {
+            val name = (m.groupValues[1].ifBlank { m.groupValues[2] }).trim()
+            if (name.isEmpty()) continue
+            val body = m.groupValues[3]
+            out.add(JSONObject().put("name", name).put("args", parseParams(name, body)))
+        }
+        // 2) 也认 JSON 形式：{"name":"search_web","arguments":{...}}
+        if (out.isEmpty()) {
+            val jsonRe = Regex("\\{[^{}]*\"name\"\\s*:\\s*\"(search_web|current_time|recall_memory)\"[^{}]*\\}")
+            for (m in jsonRe.findAll(text)) {
+                try {
+                    val o = JSONObject(m.value)
+                    val nm = o.optString("name")
+                    val a = o.opt("arguments")
+                    val argsJson = when (a) {
+                        is JSONObject -> a.toString()
+                        is String -> a
+                        else -> "{}"
+                    }
+                    out.add(JSONObject().put("name", nm).put("args", argsJson))
+                } catch (_: Throwable) {}
+            }
+        }
+        return out
+    }
+
+    private fun parseParams(toolName: String, body: String): String {
+        val o = JSONObject()
+        val pRe = Regex("<param\\s*(?:name\\s*=\\s*[\"']?([\\w.-]+)[\"']?)?\\s*>([\\s\\S]*?)</param>")
+        var idx = 0
+        for (m in pRe.findAll(body)) {
+            var k = m.groupValues[1].trim()
+            if (k.isEmpty()) {
+                k = when (toolName) {
+                    "search_web" -> "q"
+                    "recall_memory" -> "q"
+                    else -> "param$idx"
+                }
+            }
+            val v = m.groupValues[2].trim().removePrefix("<![CDATA[").removeSuffix("]]>")
+            o.put(k, v)
+            idx++
+        }
+        if (o.length() == 0) {
+            // 没给 param 标签：把 body 当参数值，按工具映射
+            val t = body.trim()
+            if (t.isNotEmpty()) {
+                when (toolName) {
+                    "search_web", "recall_memory" -> o.put("q", t)
+                }
+            }
+        }
+        return o.toString()
     }
 
     /** 归一化：不同提供商用 arguments 字符串，少数直接给 object */

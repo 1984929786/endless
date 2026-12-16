@@ -48,7 +48,10 @@ class BrainStore(private val ctx: Context) {
             "claude-", "gemini-", "step-3", "glm-5", "glm-4", "glm-4v", "glm-45v",
             "qwen3-max", "qwen-vl", "qwen2-vl", "qwen2.5-vl", "qwen3-vl",
             "kimi-k2", "moonshot-v1", "doubao-seed", "doubao-1.5-vision", "doubao-vision",
-            "pixtral", "llava", "minicpm-v", "internvl", "deepseek-vl"
+            "pixtral", "llava", "minicpm-v", "internvl", "deepseek-vl",
+            // 2026-12-17 s61：DeepSeek-V4.1-Flash-1214（API 名 deepseek-flash）官方 /v1/models
+            // 声明 input 含 image，实测传图 200。
+            "deepseek-flash"
         )
         private val NO_VISION = setOf(
             "deepseek-chat", "deepseek-reasoner", "deepseek-coder", "MiniMax-M2",
@@ -103,6 +106,10 @@ class BrainStore(private val ctx: Context) {
                     listOf("claude-haiku-4-5", "Claude Haiku 4.5", "200000")))
             p("deepseek", "DeepSeek", "https://api.deepseek.com/v1", listOf("native"),
                 "sk-", listOf(
+                    // 2026-12-17 s61：道友点名要 V4.1-Flash-1214。API 只认 deepseek-flash
+                    // （/v1/models 的 display name 是 DeepSeek-V4.1-Flash，badge 1214，ctx 1M），
+                    // 传 deepseek-v4.1-flash-1214 会 400。放第一位当默认。
+                    listOf("deepseek-flash", "DeepSeek V4.1 Flash 1214", "1048576"),
                     listOf("deepseek-chat", "DeepSeek V3", "131072"),
                     listOf("deepseek-reasoner", "DeepSeek R1", "131072")))
             p("qwen", "阿里通义千问", "https://dashscope.aliyuncs.com/compatible-mode/v1", listOf("native"),

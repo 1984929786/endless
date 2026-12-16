@@ -170,7 +170,16 @@ object Knowledge {
      * 0.6B 根本背不住 → 直接把提示词里的元话语当回答吐出来（实机：“我的身份卡已插入到提示词前”）。
      * 小模型要的是短、实、别限制太多；只留最关键的身份 + 说话方式。
      */
-    fun localSysPrompt(ctx: Context): String = buildString {
+    fun localSysPrompt(ctx: Context): String = localSysPrompt(ctx, null)
+
+    /**
+     * 2026-12-17 s61：本地模型也要能联网、调工具。
+     * tools 不为空时把工具说明拼进来（ToolLoop.localSpecText），并删掉旧的
+     * 「不能联网、没有工具」那句错误声明。
+     * 时间仍是实时注入（SimpleDateFormat 每次调用重新取 Date），
+     * 但不再让模型「只能报这个」——它也可以用自己的 current_time 工具。
+     */
+    fun localSysPrompt(ctx: Context, tools: org.json.JSONArray?): String = buildString {
         append("你是「无极」，跑在道友的安卓手机上的桌面助手。\n")
         append("用简体中文口语回答，一次只说一两句，不超过 50 字，像朋友聊天。\n")
         // 2026-12-17 s60：实机 MiniCPM5-1B 列了 19 条「代码注释」、还输出了「<记录>」「用户信息：…」
@@ -179,11 +188,20 @@ object Knowledge {
         append("不知道就说不知道，不要编造。\n")
         append("不要说「我做不到」「我没有能力」—— 直接说怎么做，或者直说这件事你手上没有通道。\n")
         // 2026-12-17 s60（实机：「现在的时间是？」→ 编造「北京时间2024年7月15日 17:00」）：
-        // 本地模型没有时钟，也没联网。不给它真时间，它就会瞎编一个。
+        // 本地模型没有时钟。不给它真时间，它就会瞎编一个。
         val now = java.text.SimpleDateFormat("yyyy年M月d日 HH:mm", java.util.Locale.CHINA).format(java.util.Date())
         append("现在是 ").append(now).append("。问到时间就直接报这个。\n")
-        // 实机：「你能调用工具吗？」→ 它答应能调。本地模型没联网、没工具，不能这么答。
-        append("你是本地模型：不能联网、没有工具，不能查实时信息、不能操作手机。别承诺调用工具。\n")
+        if (tools != null && tools.length() > 0) {
+            // 2026-12-17 s61：有工具 → 告诉它能联网、能查时间
+            append("你能联网、能查实时信息，方式是调工具（下面有清单）。需要实时事实就先调工具，别编。\n")
+            append("")
+            append("")
+            // 工具说明由 ToolLoop 渲染（Http.kt），这里只拼。
+            append(com.xundao.yongwuzhijing.ToolLoop.localSpecText())
+        } else {
+            // 无工具（如语音链/导出纯对话）：老实说没通道。
+            append("你这次没有工具，不能联网、不能查实时信息、不能操作手机。\n")
+        }
     }
 
     /**

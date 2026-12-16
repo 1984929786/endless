@@ -597,7 +597,12 @@ class NativeBridge(private val context: Context) {
             // 2026-12-17 s57：原来喂的是 Knowledge.sysPrompt（约 2700 字、写给联网大模型的）。
             // 0.6B 背不住会把提示词里的元话语当回答（实机：「身份卡已插入提示词前」）。
             // 小模型只吃极简提示。
-            s.setSystemPrompt(Knowledge.localSysPrompt(context))
+            // 2026-12-17 s61：道友要的是本地模型也能联网、调工具、报实时时间。
+            // 做法：不再告诉它「你不能联网没工具」，而是把同一个 ToolLoop 的工具清单
+            // 以 <function name="..."><param>...</param></function> 形式写进 system prompt，
+            // 由 agentLocal 解析它的调用来真执行（search_web / current_time / recall_memory…）。
+            val localTools = try { ToolLoop.localSpec() } catch (t: Throwable) { JSONArray() }
+            s.setSystemPrompt(Knowledge.localSysPrompt(context, localTools))
             // 2026-12-17 s59：以前把整段历史拼成「用户：…\n助手：…\n」当成一条 user 消息发。
             // MiniCPM5/Qwen3 的 chat template 会把它当「对话文本」续写：第 3 轮实机输出
             // 「用户：有什么能力？ 助手：有什么能力？」（答非所问）。
@@ -629,7 +634,7 @@ class NativeBridge(private val context: Context) {
                 }
             }
             val msgs = JSONArray()
-            msgs.put(JSONObject().put("role", "system").put("content", Knowledge.localSysPrompt(context)))
+            msgs.put(JSONObject().put("role", "system").put("content", Knowledge.localSysPrompt(context, localTools)))
             val cleanRe = Regex("^\\s*(用户|助手)\\s*[:：]\\s*")
             var lastRole = ""
             var lastContent = StringBuilder()
@@ -663,20 +668,65 @@ class NativeBridge(private val context: Context) {
             flush()
             h.step("本地模型 " + modelId + " 推理中…")
             h.markStarted()
-            s.generateWithHistory(lastUserText, msgs.toString()) { chunk ->
-                if (h.isCancelled()) {
-                    true
-                } else {
-                    if (!chunk.isNullOrEmpty()) {
-                        h.appendText(chunk)
-                        h.progress()
+            // 2026-12-17 s61：本地工具循环。小模型（MiniCPM5-1B）的 chat template 原生支持
+            // <function name="x"><param name="q">...</param></function> 形式调用，
+            // 但也可能写成纯文本/带标签各种变体；ToolLoop.parseLocalCalls 做宽容解析。
+            // 最多 2 轮：本地 1B 模型推理慢，轮次多了体验差。
+            val isToolAllowed = a.optBoolean("web", true)
+            var round = 0
+            var finalText = ""
+            // 累积本轮已执行的工具结果，下一轮把它们拼到 user 消息里（不污染已有的 msgs）
+            val toolTrace = StringBuilder()
+            var pending: String = lastUserText
+            while (round < 3) {
+                val out = StringBuilder()
+                // 从第二轮起，把工具结果拼在 pending 里一起发；msgs 仍保留真实历史
+                val sentPrompt = if (toolTrace.isEmpty()) pending else pending + "\n" + toolTrace.toString()
+                s.generateWithHistory(sentPrompt, msgs.toString()) { chunk ->
+                    if (h.isCancelled()) {
+                        true
+                    } else {
+                        if (!chunk.isNullOrEmpty()) out.append(chunk)
+                        false
                     }
-                    false
                 }
+                if (h.isCancelled()) return
+                val raw = out.toString()
+                val calls = try { ToolLoop.parseLocalCalls(raw) } catch (t: Throwable) { ArrayList<JSONObject>() }
+                // 解析出调用：执行 → 把 tool 结果拼回 prompt 再问一轮
+                if (calls.isEmpty() || round >= 2) {
+                    finalText = raw
+                    break
+                }
+                if (!isToolAllowed) { finalText = raw; break }
+                round++
+                val results = StringBuilder()
+                for (c in calls) {
+                    val name = c.optString("name")
+                    val args = c.optString("args")
+                    if (name != "search_web" && name != "current_time") {
+                        results.append("<tool_response name=\"").append(name).append("\">工具不支持</tool_response>\n")
+                        continue
+                    }
+                    h.step("本地调 " + name + ToolLoop.shortArgs(args))
+                    val outStr = try { ToolLoop.exec(name, args, context, projRoot) } catch (t: Throwable) { "工具出错：" + (t.message ?: t.javaClass.simpleName) }
+                    h.step("完成：" + name + "（" + outStr.length + " 字）", done = true)
+                    results.append("<tool_response name=\"").append(name).append("\">")
+                        .append(outStr.take(2000))
+                        .append("</tool_response>\n")
+                }
+                if (results.isEmpty()) { finalText = raw; break }
+                pending = results.toString().trimEnd() + "\n请根据上面的工具结果，用一两句直接回答用户。"
+                // sentPrompt 已经不是「用户问题」，下一轮 pending 直接就是结果+指令
             }
-            if (h.isCancelled()) h.fail("已停止")
-            else if (h.textOf().isBlank()) h.fail("本地模型没有输出" + (s.lastError?.let { "：" + it } ?: ""))
-            else h.markDone()
+            val doneText = finalText.trim()
+            if (doneText.isBlank()) h.fail("本地模型没有输出" + (s.lastError?.let { "：" + it } ?: ""))
+            else {
+                // 最终文本回放一次（流式阶段不直接上屏，避免输出工具调用杂音）
+                h.appendText(doneText)
+                h.progress()
+                h.markDone()
+            }
         } catch (t: Throwable) {
             h.fail("本地推理失败：" + (t.message ?: t.javaClass.simpleName))
         }
@@ -691,15 +741,20 @@ class NativeBridge(private val context: Context) {
             for (round in 0 until ToolLoop.MAX_ROUNDS) {
                 val textBuf = StringBuilder()
                 val calls = ArrayList<JSONObject>()
-                DirectClient.stream(provider, model, msgs, h, tools, textBuf, calls, round)
+                // 2026-12-17 s61：DeepSeek V4.1-Flash-1214 思考模式下一轮带 tool_calls 的
+                // assistant 消息必须回传 reasoning_content（否则 400）。这里把本轮思考收集起来回填。
+                val rsnBuf = StringBuilder()
+                DirectClient.stream(provider, model, msgs, h, tools, textBuf, calls, round, rsnBuf)
                 if (h.isCancelled()) return
                 if (calls.isEmpty()) { h.markDone(); return } // 模型不再需要工具 → 结束（必须 markDone，否则 60 秒后假超时）
                 // 助手这一轮的 tool_calls 必须原样进历史，否则下一轮接口会 400
                 val tc = JSONArray()
                 for (c in calls) tc.put(JSONObject().put("id", c.optString("id")).put("type", "function")
                     .put("function", JSONObject().put("name", c.optString("name")).put("arguments", c.optString("args"))))
-                msgs.put(JSONObject().put("role", "assistant")
-                    .put("content", textBuf.toString()).put("tool_calls", tc))
+                val am = JSONObject().put("role", "assistant")
+                    .put("content", textBuf.toString()).put("tool_calls", tc)
+                if (rsnBuf.isNotEmpty()) am.put("reasoning_content", rsnBuf.toString())
+                msgs.put(am)
                 for (c in calls) {
                     val name = c.optString("name")
                     h.step("第" + (round + 1) + "轮 · 调 " + name + ToolLoop.shortArgs(c.optString("args")))
