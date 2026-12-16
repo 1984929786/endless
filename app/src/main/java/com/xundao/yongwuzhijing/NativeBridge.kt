@@ -593,8 +593,11 @@ class NativeBridge(private val context: Context) {
                 h.fail("本地模型加载失败（" + modelId + "）：可能是模型文件不完整或内存不够\n===== 自检 =====\n" + localDiag(modelId))
                 return
             }
-            s.setMaxNewTokens(1024)
-            s.setSystemPrompt(Knowledge.sysPrompt(context, "", ""))
+            s.setMaxNewTokens(512)
+            // 2026-12-17 s57：原来喂的是 Knowledge.sysPrompt（约 2700 字、写给联网大模型的）。
+            // 0.6B 背不住会把提示词里的元话语当回答（实机：「身份卡已插入提示词前」）。
+            // 小模型只吃极简提示。
+            s.setSystemPrompt(Knowledge.localSysPrompt(context))
             // 历史只在本次调用拼：keepHistory=false，避免引擎内部累积出重复上下文
             val sb = StringBuilder()
             for (i in 0 until history.length()) {
