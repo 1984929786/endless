@@ -343,6 +343,14 @@ object LocalModelStore {
                 put("system_prompt", VOICE_SYSTEM_PROMPT)
                 put("max_new_tokens", 512)
                 put("mmap_dir", "")
+                // 2026-12-17 s60：小模型没给采样参数时走引擎默认（temperature=1.0, topK=40,
+                // topP=0.9, 无重复惩罚）—— 实机撞到「代码注释」×19 的死循环。
+                // MiniCPM5 官方建议非思考模式 temperature=0.7, top_p=0.95；
+                // 再加 repetition_penalty=1.1（sampler 会自动把它插到管道首位）。
+                put("temperature", 0.7)
+                put("topP", 0.95)
+                put("penalty", 1.1)
+                put("penalty_window", 128)
                 if (modelCfg.has("precision")) put("precision", modelCfg.optString("precision"))
             }.toString()
         } catch (t: Throwable) {

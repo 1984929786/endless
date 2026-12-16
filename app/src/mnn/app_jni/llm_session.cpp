@@ -50,6 +50,66 @@ void restoreAndroidSteppingStatusIfNeeded(Llm* llm) {
     }
 }
 
+// 2026-12-17 s60：带思考的模型（MiniCPM5，模板 enable_thinking=false 也不保证它不自己开思考）
+// 会把整段 <think>…</think> 逐字流式吐到界面上（实机截图："当前时间是…" "<记录>" "用户信息：…"）。
+// deleteThinkPart 只在「生成完的整段」上用，流式回调越过它靠——s55c 只盖住了「空思考」那种。
+// 这里在流式这一层做状态机：头部遇到 <think> 就不吐，到 </think> 之后才开始放行。
+struct ThinkStreamFilter {
+    enum State { UNDECIDED, PLAIN, IN_THINK, AFTER_THINK };
+    State st = UNDECIDED;
+    std::string pending;
+
+    std::string feed(const std::string& c) {
+        switch (st) {
+            case PLAIN:
+            case AFTER_THINK:
+                return c;
+            case IN_THINK: {
+                pending += c;
+                std::size_t p = pending.find("</think>");
+                if (p == std::string::npos) {
+                    if (pending.size() > 64) pending = pending.substr(pending.size() - 16);
+                    return std::string();
+                }
+                std::string rest = pending.substr(p + 8);
+                pending.clear();
+                st = AFTER_THINK;
+                return rest;
+            }
+            case UNDECIDED: {
+                pending += c;
+                const std::string k = "<think>";
+                if (pending.size() <= k.size() && k.compare(0, pending.size(), pending) == 0) {
+                    return std::string();  // 还看不出是不是 <think>
+                }
+                if (pending.compare(0, k.size(), k) == 0) {
+                    std::size_t p = pending.find("</think>");
+                    if (p == std::string::npos) { st = IN_THINK; pending.clear(); return std::string(); }
+                    std::string rest = pending.substr(p + 8);
+                    pending.clear();
+                    st = AFTER_THINK;
+                    return rest;
+                }
+                st = PLAIN;
+                std::string out = pending;
+                pending.clear();
+                return out;
+            }
+        }
+        return c;
+    }
+
+    std::string flush() {
+        if (st == UNDECIDED) {
+            st = PLAIN;
+            std::string o = pending;
+            pending.clear();
+            return o;
+        }
+        return std::string();
+    }
+};
+
 struct AndroidSteppingStreamState {
     std::stringstream& response_buffer;
     const std::function<bool(const std::string&, bool is_eop)>& on_progress;
@@ -59,13 +119,16 @@ struct AndroidSteppingStreamState {
     std::function<void(const std::string&)> on_response_complete;
     const char* result_log_tag;
     bool pending_eop = false;
+    ThinkStreamFilter think_filter;
 
     void processChunk(const std::string& utf8Char) {
         const bool is_eop = utf8Char.find("<eop>") != std::string::npos;
         if (!is_eop) {
-            response_buffer << utf8Char;
+            std::string vis = think_filter.feed(utf8Char);
+            if (vis.empty()) return;
+            response_buffer << vis;
             if (on_progress) {
-                stop_requested = stop_requested || on_progress(utf8Char, false);
+                stop_requested = stop_requested || on_progress(vis, false);
             }
             return;
         }
@@ -75,6 +138,12 @@ struct AndroidSteppingStreamState {
     void finalizePendingEop() {
         if (!pending_eop) {
             return;
+        }
+        // 尾巴上还悬着的半个 "<thi"（未成标签）要放出来，不然丢字符
+        std::string tail = think_filter.flush();
+        if (!tail.empty()) {
+            response_buffer << tail;
+            if (on_progress) stop_requested = stop_requested || on_progress(tail, false);
         }
         std::string response_result = response_buffer.str();
         MNN_DEBUG("%s %s", result_log_tag, response_result.c_str());

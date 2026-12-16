@@ -173,8 +173,17 @@ object Knowledge {
     fun localSysPrompt(ctx: Context): String = buildString {
         append("你是「无极」，跑在道友的安卓手机上的桌面助手。\n")
         append("用简体中文口语回答，一次只说一两句，不超过 50 字，像朋友聊天。\n")
+        // 2026-12-17 s60：实机 MiniCPM5-1B 列了 19 条「代码注释」、还输出了「<记录>」「用户信息：…」
+        // 那都是思考段 leaked 出来的。除了流式过滤，提示词上也禁止它写思考和清单。
+        append("直接给答案，不要写思考过程，不要输出 <think> 标签，不要列清单、不要分点。\n")
         append("不知道就说不知道，不要编造。\n")
         append("不要说「我做不到」「我没有能力」—— 直接说怎么做，或者直说这件事你手上没有通道。\n")
+        // 2026-12-17 s60（实机：「现在的时间是？」→ 编造「北京时间2024年7月15日 17:00」）：
+        // 本地模型没有时钟，也没联网。不给它真时间，它就会瞎编一个。
+        val now = java.text.SimpleDateFormat("yyyy年M月d日 HH:mm", java.util.Locale.CHINA).format(java.util.Date())
+        append("现在是 ").append(now).append("。问到时间就直接报这个。\n")
+        // 实机：「你能调用工具吗？」→ 它答应能调。本地模型没联网、没工具，不能这么答。
+        append("你是本地模型：不能联网、没有工具，不能查实时信息、不能操作手机。别承诺调用工具。\n")
     }
 
     /**
