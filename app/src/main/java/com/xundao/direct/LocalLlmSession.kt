@@ -50,6 +50,21 @@ class LocalLlmSession(private val modelId: String, private val configPath: Strin
         }
     }
 
+    /**
+     * 2026-12-17 s59：真多轮 messages。历史以 JSON 数组传（[{"role":..,"content":..}]），
+     * 由 native 直接当 ChatMessages 过 chat template（ResponseWithHistory），
+     * 不再把「用户：…助手：…」拼成一段塞进单条 user 消息（那会被小模型当文本续写）。
+     */
+    fun generateWithHistory(prompt: String, messagesJson: String, listener: GenerateProgressListener): HashMap<String, Any>? {
+        if (ptr == 0L) { lastError = "not loaded"; return null }
+        return try {
+            submitWithHistoryNative(ptr, prompt, messagesJson, listener)
+        } catch (t: Throwable) {
+            lastError = "${t.javaClass.simpleName}: ${t.message}"
+            null
+        }
+    }
+
     fun generate(prompt: String, keepHistory: Boolean, listener: GenerateProgressListener): HashMap<String, Any>? {
         if (ptr == 0L) { lastError = "not loaded"; return null }
         return try {
@@ -86,6 +101,7 @@ class LocalLlmSession(private val modelId: String, private val configPath: Strin
     private external fun releaseNative(instanceId: Long)
     private external fun updateSystemPromptNative(llmPtr: Long, systemPrompt: String)
     private external fun updateMaxNewTokensNative(llmPtr: Long, maxNewTokens: Int)
+    private external fun submitWithHistoryNative(instanceId: Long, prompt: String, messagesJson: String, listener: GenerateProgressListener): HashMap<String, Any>
 
     companion object {
         private const val TAG = "LocalLlmSession"

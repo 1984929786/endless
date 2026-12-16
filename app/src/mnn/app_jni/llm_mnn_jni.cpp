@@ -191,6 +191,105 @@ xundao_submitNative(JNIEnv* env, jobject thiz, jlong llmPtr, jstring inputStr,
     return map;
 }
 
+JNIEXPORT jobject JNICALL
+xundao_submitWithHistoryNative(JNIEnv* env, jobject thiz, jlong llmPtr, jstring inputStr,
+                                jstring messagesJson, jobject progressListener) {
+    // 2026-12-17 s59：本地文本对话第 3 轮起就把「用户：…助手：…」整段塞进单条 user 消息，
+    // MiniCPM5/Qwen3 的 chat template 把它当文本续写（实机：「用户：有什么能力？ 助手：有什么能力？」）。
+    // 根因是历史格式错：历史必须是真正的多轮 messages，而不是一段带前缀的字符串。
+    // 这里走引擎本来就有、但从未接出来的 ResponseWithHistory：整段 messages 一起过 chat template，
+    // 引擎自己管 prompt cache 前缀比对，且不改动成员 history_（文本/语音两条链互不污染）。
+    auto* s = (mls::LlmSession*)(intptr_t) llmPtr;
+    jclass mapClass = env->FindClass("java/util/HashMap");
+    jmethodID mapInit = env->GetMethodID(mapClass, "<init>", "()V");
+    jmethodID mapPut = env->GetMethodID(mapClass, "put",
+                                        "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;");
+    jmethodID longInit = env->GetMethodID(env->FindClass("java/lang/Long"), "<init>", "(J)V");
+
+    jobject map = env->NewObject(mapClass, mapInit);
+    if (!s) {
+        env->CallObjectMethod(map, mapPut, env->NewStringUTF("error"),
+                              env->NewStringUTF("本地模型未就绪"));
+        return map;
+    }
+
+    std::string prompt = jstr(env, inputStr);
+    std::string rawJson = jstr(env, messagesJson);
+
+    // messagesJson: [{"role":"system|user|assistant","content":"..."}, ...]（不含本轮 prompt）
+    std::vector<mls::PromptItem> full;
+    try {
+        if (!rawJson.empty()) {
+            json arr = json::parse(rawJson);
+            if (arr.is_array()) {
+                for (auto& m : arr) {
+                    std::string role = m.value("role", "user");
+                    std::string content = m.value("content", "");
+                    if (role != "system" && role != "user" && role != "assistant") continue;
+                    if (content.empty()) continue;
+                    full.emplace_back(role, content);
+                }
+            }
+        }
+    } catch (const std::exception& e) {
+        XERR("submitWithHistory: messagesJson parse failed: %s", e.what());
+        env->CallObjectMethod(map, mapPut, env->NewStringUTF("error"),
+                              env->NewStringUTF("history json parse failed"));
+        return map;
+    }
+    full.emplace_back("user", prompt);
+    if (prompt.empty()) full.pop_back();  // 句脉全在 messagesJson 里时 prompt 可为空，别塞一条空 user
+
+    XLOG("submitWithHistory entries=%zu prompt=%zuB", full.size(), prompt.size());
+
+    jobject listenerGlobal = nullptr;
+    jmethodID onProgress = nullptr;
+    if (progressListener) {
+        listenerGlobal = env->NewGlobalRef(progressListener);
+        onProgress = env->GetMethodID(env->GetObjectClass(progressListener),
+                                      "onProgress", "(Ljava/lang/String;)Z");
+    }
+    auto cb = [&](const std::string& text) -> bool {
+        JNIEnv* e = getEnv();
+        if (!e || !listenerGlobal || !onProgress) return false;
+        jstring js = e->NewStringUTF(text.c_str());
+        jboolean stop = e->CallBooleanMethod(listenerGlobal, onProgress, js);
+        if (js) e->DeleteLocalRef(js);
+        return (bool) stop;
+    };
+
+    const MNN::Transformer::LlmContext* ctx = nullptr;
+    try {
+        ctx = s->ResponseWithHistory(full, [&](const std::string& text, bool is_eop) -> bool {
+            if (is_eop) return false;
+            return cb(text);
+        });
+    } catch (const std::exception& ex) {
+        XERR("submitWithHistory exception: %s", ex.what());
+        if (listenerGlobal) env->DeleteGlobalRef(listenerGlobal);
+        env->CallObjectMethod(map, mapPut, env->NewStringUTF("error"), env->NewStringUTF(ex.what()));
+        return map;
+    }
+    if (listenerGlobal) env->DeleteGlobalRef(listenerGlobal);
+
+    if (!ctx) {
+        env->CallObjectMethod(map, mapPut, env->NewStringUTF("error"),
+                              env->NewStringUTF("生成失败：引擎返回空上下文"));
+        return map;
+    }
+    auto putLong = [&](const char* k, jlong v) {
+        env->CallObjectMethod(map, mapPut, env->NewStringUTF(k),
+                              env->NewObject(env->FindClass("java/lang/Long"), longInit, v));
+    };
+    putLong("prompt_len", ctx->prompt_len);
+    putLong("decode_len", ctx->gen_seq_len);
+    putLong("vision_time", ctx->vision_us);
+    putLong("audio_time", ctx->audio_us);
+    putLong("prefill_time", ctx->prefill_us);
+    putLong("decode_time", ctx->decode_us);
+    return map;
+}
+
 JNIEXPORT void JNICALL
 xundao_resetNative(JNIEnv* env, jobject thiz, jlong llmPtr) {
     auto* s = (mls::LlmSession*)(intptr_t) llmPtr;
@@ -231,6 +330,9 @@ static const JNINativeMethod kXundaoMethods[] = {
     {"releaseNative", "(J)V", (void*) xundao_releaseNative},
     {"updateSystemPromptNative", "(JLjava/lang/String;)V", (void*) xundao_updateSystemPromptNative},
     {"updateMaxNewTokensNative", "(JI)V", (void*) xundao_updateMaxNewTokensNative},
+    {"submitWithHistoryNative",
+     "(JLjava/lang/String;Ljava/lang/String;Lcom/xundao/direct/GenerateProgressListener;)Ljava/util/HashMap;",
+     (void*) xundao_submitWithHistoryNative},
 };
 
 JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* reserved) {

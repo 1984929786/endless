@@ -598,14 +598,14 @@ class NativeBridge(private val context: Context) {
             // 0.6B 背不住会把提示词里的元话语当回答（实机：「身份卡已插入提示词前」）。
             // 小模型只吃极简提示。
             s.setSystemPrompt(Knowledge.localSysPrompt(context))
-            // 历史只在本次调用拼：keepHistory=false，避免引擎内部累积出重复上下文
-            val sb = StringBuilder()
-            for (i in 0 until history.length()) {
-                val m = history.optJSONObject(i) ?: continue
-                val role = m.optString("role")
-                if (role != "user" && role != "assistant") continue
+            // 2026-12-17 s59：以前把整段历史拼成「用户：…\n助手：…\n」当成一条 user 消息发。
+            // MiniCPM5/Qwen3 的 chat template 会把它当「对话文本」续写：第 3 轮实机输出
+            // 「用户：有什么能力？ 助手：有什么能力？」（答非所问）。
+            // 根因：历史格式错。现在走 native ResponseWithHistory，真多轮 messages 过模板。
+            // 注：history 的最后一条就是本轮的 user 消息（openaiHistoryMulti 已追加）。
+            fun textOf(m: JSONObject): String {
                 val c = m.opt("content")
-                val t = when (c) {
+                return when (c) {
                     is String -> c
                     is JSONArray -> {
                         val b = StringBuilder()
@@ -617,17 +617,53 @@ class NativeBridge(private val context: Context) {
                     }
                     else -> ""
                 }
-                if (t.isBlank()) continue
-                // 2026-12-17 s56：语音/本地对话历史里可能混进「用户：」「助手：」前缀，
-                // 再拼一遍会变成「用户：用户：…」，模型把它当文本续写（乱称呼、乱引用）。
-                // 去掉历史文本里自带的同名前缀，并把角色边界交给 chat template。
-                val clean = t.trim().replace(Regex("^\\s*(用户|助手)\\s*[:：]\\s*"), "")
-                sb.append(if (role == "user") "用户：" else "助手：").append(clean).append("\n")
             }
-            sb.append("助手：")
+            val n = history.length()
+            var upto = n
+            var lastUserText = ""
+            if (n > 0) {
+                val last = history.optJSONObject(n - 1)
+                if (last != null && last.optString("role") == "user") {
+                    lastUserText = textOf(last).trim()
+                    upto = n - 1
+                }
+            }
+            val msgs = JSONArray()
+            msgs.put(JSONObject().put("role", "system").put("content", Knowledge.localSysPrompt(context)))
+            val cleanRe = Regex("^\\s*(用户|助手)\\s*[:：]\\s*")
+            var lastRole = ""
+            var lastContent = StringBuilder()
+            fun flush() {
+                if (lastRole == "user" || lastRole == "assistant") {
+                    val c = lastContent.toString().trim()
+                    if (c.isNotEmpty()) msgs.put(JSONObject().put("role", lastRole).put("content", c))
+                }
+                lastContent = StringBuilder()
+                lastRole = ""
+            }
+            for (i in 0 until upto) {
+                val m = history.optJSONObject(i) ?: continue
+                val role = m.optString("role")
+                if (role != "user" && role != "assistant") continue
+                val t = textOf(m)
+                if (t.isBlank()) continue
+                // 历史文本里可能的同名前缀去掉（s56）；role 边界交给 chat template
+                val clean = t.trim().replace(cleanRe, "")
+                if (clean.isEmpty()) continue
+                // 同角色连续合并（chat template 假设 user/assistant 交替）
+                if (role == lastRole) {
+                    if (lastContent.isNotEmpty()) lastContent.append("\n")
+                    lastContent.append(clean)
+                } else {
+                    flush()
+                    lastRole = role
+                    lastContent.append(clean)
+                }
+            }
+            flush()
             h.step("本地模型 " + modelId + " 推理中…")
             h.markStarted()
-            s.generate(sb.toString(), false) { chunk ->
+            s.generateWithHistory(lastUserText, msgs.toString()) { chunk ->
                 if (h.isCancelled()) {
                     true
                 } else {
