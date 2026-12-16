@@ -30,8 +30,16 @@ object LocalModelStore {
     data class Entry(val id: String, val name: String, val note: String, val bytes: Long, val files: List<String>)
 
     val CATALOG: List<Entry> = listOf(
+        // 2026-12-17 s58：把默认从 Qwen3-0.6B 换成 MiniCPM5-1B。
+        // 理由：OpenBMB 2026-05 的 MiniCPM5-1B 是 1B 级开源 SOTA（官方直接对比 Qwen3.5-0.8B 胜），
+        // 中文、端侧、带桌面宠物用例；MNN 官方已导出（MNN/MiniCPM5-1B-MNN，599MB，llama 架构）。
         Entry(
-            id = "Qwen3-0.6B-MNN", name = "Qwen3 0.6B", note = "中文最稳，推荐（约 400MB）",
+            id = "MiniCPM5-1B-MNN", name = "MiniCPM5 1B", note = "1B 级最强，推荐（约 600MB）",
+            bytes = 629_000_000L,
+            files = listOf("llm_config.json", "llm.mnn", "llm.mnn.json", "llm.mnn.weight", "embeddings_int4.bin")
+        ),
+        Entry(
+            id = "Qwen3-0.6B-MNN", name = "Qwen3 0.6B", note = "老版备选，更小（约 400MB）",
             bytes = 419_000_000L,
             files = listOf("llm_config.json", "llm.mnn", "llm.mnn.json", "llm.mnn.weight")
         ),
@@ -63,6 +71,8 @@ object LocalModelStore {
         return when {
             n == "config.json" || n == "llm_config.json" -> true
             n == "llm.mnn" || n == "llm.mnn.weight" || n == "llm.mnn.json" -> true
+            n == "embeddings_int4.bin" || n == "embeddings_bf16.bin" -> true
+            n == "visual.mnn" || n == "visual.mnn.weight" -> true
             n.startsWith("tokenizer") -> true
             else -> false
         }
@@ -130,6 +140,13 @@ object LocalModelStore {
         val need = listOf("config.json", "llm_config.json", "llm.mnn", "llm.mnn.weight")
         if (need.any { !File(d, it).exists() }) return false
         if (!File(d, "tokenizer.mtok").exists() && !File(d, "tokenizer.txt").exists()) return false
+        // 2026-12-17 s58：MiniCPM5 这类模型有单独的 embedding 文件（config.json 里指名 embedding_file，
+        // 如 embeddings_int4.bin）。缺它 MNN 加载 DiskEmbedding 会直接失败。
+        try {
+            val cfg = JSONObject(File(d, "config.json").readText())
+            val ef = cfg.optString("embedding_file", "")
+            if (ef.isNotBlank() && !File(d, ef).exists()) return false
+        } catch (_: Throwable) {}
         // 权重文件必须是有内容的（0 字节 / 下载中断会留下空文件）
         return File(d, "llm.mnn.weight").length() > 1_000_000L
     }
@@ -305,6 +322,11 @@ object LocalModelStore {
         }
         if (!File(d, "llm.mnn.weight").exists()) missing.add("llm.mnn.weight") else if (File(d, "llm.mnn.weight").length() < 1_000_000L) missing.add("llm.mnn.weight(没下完)")
         if (!File(d, "tokenizer.mtok").exists() && !File(d, "tokenizer.txt").exists()) missing.add("tokenizer")
+        // 2026-12-17 s58：embedding 文件（MiniCPM5 = embeddings_int4.bin）缺了 MNN 加载 DiskEmbedding 会失败
+        run {
+            val ef = try { JSONObject(File(d, "config.json").readText()).optString("embedding_file", "") } catch (_: Throwable) { "" }
+            if (ef.isNotBlank() && !File(d, ef).exists()) missing.add(ef)
+        }
         if (missing.isNotEmpty()) {
             throw IllegalStateException("模型文件缺：" + missing.joinToString("、") + "，请在模型页删掉重下")
         }
