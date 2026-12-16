@@ -79,7 +79,11 @@ endforeach()
 
 target_link_libraries(mnnllmapp android log)
 
-target_compile_definitions(mnnllmapp PRIVATE GIT_COMMIT_ID="unknown")
+# 2026-12-16 s55：打开 jinja chat template。
+# tokenizer.cpp 里 apply_chat_template 的 jinja 分支被 #ifdef LLM_USE_JINJA 包着，
+# 全工程从来没定义过这个宏 → 永远走 fallback（把所有 message 的 content 直接拼起来，
+# 不带 <|im_start|> 角色标记）→ Qwen3 instruct 模型退化：英文、复读、停不下来。
+target_compile_definitions(mnnllmapp PRIVATE GIT_COMMIT_ID="unknown" LLM_USE_JINJA)
 target_compile_options(mnnllmapp PRIVATE -std=c++17 -fexceptions -frtti -O2)
 # 2026-12-13 s47：不再 link libllm.so 后，APK 也不能再带它 —— 否则它在那躺着，
 # 以后谁 dlopen 一下就又踩同一个坑。构建后由 CI 从 jniLibs 和 APK 里双双剔除。
