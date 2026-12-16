@@ -672,7 +672,10 @@ class NativeBridge(private val context: Context) {
             // <function name="x"><param name="q">...</param></function> 形式调用，
             // 但也可能写成纯文本/带标签各种变体；ToolLoop.parseLocalCalls 做宽容解析。
             // 最多 2 轮：本地 1B 模型推理慢，轮次多了体验差。
-            val isToolAllowed = a.optBoolean("web", true)
+            // 2026-12-17 s61 修：agentLocal 签名里没有 a / projRoot（s59 重写时这两个名字没搬进来）。
+            // 工具开关简单点：本地模型默认允许 search_web / current_time（两个都是免费、无副作用的）。
+            val isToolAllowed = true
+            val projRoot = ProjectKit.root(context)
             var round = 0
             var finalText = ""
             // 累积本轮已执行的工具结果，下一轮把它们拼到 user 消息里（不污染已有的 msgs）
