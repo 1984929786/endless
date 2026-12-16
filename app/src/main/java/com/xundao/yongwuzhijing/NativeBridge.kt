@@ -581,6 +581,48 @@ class NativeBridge(private val context: Context) {
         return sb.toString()
     }
 
+    /**
+     * 2026-12-17 s62：本地 1B 模型没有 repetition penalty，会陷入复读。
+     * 实机（04:46）：用户只说「你好」，它连吐 20 多遍
+     * 「当前时间是…。用户希望获取…。需要调用相关工具获取信息。」直到 512 token 用完。
+     * 判据：任一句（≥6 字）在输出里出现 3 次 → 复读。
+     */
+    private fun looksLooped(text: String): Boolean {
+        val parts = text.split(Regex("[。！？!?\n]+")).map { it.trim() }.filter { it.length >= 6 }
+        if (parts.size < 4) return false
+        val counts = HashMap<String, Int>()
+        for (p in parts) {
+            val n = (counts[p] ?: 0) + 1
+            counts[p] = n
+            if (n >= 3) return true
+        }
+        return false
+    }
+
+    /** 把复读的尾巴砍掉：找到复读句第 2 次出现的位置，只留前面的。 */
+    private fun trimLoop(text: String): String {
+        val parts = text.split(Regex("[。！？!?\n]+")).map { it.trim() }.filter { it.length >= 6 }
+        if (parts.size < 4) return text
+        val counts = HashMap<String, Int>()
+        var bad: String? = null
+        for (p in parts) {
+            val n = (counts[p] ?: 0) + 1
+            counts[p] = n
+            if (n >= 3) { bad = p; break }
+        }
+        val s = bad ?: return text
+        var seen = 0
+        var idx = 0
+        while (true) {
+            val i = text.indexOf(s, idx)
+            if (i < 0) break
+            seen++
+            if (seen == 2) return text.substring(0, i).trimEnd()
+            idx = i + s.length
+        }
+        return text
+    }
+
     private fun agentLocal(modelId: String, history: JSONArray, h: StreamHandle) {
         try {
             val s = try { com.xundao.direct.LocalModelStore.session(context, modelId) } catch (e: Throwable) {
@@ -593,7 +635,7 @@ class NativeBridge(private val context: Context) {
                 h.fail("本地模型加载失败（" + modelId + "）：可能是模型文件不完整或内存不够\n===== 自检 =====\n" + localDiag(modelId))
                 return
             }
-            s.setMaxNewTokens(512)
+            s.setMaxNewTokens(256)
             // 2026-12-17 s57：原来喂的是 Knowledge.sysPrompt（约 2700 字、写给联网大模型的）。
             // 0.6B 背不住会把提示词里的元话语当回答（实机：「身份卡已插入提示词前」）。
             // 小模型只吃极简提示。
@@ -685,16 +727,20 @@ class NativeBridge(private val context: Context) {
                 val out = StringBuilder()
                 // 从第二轮起，把工具结果拼在 pending 里一起发；msgs 仍保留真实历史
                 val sentPrompt = if (toolTrace.isEmpty()) pending else pending + "\n" + toolTrace.toString()
+                var looped = false
                 s.generateWithHistory(sentPrompt, msgs.toString()) { chunk ->
                     if (h.isCancelled()) {
                         true
                     } else {
-                        if (!chunk.isNullOrEmpty()) out.append(chunk)
+                        if (!chunk.isNullOrEmpty()) {
+                            out.append(chunk)
+                            if (looksLooped(out.toString())) { looped = true; return@generateWithHistory true }
+                        }
                         false
                     }
                 }
                 if (h.isCancelled()) return
-                val raw = out.toString()
+                val raw = if (looped) trimLoop(out.toString()) else out.toString()
                 val calls = try { ToolLoop.parseLocalCalls(raw) } catch (t: Throwable) { ArrayList<JSONObject>() }
                 // 解析出调用：执行 → 把 tool 结果拼回 prompt 再问一轮
                 if (calls.isEmpty() || round >= 2) {
