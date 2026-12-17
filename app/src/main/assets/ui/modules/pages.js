@@ -305,23 +305,46 @@
     C.$('#curModel').textContent = act.model || '—';
     C.$('#curCap').textContent = cur ? capName(cur.cap) : '—';
 
-    var host = C.$('#brainList');
-    if (!provs.length) {
-      host.innerHTML = '<div class="hint" style="padding:16px">还没有配置模型。<br>点「添加」，从预置里选一个（含本地模型），填上 key 即可。</div>';
-      return;
-    }
     var html = '';
-    provs.forEach(function (p) {
-      var isOn = p.id === act.id;
-      var models = (p.models || []).map(function (m) { return m.id; }).join(' · ');
-      html += '<div class="list-item">' +
-        '<div class="nm"><b>' + C.esc(p.name) + (isOn ? ' <span style="color:var(--ok);font-size:11px">● 使用中</span>' : '') + '</b>' +
-        '<i>' + C.esc(p.baseUrl) + '</i><i>' + C.esc(models) + '</i></div>' +
-        '<span class="badge ' + C.esc(p.cap || 'openai') + '">' + capName(p.cap) + '</span>' +
-        '<button class="btn mini" data-edit="' + C.esc(p.id) + '">编辑</button>' +
-        '<button class="btn mini pri" data-use="' + C.esc(p.id) + '">启用</button>' +
-        '</div>';
-    });
+    if (!provs.length) {
+      html = '<div class="hint" style="padding:16px">还没有配置模型。<br>点「添加」，从预置里选一个（含本地模型），填上 key 即可。</div>';
+    } else {
+      provs.forEach(function (p) {
+        var isOn = p.id === act.id;
+        var models = (p.models || []).map(function (m) { return m.id; }).join(' · ');
+        html += '<div class="list-item">' +
+          '<div class="nm"><b>' + C.esc(p.name) + (isOn ? ' <span style="color:var(--ok);font-size:11px">● 使用中</span>' : '') + '</b>' +
+          '<i>' + C.esc(p.baseUrl) + '</i><i>' + C.esc(models) + '</i></div>' +
+          '<span class="badge ' + C.esc(p.cap || 'openai') + '">' + capName(p.cap) + '</span>' +
+          '<button class="btn mini" data-edit="' + C.esc(p.id) + '">编辑</button>' +
+          '<button class="btn mini pri" data-use="' + C.esc(p.id) + '">启用</button>' +
+          '</div>';
+      });
+    }
+
+    // 2026-12-18：本地模型（内置 MNN）是假 provider——所有已下载模型共用一个
+    // 「本地模型（MNN）」条目，models 里只放当前激活的那一个。
+    // 道友反馈「已配置只显示当前模型」→ 这里把已下载的本地模型全列出来，
+    // 点一行即切换（走 brain/localUse，和「本机运行」页的 useMnn 同一条路）。
+    var loc = C.call('brain', 'localList', {});
+    var items = (loc && loc.ok !== false && loc.items) ? loc.items : [];
+    var inst = items.filter(function (it) { return it.installed; });
+    if (inst.length) {
+      var curId = act.model || '';
+      var localOn = act.id === 'mnn-local';
+      html += '<div class="hint" style="padding:14px 15px 4px;font-size:12px">已下载的本地模型（点一下切换）</div>';
+      inst.forEach(function (it) {
+        var on = localOn && it.id === curId;
+        html += '<div class="list-item">' +
+          '<div class="nm"><b>' + C.esc(it.name) + (on ? ' <span style="color:var(--ok);font-size:11px">● 使用中</span>' : '') + '</b>' +
+          '<i>' + C.esc(it.id) + '</i></div>' +
+          '<span class="badge openai">本地</span>' +
+          '<button class="btn mini' + (on ? '' : ' pri') + '" data-locuse="' + C.esc(it.id) + '" data-locname="' + C.esc(it.name) + '" data-locbytes="' + (it.bytes || 0) + '">' + (on ? '在用' : '切换') + '</button>' +
+          '</div>';
+      });
+    }
+
+    var host = C.$('#brainList');
     host.innerHTML = html;
     C.$all('#brainList [data-use]').forEach(function (b) {
       b.addEventListener('click', function () { useProvider(b.getAttribute('data-use')); });
@@ -329,6 +352,25 @@
     C.$all('#brainList [data-edit]').forEach(function (b) {
       b.addEventListener('click', function () { openEdit(b.getAttribute('data-edit')); });
     });
+    C.$all('#brainList [data-locuse]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        switchLocalFromBrain(b.getAttribute('data-locuse'), b.getAttribute('data-locname'), +b.getAttribute('data-locbytes'));
+      });
+    });
+  }
+
+  // 在「已配置」里直接切换本地模型。走 brain/localUse（和「本机运行」页同一条路）。
+  function switchLocalFromBrain(id, name, bytes) {
+    if (!id) return;
+    var r = C.call('brain', 'localUse', { id: id });
+    if (r && r.applied) {
+      C.toast('已切换到 ' + (name || id));
+      S.brain = { id: 'mnn-local', name: '本地模型（MNN）', model: id, cap: 'openai' };
+      renderBrain();
+      refreshStatus();
+    } else {
+      C.toast('切换失败：' + ((r && r.err) || 'unknown'));
+    }
   }
 
   function useProvider(id) {
