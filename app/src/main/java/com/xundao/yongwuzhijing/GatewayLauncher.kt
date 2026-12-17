@@ -1724,10 +1724,10 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     fun directHistory(id: String, userText: String = "", imgPath: String = "", imgMime: String = "image/jpeg"): JSONArray =
         directHistoryMulti(id, userText, if (imgPath.isBlank()) emptyList() else listOf(imgPath), imgMime)
 
-    /** 多图版本：视频抽帧后一轮带 5 张图 */
-    fun directHistoryMulti(id: String, userText: String, imgPaths: List<String>, imgMime: String = "image/jpeg"): JSONArray {
+    /** 多图版本：视频抽帧后一轮带 5 张图。appendUser=false 时不再追加本轮（调用方已先 appendUserMessage，文件里已有） */
+    fun directHistoryMulti(id: String, userText: String, imgPaths: List<String>, imgMime: String = "image/jpeg", appendUser: Boolean = true): JSONArray {
         val arr = SessionParser.toJson(historyFile(id), 0)
-        if (userText.isNotBlank() || imgPaths.isNotEmpty()) {
+        if (appendUser && (userText.isNotBlank() || imgPaths.isNotEmpty())) {
             arr.put(JSONObject().put("role", "user").put("content", userContent(userText, imgPaths, imgMime)))
         }
         return arr
@@ -1766,9 +1766,10 @@ class GatewayLauncher private constructor(private val ctx: Context) {
     fun openaiHistory(id: String, userText: String, imgPath: String = "", imgMime: String = "image/jpeg"): JSONArray =
         openaiHistoryMulti(id, userText, if (imgPath.isBlank()) emptyList() else listOf(imgPath), imgMime)
 
-    /** 多图版本：视频抽帧一次 5 张 */
-    fun openaiHistoryMulti(id: String, userText: String, imgPaths: List<String>, imgMime: String = "image/jpeg"): JSONArray {
+    /** 多图版本：视频抽帧一次 5 张。appendUser=false 用于已 appendUserMessage 写进文件的调用方（本地/网关），否则本轮 user 会重复 */
+    fun openaiHistoryMulti(id: String, userText: String, imgPaths: List<String>, imgMime: String = "image/jpeg", appendUser: Boolean = true): JSONArray {
         val arr = SessionParser.toJson(historyFile(id), 40)
+        if (!appendUser) return arr
         val t = when {
             userText.isNotBlank() -> userText
             imgPaths.size > 1 -> "（见视频画面 " + imgPaths.size + " 帧）"

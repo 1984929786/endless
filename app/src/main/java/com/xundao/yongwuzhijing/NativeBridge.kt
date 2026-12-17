@@ -499,7 +499,7 @@ class NativeBridge(private val context: Context) {
                 val mid = BrainStore.get(context).activeModel()
                 gw.appendUserMessage(sessionId, text, imgPath, imgMime)
                 h.onFinish = { done -> gw.appendAssistantMessage(sessionId, done) }
-                val hist = gw.openaiHistoryMulti(sessionId, userText, imgPaths, imgMime)
+                val hist = gw.openaiHistoryMulti(sessionId, userText, imgPaths, imgMime, appendUser = false)
                 if (!com.xundao.direct.LocalModelStore.isReady(context, mid)) {
                     h.fail("本地模型 " + mid + " 还没下载完，去「添加模型 → 本机运行」下载")
                 } else {
@@ -508,8 +508,9 @@ class NativeBridge(private val context: Context) {
             }
             mode == "direct" -> {
                 strategy = "direct"
-                gw.appendUserMessage(sessionId, text, imgPath, imgMime)
+                // 2026-12-18：先取历史（此时文件里还没本轮），再写入本轮 —— 避免同一句 user 出现两次
                 val hist = gw.directHistoryMulti(sessionId, userText, imgPaths, imgMime)
+                gw.appendUserMessage(sessionId, text, imgPath, imgMime)
                 val model = a.optString("model")
                 val ref = Knowledge.contextFor(context, text, 2600)
                 // 2026-12-02：身份/能力/事实/行为四条纪律统一走 Knowledge.sysPrompt
@@ -531,7 +532,7 @@ class NativeBridge(private val context: Context) {
                 // 2026-12-01：/v1 是无状态接口，网关不会替这次请求写会话。
                 // 不写 → 历史里没有本轮用户消息，模型看不到上下文，重开会话也看不到用户说过什么。
                 gw.appendUserMessage(sessionId, text, imgPath, imgMime)
-                val hist = gw.openaiHistoryMulti(sessionId, userText, imgPaths, imgMime)
+                val hist = gw.openaiHistoryMulti(sessionId, userText, imgPaths, imgMime, appendUser = false)
                 val port = gw.port(); val tok = gw.token(); val model = a.optString("model")
                 // 2026-12-02：默认走的就是这条，但以前根本没有 system ——
                 // 模型不知道自己是「无极」、不知道手机能干什么，一遇事就答「我做不到」。
@@ -635,7 +636,7 @@ class NativeBridge(private val context: Context) {
                 h.fail("本地模型加载失败（" + modelId + "）：可能是模型文件不完整或内存不够\n===== 自检 =====\n" + localDiag(modelId))
                 return
             }
-            s.setMaxNewTokens(256)
+            s.setMaxNewTokens(1024)
             // 2026-12-17 s57：原来喂的是 Knowledge.sysPrompt（约 2700 字、写给联网大模型的）。
             // 0.6B 背不住会把提示词里的元话语当回答（实机：「身份卡已插入提示词前」）。
             // 小模型只吃极简提示。
@@ -765,7 +766,7 @@ class NativeBridge(private val context: Context) {
                         .append("</tool_response>\n")
                 }
                 if (results.isEmpty()) { finalText = raw; break }
-                pending = results.toString().trimEnd() + "\n请根据上面的工具结果，用一两句直接回答用户。"
+                pending = results.toString().trimEnd() + "\n请根据上面的工具结果直接回答用户。"
                 // sentPrompt 已经不是「用户问题」，下一轮 pending 直接就是结果+指令
             }
             val doneText = finalText.trim()
