@@ -73,7 +73,9 @@
       }
       // 2026-12-01：带图消息在气泡里显示缩略图
       // 2026-12-01：图片用 data URI（WebView 对 file:// 图片有跨源限制）
-      if (m.img) body += '<img src="' + C.esc(m.img) + '" alt="图片">';
+      if (m.imgs && m.imgs.length) {
+        for (var ii = 0; ii < m.imgs.length; ii++) body += '<img src="' + C.esc(m.imgs[ii]) + '" alt="图片">';
+      } else if (m.img) body += '<img src="' + C.esc(m.img) + '" alt="图片">';
       if (streaming) {
         body += '<span class="cursor"></span>';
       }
@@ -144,7 +146,7 @@
     var inp = C.$('#inp');
     var text = (inp.value || '').trim();
     // 2026-12-01：只有图片、没有文字也允许发送
-    if (!text && !S.pick) return;
+    if (!text && !(S.picks && S.picks.length)) return;
     if (S.busy) { stop(); return; }
     if (!S.brain.id) {
       C.toast('先去「脑」里选一个模型');
@@ -161,19 +163,19 @@
     //     「先把气泡上屏，再发」：用户点完立刻看到自己那条消息。
     inp.value = '';
     inp.style.height = 'auto';
-    var pick = S.pick;
-    S.pick = null;
+    var picks = (S.picks || []).slice();
+    S.picks = []; S.frames = null; S.framesLabel = '';
     if (Y.chat.clearPick) Y.chat.clearPick();
-    S.messages.push({ role: 'user', text: text, img: pick ? pick.data : '' });
+    var imgData = picks.map(function (p) { return p.data; });
+    S.messages.push({ role: 'user', text: text, img: imgData[0] || '', imgs: imgData });
     // 2026-12-01：不管原生侧回不来回来，这条用户消息必须留住（/new 分支以前会整条丢）
     S.busy = true;
     renderAll();
     setSendBtn(true);
 
     var mode = S.brain.cap === 'openai' && !S.gw.running ? 'direct' : 'auto';
-    // 视频抽出的多帧：第一帧走 image 字段（兼容旧路径），其余走 images 数组
-    var extra = (pick && pick.frames && pick.frames.length > 1)
-      ? pick.frames.slice(1).map(function (x) { return x.path; }) : [];
+    // 多图：第一张走 image 字段（兼容旧路径），其余走 images 数组
+    var extra = picks.length > 1 ? picks.slice(1).map(function (x) { return x.path; }) : [];
     // 2026-12-02：改调 sendAsync。它只建句柄、立刻返回 id，搜索和发起请求
     // 都丢到原生后台线程 —— 点发送不再阻塞 UI（以前同步跑搜索会卡 1~3 秒）。
     // 2026-12-03：用户这句话同时落进当天记忆流水（memory/YYYY-MM-DD.md），
@@ -185,7 +187,7 @@
     var r = C.call('chat', 'sendAsync', {
       sessionId: S.sessionId, text: text, mode: mode,
       model: S.brain.id + '/' + S.brain.model,
-      image: pick ? pick.path : '', mime: pick ? pick.mime : '',
+      image: picks.length ? picks[0].path : '', mime: picks.length ? picks[0].mime : '',
       images: extra,
       web: !!S.web
     });
@@ -496,9 +498,12 @@
     });
   }
 
-  // ---------- 发图（2026-12-01） ----------
-  // 路径：系统选择器 → FileReader 读 base64 → 原生落盘 → send 带本地路径
-  // 这样 WebView 不需要文件读权限，也不用 FileProvider。
+  // ---------- 发图（2026-12-18 支持一次选多张） ----------
+  // 路径：系统选择器（multiple）→ 逐张 FileReader 读 base64 → 原生落盘 → send 带本地路径数组
+  // S.picks = [{path,data,mime}]，最多 9 张（别一次塞爆上下文）。
+  // 视频仍单选：抽 5 帧当成多张图（frames）。
+  var MAX_PICKS = 9;
+  function pickArr() { return S.picks || (S.picks = []); }
   function bindPick() {
     var btn = C.$('#btnImg'), inp = C.$('#pickFile');
     // 2026-12-02：联网开关按钮已移除（道友：多了反而拥挤）。
@@ -506,52 +511,62 @@
     if (!btn || !inp) return;
     btn.addEventListener('click', function () { inp.value = ''; inp.click(); });
     inp.addEventListener('change', function () {
-      var f = inp.files && inp.files[0];
-      if (!f) return;
-      // 2026-12-02：视频走另一条路——原生侧用 MediaMetadataRetriever 抽 5 帧，
-      // 当成多张图一起发。所以视频可以放到 200MB（只取帧，不传整段）。
-      if ((f.type || '').indexOf('video/') === 0) {
-        if (f.size > 200 * 1024 * 1024) { C.toast('视频太大（限 200MB）'); return; }
+      var files = inp.files ? Array.prototype.slice.call(inp.files) : [];
+      if (!files.length) return;
+      if (files.length === 1 && (files[0].type || '').indexOf('video/') === 0) {
+        var vf = files[0];
+        if (vf.size > 200 * 1024 * 1024) { C.toast('视频太大（限 200MB）'); return; }
         C.toast('正在取画面…');
         var vr = new FileReader();
         vr.onload = function () {
           var r = C.call('chat', 'attachVideo', { data: String(vr.result || '') });
           if (!r || !r.ok) { C.toast('视频处理失败：' + ((r && r.err) || '')); return; }
           if (!r.count) { C.toast('没能从视频里取到画面'); return; }
-          // 第一帧做主图，全部帧一起发给模型
-          S.pick = { path: r.frames[0].path, data: r.frames[0].data, mime: 'image/jpeg',
-                     frames: r.frames, label: '视频 ' + r.count + ' 帧' };
+          S.frames = r.frames; S.framesLabel = '视频 ' + r.count + ' 帧';
+          S.picks = r.frames.map(function (x) { return { path: x.path, data: x.data, mime: 'image/jpeg' }; });
           showPick();
         };
         vr.onerror = function () { C.toast('读取视频失败'); };
         vr.readAsDataURL(f);
         return;
       }
-      if (f.size > 12 * 1024 * 1024) { C.toast('图片太大（限 12MB）'); return; }
-      var fr = new FileReader();
-      fr.onload = function () {
-        var data = String(fr.result || '');
-        var r = C.call('chat', 'attach', { data: data, mime: f.type || 'image/jpeg' });
-        if (!r || !r.ok) { C.toast('读取图片失败：' + ((r && r.err) || '')); return; }
-        S.pick = { path: r.path, data: (r.data || data), mime: f.type || 'image/jpeg' };
-        showPick();
-      };
-      fr.onerror = function () { C.toast('读取图片失败'); };
-      fr.readAsDataURL(f);
+      var arr = pickArr();
+      files.forEach(function (f) {
+        if (arr.length >= MAX_PICKS) { C.toast('最多 ' + MAX_PICKS + ' 张'); return; }
+        if (f.size > 12 * 1024 * 1024) { C.toast('图片太大（限 12MB，已跳过 ' + (f.name || '') + '）'); return; }
+        var fr = new FileReader();
+        fr.onload = function () {
+          var data = String(fr.result || '');
+          var r = C.call('chat', 'attach', { data: data, mime: f.type || 'image/jpeg' });
+          if (!r || !r.ok) { C.toast('读取图片失败：' + ((r && r.err) || '')); return; }
+          arr.push({ path: r.path, data: (r.data || data), mime: f.type || 'image/jpeg' });
+          showPick();
+        };
+        fr.onerror = function () { C.toast('读取图片失败'); };
+        fr.readAsDataURL(f);
+      });
     });
   }
 
   function showPick() {
     var wrap = C.$('#pickWrap'), box = C.$('#pickImg');
     if (!wrap || !box) return;
-    if (!S.pick) { wrap.hidden = true; box.innerHTML = ''; return; }
+    var arr = pickArr();
+    if (!arr.length && !S.frames) { wrap.hidden = true; box.innerHTML = ''; return; }
     wrap.hidden = false;
-    box.innerHTML = '<img src="' + S.pick.data + '">' +
-      '<div class="x">×</div>' +
-      (S.pick.label ? '<div class="tag">' + S.pick.label + '</div>' : '');
-    var x = box.querySelector('.x');
-    if (x) x.addEventListener('click', function () {
-      S.pick = null; showPick();
+    var h = '';
+    arr.forEach(function (p, i) {
+      h += '<div class="pitem"><img src="' + p.data + '"><div class="x" data-i="' + i + '">×</div></div>';
+    });
+    if (S.framesLabel) h += '<div class="tag">' + S.framesLabel + '</div>';
+    box.innerHTML = h;
+    Array.prototype.forEach.call(box.querySelectorAll('.x'), function (x) {
+      x.addEventListener('click', function () {
+        var i = parseInt(x.getAttribute('data-i'), 10);
+        S.picks = pickArr().filter(function (_, k) { return k !== i; });
+        if (!S.picks.length) { S.frames = null; S.framesLabel = ''; }
+        showPick();
+      });
     });
   }
 
