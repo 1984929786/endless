@@ -481,6 +481,13 @@ class NativeBridge(private val context: Context) {
         // 拿「搜索失败」当结论继续编。改成：开关打开时先在本地搜一遍，
         // 把结果作为事实依据直接塞进本轮上下文——用户看到的就是「它真的查了」。
         val userText = text
+        // 2026-12-21：进化机制 —— 用户纠正/教新东西时自动记一条教训（下次提示词里带上）。
+        if (text.isNotBlank() && Knowledge.isCorrection(text)) {
+            try {
+                val prev = gw.lastAssistantText(sessionId)
+                if (prev.isNotBlank()) Knowledge.recordCorrection(context, text, prev)
+            } catch (_: Throwable) {}
+        }
         // 2026-12-02 道友点破：不能发什么都搜一遍。
         // 现在两道门：① web 开关（默认开）② Knowledge.needSearch 判断这句话该不该查。
         // 闲聊/算数/操作指令/写代码 → 一次网络请求都不发；查了还搜不对 → 明说没查到。
@@ -510,7 +517,10 @@ class NativeBridge(private val context: Context) {
                 val mid = BrainStore.get(context).activeModel()
                 gw.appendUserMessage(sessionId, text, imgPath, imgMime)
                 h.onFinish = { done -> gw.appendAssistantMessage(sessionId, done) }
-                val hist = gw.openaiHistoryMulti(sessionId, userText, imgPaths, imgMime, appendUser = false)
+                // 2026-12-21：上下文预算 —— 模型位置上限 ~40k token；本地按「历史 ~9600 字(约 12~16 轮)
+                // + 系统/工具/记忆 ~3300 字 + 工具结果累计 ≤12000 字 + 输出 1024 token」估约 15k token 封顶，
+                // 在容量内，同时不让 0.8B 每轮预填太大导致手机太慢。
+                val hist = gw.openaiHistoryMulti(sessionId, userText, imgPaths, imgMime, appendUser = false, limit = 16)
                 // 2026-12-21 s66c 诊断：历史为什么每轮只有 1 条（道友实机：每轮都在答第一句「你好」）
                 try {
                     val hLast = if (hist.length() > 0) hist.optJSONObject(hist.length() - 1) else null
@@ -667,7 +677,6 @@ class NativeBridge(private val context: Context) {
             // 对极小模型：不给工具清单，用极简 system（仅身份 + 时间）。
             val tiny = modelId.contains("270m", true) || modelId.contains("0.3b", true) || modelId.contains("500m", true)
             val localTools = if (tiny) JSONArray() else try { ToolLoop.localSpec() } catch (t: Throwable) { JSONArray() }
-            s.setSystemPrompt(Knowledge.localSysPrompt(context, localTools))
             // 2026-12-17 s59：以前把整段历史拼成「用户：…\n助手：…\n」当成一条 user 消息发。
             // MiniCPM5/Qwen3 的 chat template 会把它当「对话文本」续写：第 3 轮实机输出
             // 「用户：有什么能力？ 助手：有什么能力？」（答非所问）。
@@ -698,8 +707,11 @@ class NativeBridge(private val context: Context) {
                     upto = n - 1
                 }
             }
+            // 2026-12-21：系统提示带上本轮问题相关的记忆 + 已有技能清单（技能可自造）。
+            val localSys = Knowledge.localSysPrompt(context, localTools, lastUserText)
+            s.setSystemPrompt(localSys)
             val msgs = JSONArray()
-            msgs.put(JSONObject().put("role", "system").put("content", Knowledge.localSysPrompt(context, localTools)))
+            msgs.put(JSONObject().put("role", "system").put("content", localSys))
             val cleanRe = Regex("^\\s*(用户|助手)\\s*[:：]\\s*")
             var lastRole = ""
             var lastContent = StringBuilder()
@@ -736,10 +748,8 @@ class NativeBridge(private val context: Context) {
             // 2026-12-17 s61：本地工具循环。小模型（MiniCPM5-1B）的 chat template 原生支持
             // <function name="x"><param name="q">...</param></function> 形式调用，
             // 但也可能写成纯文本/带标签各种变体；ToolLoop.parseLocalCalls 做宽容解析。
-            // 最多 2 轮：本地 1B 模型推理慢，轮次多了体验差。
-            // 2026-12-17 s61 修：agentLocal 签名里没有 a / projRoot（s59 重写时这两个名字没搬进来）。
-            // 工具开关简单点：本地模型默认允许 search_web / current_time（两个都是免费、无副作用的）。
-            val isToolAllowed = true
+            // 2026-12-21：能力对齐 API 模型 —— 全部工具可用（搜索/记忆/读写文件/校验/shell申请），
+            // 轮次与 API 共用 MAX_ROUNDS（6 轮），不再只放行 search_web/current_time。
             val projRoot = ProjectKit.root(context)
             var round = 0
             var finalText = ""
@@ -748,10 +758,21 @@ class NativeBridge(private val context: Context) {
             // 累积本轮已执行的工具结果，下一轮把它们拼到 user 消息里（不污染已有的 msgs）
             val toolTrace = StringBuilder()
             var pending: String = lastUserText
-            while (round < 3) {
+            // 2026-12-21：展示前剥两样东西 —— 思考段（可能缺开标签或未闭合）和原始工具标签
+            fun presentLocal(t: String): String {
+                var s = ToolLoop.stripLocalToolTags(t)
+                val close = s.lastIndexOf("</think>")
+                val open = s.lastIndexOf("<think>")
+                if (close >= 0) s = s.substring(close + 8)
+                else if (open >= 0) s = s.substring(0, open)
+                return s.replace("<think>", "").replace("</think>", "").trim()
+            }
+            var lastSig = ""
+            var lastKick = 0L
+            while (round < ToolLoop.MAX_ROUNDS) {
                 val out = StringBuilder()
-                // 从第二轮起，把工具结果拼在 pending 里一起发；msgs 仍保留真实历史
-                val sentPrompt = if (toolTrace.isEmpty()) pending else pending + "\n" + toolTrace.toString()
+                // pending 已经包含累积的工具结果（见循环尾部）；msgs 仍保留真实历史
+                val sentPrompt = pending
                 var looped = false
                 val gres = s.generateWithHistory(sentPrompt, msgs.toString()) { chunk ->
                     if (h.isCancelled()) {
@@ -759,6 +780,9 @@ class NativeBridge(private val context: Context) {
                     } else {
                         if (!chunk.isNullOrEmpty()) {
                             out.append(chunk)
+                            // 0.8B 本地推理慢：每秒喂一次心跳，别让看门狗（110s/300s）误杀正在干活的模型
+                            val now = System.currentTimeMillis()
+                            if (now - lastKick > 1000L) { lastKick = now; h.progress() }
                             if (looksLooped(out.toString())) { looped = true; return@generateWithHistory true }
                         }
                         false
@@ -780,32 +804,45 @@ class NativeBridge(private val context: Context) {
                 } catch (_: Throwable) {}
                 val calls = try { ToolLoop.parseLocalCalls(raw) } catch (t: Throwable) { ArrayList<JSONObject>() }
                 // 解析出调用：执行 → 把 tool 结果拼回 prompt 再问一轮
-                if (calls.isEmpty() || round >= 2) {
-                    finalText = raw
+                if (calls.isEmpty() || round >= ToolLoop.MAX_ROUNDS - 1) {
+                    finalText = presentLocal(raw)
                     break
                 }
-                if (!isToolAllowed) { finalText = raw; break }
+                // 同样的调用连着再来一次 = 小模型卡住了，别再空转
+                val sig = calls.joinToString("|") { it.optString("name") + ":" + it.optString("args") }
+                if (sig == lastSig) break
+                lastSig = sig
                 round++
                 val results = StringBuilder()
                 for (c in calls) {
                     val name = c.optString("name")
                     val args = c.optString("args")
-                    if (name != "search_web" && name != "current_time") {
-                        results.append("<tool_response name=\"").append(name).append("\">工具不支持</tool_response>\n")
-                        continue
-                    }
-                    h.step("本地调 " + name + ToolLoop.shortArgs(args))
+                    h.upsertStep("本地调 " + name + ToolLoop.shortArgs(args))
                     val outStr = try { ToolLoop.exec(name, args, context, projRoot) } catch (t: Throwable) { "工具出错：" + (t.message ?: t.javaClass.simpleName) }
-                    h.step("完成：" + name + "（" + outStr.length + " 字）", done = true)
+                    h.progress()
+                    h.upsertStep("完成：" + name + "（" + outStr.length + " 字）", done = true)
+                    // 与 API 路径一致：最多带 8000 字结果给模型（读文件/搜索摘要才够用）
+                    results.append("上一轮你调用了 ").append(name).append(ToolLoop.shortArgs(args)).append("，结果：\n")
                     results.append("<tool_response name=\"").append(name).append("\">")
-                        .append(outStr.take(2000))
+                        .append(outStr.take(8000))
                         .append("</tool_response>\n")
                 }
-                if (results.isEmpty()) { finalText = raw; break }
-                pending = results.toString().trimEnd() + "\n请根据上面的工具结果直接回答用户。"
-                // sentPrompt 已经不是「用户问题」，下一轮 pending 直接就是结果+指令
+                if (results.isEmpty()) { finalText = presentLocal(raw); break }
+                toolTrace.append(results)
+                // 多轮工具累积，但别把上下文灌爆（保留最近 12000 字）
+                if (toolTrace.length > 12000) toolTrace.delete(0, toolTrace.length - 12000)
+                // 原始问题必须带上：msgs 里已把最后一条 user 剔掉当成 pending，
+                // 不带问题的话模型拿到工具结果也不知道要回答什么。
+                pending = "用户问题：" + lastUserText + "\n\n" + toolTrace.toString().trimEnd() +
+                    "\n请根据上面的工具结果，直接回答用户问题。"
+                // sentPrompt 已经不是「用户问题」，下一轮 pending 就是问题+结果+指令
             }
-            val doneText = finalText.trim()
+            h.finishStepContaining("推理中")
+            var doneText = finalText.trim()
+            if (doneText.isBlank() && toolTrace.isNotEmpty()) {
+                // 到轮次上限时模型可能只吐了工具调用：把最后结果摘要给用户，而不是报「没有输出」
+                doneText = "（已到工具轮次上限，最后结果）\n" + toolTrace.toString().take(1200)
+            }
             if (doneText.isBlank()) h.fail("本地模型没有输出" + (s.lastError?.let { "：" + it } ?: ""))
             else {
                 // 最终文本回放一次（流式阶段不直接上屏，避免输出工具调用杂音）

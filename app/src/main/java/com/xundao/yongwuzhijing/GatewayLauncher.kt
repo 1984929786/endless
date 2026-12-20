@@ -1675,6 +1675,18 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         return SessionParser.toJson(f, 0)
     }
 
+    /** 取本会话最后一条助手回复（用于用户纠正时自动记教训）。 */
+    fun lastAssistantText(id: String): String {
+        return try {
+            val arr = SessionParser.toJson(historyFile(id), 0)
+            for (i in arr.length() - 1 downTo 0) {
+                val o = arr.optJSONObject(i) ?: continue
+                if (o.optString("role") == "assistant") return o.optString("content")
+            }
+            ""
+        } catch (_: Throwable) { "" }
+    }
+
     /**
      * 2026-12-01：聊天页读历史要能显示用户发过的图。
      * SessionParser 只给 role/content 文本（"[图片]" 占位），气泡没有图可画。
@@ -1774,8 +1786,8 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         openaiHistoryMulti(id, userText, if (imgPath.isBlank()) emptyList() else listOf(imgPath), imgMime)
 
     /** 多图版本：视频抽帧一次 5 张。appendUser=false 用于已 appendUserMessage 写进文件的调用方（本地/网关），否则本轮 user 会重复 */
-    fun openaiHistoryMulti(id: String, userText: String, imgPaths: List<String>, imgMime: String = "image/jpeg", appendUser: Boolean = true): JSONArray {
-        val arr = SessionParser.toJson(historyFile(id), 40)
+    fun openaiHistoryMulti(id: String, userText: String, imgPaths: List<String>, imgMime: String = "image/jpeg", appendUser: Boolean = true, limit: Int = 40): JSONArray {
+        val arr = SessionParser.toJson(historyFile(id), limit)
         if (!appendUser) return arr
         val t = when {
             userText.isNotBlank() -> userText

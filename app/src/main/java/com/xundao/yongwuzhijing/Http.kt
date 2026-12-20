@@ -150,6 +150,15 @@ class StreamHandle(val id: String, val sessionId: String) {
         }
         step(msg, done, err)
     }
+    /** 把含指定文字的未完成步骤标成完成（收尾时清掉一直挂着的「推理中…」）。 */
+    @Synchronized fun finishStepContaining(needle: String) {
+        try {
+            for (i in 0 until steps.length()) {
+                val o = steps.optJSONObject(i) ?: continue
+                if (!o.optBoolean("done") && o.optString("s").contains(needle)) o.put("done", true)
+            }
+        } catch (_: Throwable) {}
+    }
     @Synchronized fun appendText(s: String) { text.append(s) }
     @Synchronized fun appendReasoning(s: String) { reasoning.append(s) }
     @Synchronized fun progress() { kick() }
@@ -159,8 +168,16 @@ class StreamHandle(val id: String, val sessionId: String) {
      *  取最后一个 </think> 之后；再清掉残留标签。界面快照与落盘都走这份。 */
     @Synchronized fun cleanText(): String {
         var s = text.toString()
-        val i = s.lastIndexOf("</think>")
-        if (i >= 0) s = s.substring(i + 8)
+        // 2026-12-21：Qwen3.5 经 MNN 模板可能只吐 </think> 不吐 <think>；也可能只有开标签没闭合。
+        // 以前只处理闭合标签，遇到未闭合或两个都缺就把思考段当正文显示 → 乱回复观感。
+        val close = s.lastIndexOf("</think>")
+        val open = s.lastIndexOf("<think>")
+        if (close >= 0) {
+            s = s.substring(close + 8)
+        } else if (open >= 0) {
+            // 只有开标签：后面的全是思考，正文在开标签之前
+            s = s.substring(0, open)
+        }
         s = s.replace("<think>", "").replace("</think>", "")
         return s.trimStart()
     }
@@ -570,6 +587,19 @@ object GatewayClient {
 object ToolLoop {
     const val MAX_ROUNDS = 6
 
+    /** 本地模型允许调的工具名（用于解析时过滤：模型在正文里写 JSON 不会被当成工具调用） */
+    private val LOCAL_TOOL_NAMES: Set<String> by lazy {
+        val s = HashSet<String>()
+        try {
+            val arr = localSpec()
+            for (i in 0 until arr.length()) {
+                val nm = arr.optJSONObject(i)?.optString("name") ?: continue
+                if (nm.isNotBlank()) s.add(nm)
+            }
+        } catch (_: Throwable) {}
+        s
+    }
+
     /**
      * 2026-12-04：流式 tool_calls 是"碎"的 —— id/name 在首片，arguments 逐片拼。
      * direct 和 gateway 两条路都要这段，抽出来一份，别再复制粘贴（复制一次就是一处分叉的 bug）。
@@ -611,6 +641,17 @@ object ToolLoop {
         add("remember_fact", "把一条稳定的事实写进长期记忆（用户偏好、项目约定）。", JSONObject().put("text", pArg), JSONArray().put("text"))
         add("record_lesson", "把这次踩的坑写成教训，下次自动生效。", JSONObject().put("text", pArg), JSONArray().put("text"))
         add("search_docs", "在随身离线文档（OpenClaw 手册）里检索。", JSONObject().put("q", pArg), JSONArray().put("q"))
+        add("skill_list", "列出已有技能（遇到某类任务的步骤沉淀）。", JSONObject(), JSONArray())
+        add("skill_read", "读取一个技能的完整步骤。", JSONObject().put("name", pArg), JSONArray().put("name"))
+        add("skill_write", "新建或更新一个技能，把做法沉淀下来下次自动可用。",
+            JSONObject().put("name", pArg).put("desc", JSONObject().put("type", "string").put("description", "一句话说明"))
+                .put("content", JSONObject().put("type", "string").put("description", "步骤内容")),
+            JSONArray().put("name").put("content"))
+        add("skill_delete", "删除一个不需要的技能。", JSONObject().put("name", pArg), JSONArray().put("name"))
+        add("learn_knowledge", "学会一条新知识（用户教你的、查证过的结论），写进长期知识库供以后检索。",
+            JSONObject().put("title", pArg).put("content", JSONObject().put("type", "string").put("description", "知识内容")),
+            JSONArray().put("title").put("content"))
+        add("recall_knowledge", "从学过的知识库里检索相关条目。", JSONObject().put("q", pArg), JSONArray().put("q"))
         add("device_info", "设备型号/系统/屏幕/存储空间。", JSONObject(), JSONArray())
         add("current_time", "手机本地当前时间。", JSONObject(), JSONArray())
         add("file_list", "列出项目目录里的文件。", JSONObject().put("dir", pArg), JSONArray())
@@ -645,9 +686,28 @@ object ToolLoop {
         fun add(name: String, desc: String, params: JSONObject) {
             arr.put(JSONObject().put("name", name).put("description", desc).put("params", params))
         }
+        // 2026-12-21：本地模型与 API 模型能力对齐（道友要求：能联网/搜索/调工具/能读能写）。
+        // 工具集与 spec() 一致（除需审批的 run_shell 也保留，走同一审批队列）。
         add("current_time", "当前日期、时间、星期（手机时间）", JSONObject())
         add("search_web", "联网搜索实时信息：新闻、天气、股价、今天发生了什么", JSONObject().put("q", "搜索词"))
         add("recall_memory", "在长期记忆里找相关内容（以前说过的事、偏好）", JSONObject().put("q", "关键词"))
+        add("remember_fact", "记住一条稳定事实（用户偏好、项目约定）", JSONObject().put("text", "要记住的内容"))
+        add("record_lesson", "记下一条教训，下次自动生效", JSONObject().put("text", "教训内容"))
+        add("search_docs", "在随身离线文档里检索", JSONObject().put("q", "关键词"))
+        add("skill_list", "列出已有技能", JSONObject())
+        add("skill_read", "读取一个技能的步骤", JSONObject().put("name", "技能名"))
+        add("skill_write", "新建/更新技能（把做法沉淀下来）", JSONObject().put("name", "技能名").put("desc", "一句话说明").put("content", "步骤内容"))
+        add("skill_delete", "删除一个技能", JSONObject().put("name", "技能名"))
+        add("learn_knowledge", "学会一条新知识（写进长期知识库，下次自动想起来）", JSONObject().put("title", "标题").put("content", "知识内容"))
+        add("recall_knowledge", "检索学过的知识", JSONObject().put("q", "关键词"))
+        add("device_info", "设备型号、系统版本、剩余存储", JSONObject())
+        add("file_list", "列出项目目录里的文件", JSONObject().put("dir", "目录（可空）"))
+        add("file_read", "读取项目里的一个文件", JSONObject().put("path", "相对路径"))
+        add("file_write", "写或覆盖项目里的一个文件（自动建目录）", JSONObject().put("path", "相对路径").put("content", "完整文件内容"))
+        add("file_patch", "按精确文本替换修改文件里的一处", JSONObject().put("path", "相对路径").put("find", "原文").put("replace", "新文"))
+        add("file_delete", "删除项目里的文件（软删）", JSONObject().put("path", "相对路径"))
+        add("code_check", "对 JS/JSON 文件做语法自检", JSONObject().put("path", "相对路径"))
+        add("run_shell", "申请执行 shell 命令（等用户在界面点同意后才会跑）", JSONObject().put("cmd", "要执行的命令").put("why", "为什么需要"))
         return arr
     }
 
@@ -655,9 +715,14 @@ object ToolLoop {
     fun localSpecText(): String {
         val arr = localSpec()
         val sb = StringBuilder()
-        sb.append("\n【可用工具】需要实时信息（时间/天气/新闻）或记忆时，必须先调用下面的工具，")
-            .append("格式：<function name=\"工具名\"><param name=\"参数名\">参数值</param></function>。")
-            .append("一次只给一个调用，不用回答别的话。\n")
+        // 2026-12-21：改成 Qwen3.5 模板原生的 <tool_call><function=..><parameter=..> 格式，
+        // 与它的训练模板一致，0.8B 成功率比自造的 <function name=""> 高。
+        sb.append("\n【可用工具】需要实时信息、查记忆、读写项目文件时，必须先调用下面的工具，格式严格按下面来：\n")
+            .append("<tool_call>\n<function=工具名>\n<parameter=参数名>\n参数值\n</parameter>\n</function>\n</tool_call>\n")
+            .append("一次只给一个调用，拿到结果后再决定下一步；不需要工具时直接回答，不要写 <tool_call>。\n")
+            .append("例：<tool_call>\n<function=search_web>\n<parameter=q>\n今天成都天气\n</parameter>\n</function>\n</tool_call>\n")
+            .append("例：<tool_call>\n<function=file_read>\n<parameter=path>\n项目说明.md\n</parameter>\n</function>\n</tool_call>\n")
+            .append("文件路径都写相对项目目录的（如 notes/a.md），不要绝对路径和 ..。\n")
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             sb.append("· ").append(o.optString("name")).append("：").append(o.optString("description"))
@@ -691,37 +756,108 @@ object ToolLoop {
     fun parseLocalCalls(text: String): ArrayList<JSONObject> {
         val out = ArrayList<JSONObject>()
         if (text.isBlank()) return out
-        // 1) 标准/变体：<function name="..."> 或 <function=...>
-        val fnRe = Regex("<function\\s*(?:name\\s*=\\s*[\"']?([\\w.-]+)[\"']?|=([\\w.-]+))\\s*>([\\s\\S]*?)</function>")
+        // 1) 标准/变体：<function name="...">、<function=...>、以及 Qwen3.5 实际吐的 <function search_web>
+        val fnRe = Regex("<function\\s*(?:name\\s*=\\s*[\"']?([\\w.-]+)[\"']?|=([\\w.-]+)|([\\w.-]+))\\s*>([\\s\\S]*?)</function>")
         for (m in fnRe.findAll(text)) {
-            val name = (m.groupValues[1].ifBlank { m.groupValues[2] }).trim()
-            if (name.isEmpty()) continue
-            val body = m.groupValues[3]
+            val name = (m.groupValues[1].ifBlank { m.groupValues[2].ifBlank { m.groupValues[3] } }).trim()
+            if (name.isEmpty() || name !in LOCAL_TOOL_NAMES) continue
+            val body = m.groupValues[4]
             out.add(JSONObject().put("name", name).put("args", parseParams(name, body)))
         }
-        // 2) 也认 JSON 形式：{"name":"search_web","arguments":{...}}
+        // 1b) 没有 </function> 收尾的（Qwen3.5-0.8B 实机就吐过 <function search_web>...<param ...>）：
+        // 从开标签吃到文本末尾，别让半截调用漏到界面上。
         if (out.isEmpty()) {
-            val jsonRe = Regex("\\{[^{}]*\"name\"\\s*:\\s*\"(search_web|current_time|recall_memory)\"[^{}]*\\}")
-            for (m in jsonRe.findAll(text)) {
+            val openRe = Regex("<function\\s*(?:name\\s*=\\s*[\"']?([\\w.-]+)[\"']?|=([\\w.-]+)|([\\w.-]+))\\s*>([\\s\\S]*)$")
+            val m = openRe.find(text)
+            if (m != null) {
+                val name = (m.groupValues[1].ifBlank { m.groupValues[2].ifBlank { m.groupValues[3] } }).trim()
+                if (name.isNotEmpty() && name in LOCAL_TOOL_NAMES) out.add(JSONObject().put("name", name).put("args", parseParams(name, m.groupValues[4])))
+            }
+        }
+        // 1c) Qwen 原生工具格式：<tool_call>{"name":"search_web","arguments":{"q":"..."}}</tool_call>
+        // （模型如果自带工具训练，这个格式比 XML function 更常见；两个都认，能力不丢）
+        if (out.isEmpty()) {
+            val tcRe = Regex("<tool_call>\\s*([\\s\\S]*?)\\s*</tool_call>")
+            for (m in tcRe.findAll(text)) {
                 try {
-                    val o = JSONObject(m.value)
-                    val nm = o.optString("name")
+                    val o = JSONObject(m.groupValues[1].trim())
+                    val nm = o.optString("name").trim()
+                    if (nm.isEmpty() || nm !in LOCAL_TOOL_NAMES) continue
                     val a = o.opt("arguments")
                     val argsJson = when (a) {
                         is JSONObject -> a.toString()
-                        is String -> a
+                        is String -> a.ifBlank { "{}" }
                         else -> "{}"
                     }
                     out.add(JSONObject().put("name", nm).put("args", argsJson))
                 } catch (_: Throwable) {}
             }
         }
+        // 2) 也认裸 JSON 形式：{"name":"search_web","arguments":{...}}
+        //    注意 arguments 可能嵌套花括号，所以按括号配对截出完整对象，不能用 [^{}]* 正则。
+        if (out.isEmpty()) {
+            var i = 0
+            while (i < text.length) {
+                val st = text.indexOf('{', i)
+                if (st < 0) break
+                var depth = 0; var inStr = false; var esc = false; var en = -1
+                var j = st
+                while (j < text.length) {
+                    val ch = text[j]
+                    if (inStr) {
+                        if (esc) esc = false else if (ch == '\\') esc = true else if (ch == '"') inStr = false
+                    } else {
+                        if (ch == '"') inStr = true
+                        else if (ch == '{') depth++
+                        else if (ch == '}') { depth--; if (depth == 0) { en = j; break } }
+                    }
+                    j++
+                }
+                if (en < 0) break
+                try {
+                    val o = JSONObject(text.substring(st, en + 1))
+                    val nm = o.optString("name").trim()
+                    if (nm.isNotEmpty() && nm in LOCAL_TOOL_NAMES) {
+                        val a = o.opt("arguments") ?: o.opt("parameters")
+                        // 普通 JSON（如 package.json 的 name）即使撞了工具名，没 arguments 也不认（零参工具除外）
+                        if (a == null && nm != "current_time" && nm != "device_info") {
+                            i = en + 1
+                            continue
+                        }
+                        val argsJson = when (a) {
+                            is JSONObject -> a.toString()
+                            is String -> a.ifBlank { "{}" }
+                            else -> "{}"
+                        }
+                        out.add(JSONObject().put("name", nm).put("args", argsJson))
+                    }
+                } catch (_: Throwable) {}
+                i = en + 1
+            }
+        }
         return out
+    }
+
+    /** 把工具调用标签从展示文本里剥干净（本地小模型格式不标准时不能把原始标签漏给用户）。 */
+    fun stripLocalToolTags(text: String): String {
+        var s = text
+        s = s.replace(Regex("<function\\b[^>]*>[\\s\\S]*?</function>"), "")
+        s = s.replace(Regex("<tool_call>[\\s\\S]*?</tool_call>"), "")
+        // 未闭合的调用：从第一个 <function / <tool_call 起全部砍掉
+        val i = s.indexOf("<function")
+        if (i >= 0) s = s.substring(0, i)
+        val t = s.indexOf("<tool_call>")
+        if (t >= 0) s = s.substring(0, t)
+        val j = s.indexOf("</function>")
+        if (j >= 0) s = s.substring(j + 11)
+        return s.trim()
     }
 
     private fun parseParams(toolName: String, body: String): String {
         val o = JSONObject()
-        val pRe = Regex("<param\\s*(?:name\\s*=\\s*[\"']?([\\w.-]+)[\"']?)?\\s*>([\\s\\S]*?)</param>")
+        // <param name="x"> 与部分模板的 <parameter name="x"> 都认
+        // 兼容 <param name="q">、Qwen3.5 原生 <parameter=q>、以及无参数名的 <param>值</param>。
+        val pRe = Regex("<param(?:eter)?\\s*(?:(?:=\\s*)?(?:name\\s*=\\s*)?[\"']?([\\w.-]+)[\"']?)?\\s*>([\\s\\S]*?)</param(?:eter)?>")
         var idx = 0
         for (m in pRe.findAll(body)) {
             var k = m.groupValues[1].trim()
@@ -787,6 +923,15 @@ object ToolLoop {
                 "search_docs" -> {
                     val arr = Knowledge.search(ctx, a.optString("q"), 5)
                     if (arr.length() == 0) "没检索到相关文档" else arr.toString()
+                }
+                "skill_list" -> Knowledge.skillList(ctx)
+                "skill_read" -> Knowledge.skillRead(ctx, a.optString("name"))
+                "skill_write" -> Knowledge.skillWrite(ctx, a.optString("name"), a.optString("desc"), a.optString("content"))
+                "skill_delete" -> Knowledge.skillDelete(ctx, a.optString("name"))
+                "learn_knowledge" -> Knowledge.learnKnowledge(ctx, a.optString("title"), a.optString("content"))
+                "recall_knowledge" -> {
+                    val r = Knowledge.recallKnowledge(ctx, a.optString("q"), 2000)
+                    if (r.isBlank()) "（没有学到相关知识）" else r
                 }
                 "device_info" -> android.os.Build.MODEL + " / Android " + android.os.Build.VERSION.RELEASE +
                     " / 剩余 " + (android.os.StatFs(ctx.filesDir.absolutePath).availableBytes / 1024 / 1024) + "MB"

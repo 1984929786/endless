@@ -63,15 +63,22 @@ object SessionParser {
         // 而短消息又可能只剩 40 条就丢掉早期内容。按字符算才是真正的预算。
         val budget = if (limit > 0) limit * 600 else 0   // 兼容旧调用：limit 条数 * 平均 600 字
         if (budget > 0) {
-            val trimmed = JSONArray()
+            // 2026-12-21 根因修复（s66c 实机：hist 永远只有 1 条、每轮只记得第一句「你好」）：
+            // org.json 的 JSONArray.put(int, Object) 是「设置第 index 位」，**不是插入**。
+            // 以前 trimmed.put(0, o) 每一步都覆盖第 0 位 → 循环跑完只剩 out[0] 一条（最早那句）。
+            // 所以不是 parentId 分叉、不是模型弱，就是这一行把历史砍成了 1 条。
+            // 改成真正的头部插入（ArrayList.add(0,..)），再装回 JSONArray。
+            val kept = ArrayList<JSONObject>()
             var used = 0
             for (i in out.length() - 1 downTo 0) {
                 val o = out.getJSONObject(i)
                 val len = o.optString("content").length
-                if (used + len > budget && trimmed.length() > 0) break
+                if (used + len > budget && kept.isNotEmpty()) break
                 used += len
-                trimmed.put(0, o)
+                kept.add(0, o)
             }
+            val trimmed = JSONArray()
+            for (o in kept) trimmed.put(o)
             return trimmed
         }
         return out

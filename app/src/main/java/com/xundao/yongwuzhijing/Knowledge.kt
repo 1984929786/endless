@@ -179,7 +179,7 @@ object Knowledge {
      * 时间仍是实时注入（SimpleDateFormat 每次调用重新取 Date），
      * 但不再让模型「只能报这个」——它也可以用自己的 current_time 工具。
      */
-    fun localSysPrompt(ctx: Context, tools: org.json.JSONArray?): String = buildString {
+    fun localSysPrompt(ctx: Context, tools: org.json.JSONArray?, query: String = ""): String = buildString {
         append("你是「无极」，跑在道友的安卓手机上的桌面助手。\n")
         append("用简体中文回答：把话说完、说清楚；可以分点、可以列清单、可以展开，需要多长就写多长。\n")
         // 2026-12-18：去掉「一次只说一两句 / 不超过 50 字 / 不要列清单」的硬限制（道友明确要求）。
@@ -187,20 +187,32 @@ object Knowledge {
         append("直接给答案，不要写思考过程，不要输出 <think> 标签。\n")
         append("不知道就说不知道，不要编造。\n")
         append("不要说「我做不到」「我没有能力」—— 直接说怎么做，或者直说这件事你手上没有通道。\n")
+        append("用户纠正你、教你新知识时，用 record_lesson / learn_knowledge 记下来；可重复用的做法用 skill_write 存成技能，下次自动用上。\n")
         // 2026-12-17 s60（实机：「现在的时间是？」→ 编造「北京时间2024年7月15日 17:00」）：
         // 本地模型没有时钟。不给它真时间，它就会瞎编一个。
         val now = java.text.SimpleDateFormat("yyyy年M月d日 HH:mm", java.util.Locale.CHINA).format(java.util.Date())
         append("现在是 ").append(now).append("。问到时间就直接报这个。\n")
         if (tools != null && tools.length() > 0) {
-            // 2026-12-17 s61：有工具 → 告诉它能联网、能查时间
-            append("你能联网、能查实时信息，方式是调工具（下面有清单）。需要实时事实就先调工具，别编。\n")
+            // 2026-12-21：与 API 模型同能力 —— 联网搜索、读记忆、读写项目文件都走工具
+            append("你能联网搜索、查实时信息、读写项目文件、查设备信息，方式是调工具（下面有清单）。需要事实或文件内容就先调工具，别编。\n")
             append("")
             append("")
             // 工具说明由 ToolLoop 渲染（Http.kt），这里只拼。
             append(com.xundao.yongwuzhijing.ToolLoop.localSpecText())
         } else {
             // 无工具（如语音链/导出纯对话）：老实说没通道。
-            append("你这次没有工具，不能联网、不能查实时信息、不能操作手机。\n")
+            append("你这次没有工具，不能联网、不能查实时信息、不能操作文件。\n")
+        }
+        // 2026-12-21：记忆 + 技能库。记忆直接注入一段（小模型不用每轮去查）；
+        // 技能是「遇到某类任务怎么干」的可读写经验，可用 skill_read 看步骤、skill_write 自造新技能。
+        val sk = skillsSummary(ctx, 450)
+        if (sk.isNotBlank()) {
+            append("\n【已有技能】遇到对应任务先看步骤（skill_read），也可以自己用 skill_write 创建新技能：\n")
+                .append(sk).append("\n")
+        }
+        val mem = memoryContext(ctx, query, 700)
+        if (mem.isNotBlank()) {
+            append("\n").append(mem).append("\n")
         }
     }
 
@@ -252,6 +264,10 @@ object Knowledge {
             append("· 上面是你的记忆：用户说过的偏好、你踩过的坑。**按它说话**，别装不记得，")
             append("也别把没写进去的事当成记得。\n")
         }
+        val sk = skillsSummary(ctx, 450)
+        if (sk.isNotBlank()) {
+            append("\n【已有技能（skill_read 看步骤，skill_write 可新建）】\n").append(sk).append("\n")
+        }
 
         append("【事实纪律】\n")
         append("· 不确定就明说「我不确定」，绝不编造。\n")
@@ -270,7 +286,8 @@ object Knowledge {
         append("· `LESSONS.md` —— 你踩过的坑、学到的方法。*开新一轮时先看它。*\n")
         append("· `MEMORY.md` —— 长期稳定的偏好与事实。\n")
         append("· `memory/YYYY-MM-DD.md` —— 当天流水。\n")
-        append("**踢到障碍就写下来**，用 write/edit 把「症状 → 根因 → 下次怎么做」追加进 LESSONS.md。\n")
+        append("**踢到障碍就写下来**，用 record_lesson / write 把「症状 → 根因 → 下次怎么做」追加进 LESSONS.md。\n")
+        append("学到的新知识用 learn_knowledge 存进 LEARNED.md；可复用流程用 skill_write 存成技能。\n")
         append("不改文件 = 下次还是同一个坑。写下来了，下次开头就避开了 —— 这就是你的进化。\n")
         append("用户明确纠正你时，**必须**记一条到 LESSONS.md，不要只记在脑子里。\n")
         append("要做到「能查就不猜」：进程活没活用 exec 看，文件在不在用 read 看，\n")
@@ -458,7 +475,7 @@ object Knowledge {
             val t = try { long.readText() } catch (e: Throwable) { "" }
             if (t.isNotBlank()) {
                 sb.append("【长期记忆（MEMORY.md，真实用户偏好与事实）】\n")
-                sb.append(t.take(2500)).append("\n")
+                sb.append(t.take((maxChars * 45 / 100).coerceAtLeast(200))).append("\n")
             }
         }
         val lessons = memoryFile(ctx, "LESSONS.md")
@@ -471,11 +488,78 @@ object Knowledge {
             }
             if (picked.isNotEmpty()) {
                 sb.append("\n【经验教训（踩过的坑，别重犯）】\n")
-                for (b in picked) sb.append("· ").append(b.trim().replace("\n", " · ")).append("\n")
+                val cap = maxChars * 72 / 100
+                for (b in picked) {
+                    if (sb.length > cap) break
+                    sb.append("· ").append(b.trim().replace("\n", " · ")).append("\n")
+                }
+            }
+        }
+        // 2026-12-21：学过的知识（LEARNED.md）按当前问题检索后一起注入
+        if (q.isNotBlank()) {
+            val learned = recallKnowledge(ctx, q, (maxChars * 25 / 100).coerceAtLeast(120))
+            if (learned.isNotBlank()) {
+                sb.append("\n【学过的知识（LEARNED.md）】\n").append(learned).append("\n")
             }
         }
         if (sb.isEmpty()) return ""
         return if (sb.length > maxChars) sb.substring(0, maxChars) else sb.toString()
+    }
+
+    // ===== 学习/进化：用户教的知识写进 LEARNED.md，按关键词检索 =====
+    private fun learnedFile(ctx: Context) = memoryFile(ctx, "LEARNED.md")
+
+    fun learnKnowledge(ctx: Context, title: String, content: String): String {
+        val body = content.trim()
+        if (body.isEmpty()) return "内容为空"
+        val t = title.trim().ifBlank { body.lineSequence().firstOrNull()?.trim()?.take(20) ?: "未命名" }
+        return try {
+            val d = mdDir(ctx); d.mkdirs()
+            val f = learnedFile(ctx)
+            val old = if (f.exists()) f.readText() else "# LEARNED\n\n"
+            val marker = "\n## " + t + "\n"
+            val pos = old.indexOf(marker)
+            val out = if (pos >= 0) {
+                val next = old.indexOf("\n## ", pos + marker.length)
+                val tail = if (next >= 0) old.substring(next) else "\n"
+                old.substring(0, pos) + marker + body + "\n" + tail
+            } else old.trimEnd() + marker + body + "\n"
+            f.writeText(out)
+            "已学会：「" + t + "」（" + body.length + " 字）"
+        } catch (t2: Throwable) { "保存失败：" + (t2.message ?: t2.javaClass.simpleName) }
+    }
+
+    fun recallKnowledge(ctx: Context, q: String, maxChars: Int = 1500): String {
+        val f = learnedFile(ctx)
+        if (!f.exists()) return ""
+        val raw = try { f.readText() } catch (_: Throwable) { "" }
+        if (raw.isBlank()) return ""
+        val sections = raw.split("\n## ").drop(1)
+        if (sections.isEmpty()) return ""
+        val kws = keywordsOf(q)
+        val picked = if (kws.isEmpty()) sections.takeLast(2)
+            else sections.filter { b -> kws.any { b.contains(it, ignoreCase = true) } }.take(3)
+        if (picked.isEmpty()) return ""
+        val sb = StringBuilder()
+        for (b in picked) {
+            sb.append("## ").append(b.trim()).append("\n")
+            if (sb.length > maxChars) break
+        }
+        return sb.toString().take(maxChars)
+    }
+
+    /** 判断用户这句话是不是在纠正/教我（用于自动记教训 → 下次进化） */
+    fun isCorrection(text: String): Boolean {
+        val t = text.trim()
+        if (t.isEmpty()) return false
+        val cues = listOf("不对", "错了", "搞错", "理解错", "不是这样", "不是这个", "记错了", "应该是", "你重来", "你漏了", "不准确", "以后要", "以后别", "下次别", "别再")
+        return cues.any { t.contains(it) }
+    }
+
+    fun recordCorrection(ctx: Context, userText: String, prevAssistant: String): Boolean {
+        val q = userText.trim().replace(Regex("\\s+"), " ").take(140)
+        val a = prevAssistant.trim().replace(Regex("\\s+"), " ").take(180)
+        return addLesson(ctx, "用户纠正：" + q + "\n上一轮回答：" + a + "\n下次：按用户纠正的来，别再犯同一个错。")
     }
 
     /** 记住一条长期事实（写 MEMORY.md 末尾），返回是否成功 */
@@ -487,6 +571,86 @@ object Knowledge {
         if (body.contains(text.trim().take(24))) true
         else { f.writeText(body + line); true }
     } catch (t: Throwable) { false }
+
+    // ================= 技能库（2026-12-21） =================
+    // 技能 = 「遇到某类任务怎么干」的可读写步骤。存在 filesDir/workspace/skills/<名>.md。
+    // 模型可用 skill_list / skill_read / skill_write / skill_delete 自己沉淀、扩展和创造。
+
+    fun skillsDir(ctx: Context): File = File(File(ctx.filesDir, "workspace"), "skills")
+
+    private fun seedSkills(ctx: Context) {
+        try {
+            val d = skillsDir(ctx); d.mkdirs()
+            val existing = d.listFiles()?.count { it.isFile && it.name.endsWith(".md") } ?: 0
+            if (existing > 0) return
+            val seeds = listOf(
+                Triple("查资料总结", "搜到事实再回答，附来源", "1. 用 search_web 搜 1-2 次。\n2. 总结要点，注明来源链接。\n3. 没搜到就直说没查到，不要编。"),
+                Triple("安全改文件", "先读原文，再精确替换，最后自检", "1. file_read 读原文。\n2. file_patch 精确替换（或 file_write 整篇写）。\n3. code_check 校验语法。\n4. 告诉用户改了哪个文件、改了什么。"),
+                Triple("记住偏好", "用户说偏好时写入长期记忆", "1. 用户表达稳定偏好/事实时，调用 remember_fact。\n2. 回复「已记住」。"),
+                Triple("写小工具", "按需求写脚本/页面并自检", "1. 先说清方案。\n2. file_write 写到项目目录。\n3. code_check 校验。\n4. 给出文件路径和用法。")
+            )
+            for ((name, desc, body) in seeds) {
+                File(d, name + ".md").writeText("# " + name + "\n> " + desc + "\n\n" + body + "\n")
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private fun skillFile(ctx: Context, name: String): File? {
+        val raw = name.trim()
+        if (raw.isEmpty()) return null
+        val safe = raw.replace(Regex("[^\\w\\u4e00-\\u9fff.-]"), "_").trim('.', '_')
+        if (safe.isEmpty() || safe.length > 40) return null
+        return File(skillsDir(ctx), safe + ".md")
+    }
+
+    fun skillsSummary(ctx: Context, maxChars: Int = 500): String {
+        seedSkills(ctx)
+        val fs = try { skillsDir(ctx).listFiles()?.filter { it.isFile && it.name.endsWith(".md") }?.sortedBy { it.name } } catch (_: Throwable) { null } ?: return ""
+        if (fs.isEmpty()) return ""
+        val sb = StringBuilder()
+        for (f in fs) {
+            val t = try { f.readText() } catch (_: Throwable) { "" }
+            val desc = t.lineSequence().map { it.trim() }.firstOrNull { it.startsWith(">") }?.removePrefix(">")?.trim()
+                ?: t.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.startsWith("#") }?.take(40) ?: ""
+            sb.append("· ").append(f.name.removeSuffix(".md"))
+            if (desc.isNotBlank()) sb.append("：").append(desc)
+            sb.append("\n")
+            if (sb.length > maxChars) break
+        }
+        return sb.toString().trim()
+    }
+
+    fun skillList(ctx: Context): String {
+        val s = skillsSummary(ctx, 4000)
+        return if (s.isBlank()) "（还没有技能，可用 skill_write 创建）" else s
+    }
+
+    fun skillRead(ctx: Context, name: String): String {
+        seedSkills(ctx)
+        val f = skillFile(ctx, name) ?: return "技能名不合法"
+        if (!f.exists()) return "没有这个技能：" + name + "（可用 skill_list 看已有技能）"
+        return try { f.readText().take(6000) } catch (t: Throwable) { "读取失败：" + (t.message ?: "") }
+    }
+
+    fun skillWrite(ctx: Context, name: String, desc: String, content: String): String {
+        val f = skillFile(ctx, name) ?: return "技能名不合法"
+        if (content.trim().isEmpty()) return "技能内容为空"
+        return try {
+            f.parentFile?.mkdirs()
+            val body = "# " + name.trim() + "\n" + (if (desc.isBlank()) "" else "> " + desc.trim().replace("\n", " ") + "\n") + "\n" + content.trim() + "\n"
+            f.writeText(body)
+            "已保存技能「" + name.trim() + "」（" + f.length() + " B）"
+        } catch (t: Throwable) { "保存失败：" + (t.message ?: t.javaClass.simpleName) }
+    }
+
+    fun skillDelete(ctx: Context, name: String): String {
+        val f = skillFile(ctx, name) ?: return "技能名不合法"
+        if (!f.exists()) return "没有这个技能：" + name
+        return try {
+            val ok = f.renameTo(File(f.parentFile, f.name + ".deleted-" + System.currentTimeMillis()))
+            if (ok) "已删除技能「" + name.trim() + "」" else "删除失败"
+        } catch (t: Throwable) { "删除失败：" + (t.message ?: "") }
+    }
 
     fun vecInfo(): JSONObject = JSONObject()
         .put("engine", "关键词 BM25-lite")

@@ -231,9 +231,10 @@ void Llm::setChatTemplate() {
     // assistant 加 "<think>\n"，模型于是先输出一大段思考。豆包语音场景不需要思考，
     // 在模板上下文里显式关掉：模板里有 `enable_thinking is defined and enable_thinking is false` 分支，
     // 会把 "<think>\n\n</think>\n\n" 预置后直接出正文。
-    if (!context.contains("enable_thinking")) {
-        context["enable_thinking"] = ujson::json(false);
-    }
+    // 2026-12-21 修：Qwen3.5 模型自带 jinja.context.enable_thinking=true，
+    // 以前只在「没写」时才关 → 根本没关掉，生成提示词带了 <think>，1024 输出被思考吃掉、
+    // 用户还要靠 cleanText 截。手机对话场景统一强制关闭思考，直接出正文。
+    context["enable_thinking"] = ujson::json(false);
 
     if (jinja.contains("chat_template")) {
         mTokenizer->set_chat_template(jinja["chat_template"].get<std::string>(), jinja.value("eos", ""),
