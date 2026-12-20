@@ -102,6 +102,21 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- 2026-12-21 S89：手机控制（无障碍）。看屏幕树 / 点按 / 滑动 / 输入 / 系统键。
+             必须用户在系统「无障碍」里手动开启，App 自己无法偷偷打开。 -->
+        <service
+            android:name=".HandService"
+            android:exported="false"
+            android:label="永无止境"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_hand" />
+        </service>
+
         <!-- 2026-12-05：开机自启。权限早就申请了，但一直没有接收器用它 →
              手机重启后网关永远不起来。这是「重启就掉」的根因之一。 -->
         <receiver

@@ -991,6 +991,14 @@
         var r = C.call('ui', 'requestBattery', {});
         C.toast(r.ok ? '已打开电池优化设置' : ('失败：' + (r.err || '')));
       });
+      // 2026-12-21 S89：手机控制（无障碍）。
+      // 开着就报一句；没开就直接跳到系统无障碍页，让道友亲手打开（App 不能自己开）。
+      B('#btnHand', function () {
+        var r = C.call('ui', 'handState', {});
+        if (r && r.ok && r.enabled) { C.toast('手机控制已开启（能看屏幕、能点、能输入）', 3000); return; }
+        var g = C.call('ui', 'openAccessibility', {});
+        C.toast(g && g.ok ? '在「已下载的服务」里打开「永无止境」' : ('失败：' + ((g && g.err) || '未知')), 4000);
+      });
       B('#btnExportLog', function () {
         var r = C.call('diag', 'exportLog', {});
         C.toast(r.ok ? ('已导出：' + r.path) : ('导出失败：' + (r.err || '')), 4000);

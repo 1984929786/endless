@@ -3,4 +3,5 @@
     <string name="app_name">永无止境</string>
     <string name="wallpaper_name">永无止境 · 太极</string>
     <string name="wallpaper_desc">随网关心跳呼吸的太极</string>
+    <string name="hand_desc">让永无止境看见当前屏幕、点按、滑动、输入文字（仅在你开启后生效）</string>
 </resources>

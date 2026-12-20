@@ -669,6 +669,21 @@ object ToolLoop {
             JSONObject().put("cmd", JSONObject().put("type", "string").put("description", "要执行的命令"))
                 .put("why", JSONObject().put("type", "string").put("description", "为什么需要这条命令")),
             JSONArray().put("cmd").put("why"))
+        // 2026-12-21 S89：手机控制（无障碍）。要操作手机上其它 App 时用这几条。
+        add("phone_tree", "看手机当前屏幕：返回无障碍树（序号、文字、类名、中心坐标 x,y、可点/可输入）。操作其它 App 前必须先调它。", JSONObject(), JSONArray())
+        add("phone_tap", "点屏幕上一个点（像素坐标，来自 phone_tree 里“中心=x,y”）。",
+            JSONObject().put("x", JSONObject().put("type", "number").put("description", "屏幕像素 x"))
+                .put("y", JSONObject().put("type", "number").put("description", "屏幕像素 y")),
+            JSONArray().put("x").put("y"))
+        add("phone_swipe", "在屏幕上滑动（像素坐标）。",
+            JSONObject().put("x1", JSONObject().put("type", "number")).put("y1", JSONObject().put("type", "number"))
+                .put("x2", JSONObject().put("type", "number")).put("y2", JSONObject().put("type", "number")),
+            JSONArray().put("x1").put("y1").put("x2").put("y2"))
+        add("phone_type", "往当前焦点输入框里写文字（先 phone_tap 输入框）。",
+            JSONObject().put("text", JSONObject().put("type", "string").put("description", "要写入的文字")),
+            JSONArray().put("text"))
+        add("phone_key", "按系统键：back（返回）/ home（桌面）/ recents（多任务）/ notifications（通知栏）。",
+            JSONObject().put("name", pArg), JSONArray().put("name"))
         return arr
     }
 
@@ -707,6 +722,11 @@ object ToolLoop {
         add("file_delete", "删除项目里的文件（软删）", JSONObject().put("path", "相对路径"))
         add("code_check", "对 JS/JSON 文件做语法自检", JSONObject().put("path", "相对路径"))
         add("run_shell", "申请执行 shell 命令（等用户在界面点同意后才会跑）", JSONObject().put("cmd", "要执行的命令").put("why", "为什么需要"))
+        add("phone_tree", "看手机当前屏幕的无障碍树（文字+中心坐标）", JSONObject())
+        add("phone_tap", "点屏幕某个坐标（来自 phone_tree 的中心）", JSONObject().put("x", "像素x").put("y", "像素y"))
+        add("phone_swipe", "滑动屏幕", JSONObject().put("x1", "起点x").put("y1", "起点y").put("x2", "终点x").put("y2", "终点y"))
+        add("phone_type", "往当前输入框写文字（先 tap 输入框）", JSONObject().put("text", "文字"))
+        add("phone_key", "系统键 back/home/recents/notifications", JSONObject().put("name", "键名"))
         return arr
     }
 
@@ -941,6 +961,11 @@ object ToolLoop {
                 "file_patch" -> ProjectKit.patch(projRoot, a.optString("path"), a.optString("find"), a.optString("replace"))
                 "file_delete" -> ProjectKit.delete(projRoot, a.optString("path"))
                 "code_check" -> ProjectKit.check(ctx, projRoot, a.optString("path"))
+                "phone_tree" -> HandKit.tree(ctx)
+                "phone_tap" -> HandKit.tap(ctx, a.optDouble("x", -1.0), a.optDouble("y", -1.0))
+                "phone_swipe" -> HandKit.swipe(ctx, a.optDouble("x1", -1.0), a.optDouble("y1", -1.0), a.optDouble("x2", -1.0), a.optDouble("y2", -1.0))
+                "phone_type" -> HandKit.type(ctx, a.optString("text"))
+                "phone_key" -> HandKit.key(ctx, a.optString("name"))
                 "run_shell" -> {
                     val r = ShellKit.request(ctx, a.optString("cmd"), a.optString("why"), "")
                     "已提交待批（编号 " + r.optString("id") + "）。用户同意后才会执行，请不要假设它已经跑过。"
