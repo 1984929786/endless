@@ -76,9 +76,10 @@ chk('sysPrompt 禁止「我没有这个能力」', sbody.indexOf('我没有这�
 chk('sysPrompt 身份是无极', sbody.indexOf('无极') > 0);
 
 // 两条策略都必须注入 system（2026-12-02 的根因就是 gateway_stream 没注入）
-chk('NativeBridge 里 sysSuffix 赋值出现 >= 2 次（两条策略都注入）',
-  (nb.match(/DirectClient\.sysSuffix\s*=/g) || []).length >= 2,
-  (nb.match(/DirectClient\.sysSuffix\s*=/g) || []).length);
+// 2026-12-21 s65：从进程级 DirectClient.sysSuffix 改为每个句柄的 h.sysPrompt（防并发串台）。
+chk('NativeBridge 里 sysPrompt 赋值出现 >= 2 次（两条策略都注入）',
+  (nb.match(/h\.sysPrompt\s*=/g) || []).length >= 2,
+  (nb.match(/h\.sysPrompt\s*=/g) || []).length);
 chk('sysPrompt 在两处都调用', (nb.match(/Knowledge\.sysPrompt\(/g) || []).length >= 2,
   (nb.match(/Knowledge\.sysPrompt\(/g) || []).length);
 

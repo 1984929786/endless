@@ -49,7 +49,9 @@ if (capIdx >= 0) {
 
 // ---- B. 看门狗只在未收尾时触发 ----
 ok('kick() 开头有 done/cancelled 短路', /fun kick[\s\S]{0,200}if\s*\(\s*done\s*\|\|\s*cancelled\s*\)\s*return/.test(httpCode));
-ok('markDone() 真的取消了看门狗', /fun markDone\(\)\s*\{[\s\S]{0,200}watchdog\?\.cancel\(\)/.test(httpCode));
+// 2026-12-21 s65：看门狗从 Timer 改成共享 ScheduledExecutor（cancelWatchdog()）。
+// 两条路径都算取消了看门狗。
+ok('markDone() 真的取消了看门狗', /fun markDone\(\)\s*\{[\s\S]{0,200}(watchdog\?\.cancel\(\)|cancelWatchdog\(\))/.test(httpCode));
 
 // ---- C. 打字机不能把流式拖慢 ----
 const chat = strip(fs.readFileSync(path.join(__dirname, '..', 'app', 'src', 'main', 'assets', 'ui', 'modules', 'chat.js'), 'utf8'));
