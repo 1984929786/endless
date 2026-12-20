@@ -558,7 +558,9 @@
     items.forEach(function (it, i) {
       var pct = it.bytes > 0 ? Math.min(100, Math.round((it.downloaded || 0) * 100 / it.bytes)) : 0;
       var state = it.installed ? '<span style="color:#5f5">已下载</span>'
-        : (it.downloaded > 0 ? ('下载中 ' + pct + '%') : ('下载 ' + fmtMB(it.bytes)));
+        : (it.downloaded > 0
+          ? (it.downloading ? ('下载中 ' + pct + '%') : ('继续下载 ' + pct + '%'))
+          : ('下载 ' + fmtMB(it.bytes)));
       html += '<div class="mnnitem" data-i="' + i + '" style="padding:10px 6px;border-bottom:1px solid rgba(255,255,255,.08);cursor:pointer">' +
         '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">' +
         '<div style="min-width:0"><b>' + C.esc(it.name) + '</b>' +
@@ -594,7 +596,7 @@
       });
     });
     // 有下载中的就继续轮询
-    var busy = items.some(function (it) { return !it.installed && it.downloaded > 0; });
+    var busy = items.some(function (it) { return !it.installed && it.downloading; });
     if (busy && !mnnTimer) mnnTimer = setInterval(renderMnn, 3000);
     if (!busy && mnnTimer) { clearInterval(mnnTimer); mnnTimer = null; }
   }

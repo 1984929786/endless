@@ -287,7 +287,8 @@ class NativeBridge(private val context: Context) {
                     .put("note", e.note)
                     .put("bytes", e.bytes)
                     .put("installed", com.xundao.direct.LocalModelStore.isReady(c, e.id))
-                    .put("downloaded", com.xundao.direct.LocalModelStore.installedBytes(c, e.id)))
+                    .put("downloaded", com.xundao.direct.LocalModelStore.installedBytes(c, e.id))
+                    .put("downloading", com.xundao.direct.LocalModelStore.isDownloading(e.id)))
             }
             ok(JSONObject().put("items", arr))
         }
@@ -296,6 +297,8 @@ class NativeBridge(private val context: Context) {
             if (id.isBlank()) err("缺少模型 id") else {
                 if (com.xundao.direct.LocalModelStore.isReady(c, id)) {
                     ok(JSONObject().put("ready", true).put("msg", "已下载"))
+                } else if (com.xundao.direct.LocalModelStore.isDownloading(id)) {
+                    ok(JSONObject().put("started", true).put("msg", "已在下载中"))
                 } else {
                     // 同步下载会卡住 WebView 调用；丢后台线程，前端轮询 localList 看进度
                     Thread({

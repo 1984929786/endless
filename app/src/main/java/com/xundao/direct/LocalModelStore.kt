@@ -148,7 +148,17 @@ object LocalModelStore {
             if (ef.isNotBlank() && !File(d, ef).exists()) return false
         } catch (_: Throwable) {}
         // 权重文件必须是有内容的（0 字节 / 下载中断会留下空文件）
-        return File(d, "llm.mnn.weight").length() > 1_000_000L
+        val wLen = File(d, "llm.mnn.weight").length()
+        if (wLen <= 1_000_000L) return false
+        // 2026-12-21 s65e：原来只查 >1MB —— 下到 31MB/311MB 的残包也当「已下载」，
+        // 道友点它当模型用，模型吐出一个「—」（输入 376 词 / 输出 5 词）。
+        // 拿目录总大小跟目录估算值对一下：不到一半就肯定没下完。
+        val e = CATALOG.firstOrNull { it.id == id }
+        if (e != null && e.bytes > 0) {
+            val tot = d.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
+            if (tot < e.bytes / 2) return false
+        }
+        return true
     }
 
     fun installedBytes(ctx: Context, id: String): Long {
@@ -166,14 +176,14 @@ object LocalModelStore {
     private const val MS_HOST = "modelscope.cn"
 
     /** 断点续传下载单个文件。返回 true 表示完整。 */
-    private fun fetchFile(ctx: Context, id: String, name: String, onBytes: (Long) -> Unit): Boolean {
+    private fun fetchFile(ctx: Context, id: String, name: String, expect: Long = 0L, onBytes: (Long) -> Unit): Boolean {
         val dest = File(dir(ctx, id), name)
         dest.parentFile?.mkdirs()
         var have = if (dest.exists()) dest.length() else 0L
         // ModelScope 文件接口：/api/v1/models/{repo}/repo?Revision=master&FilePath={name}
         val urlStr = "https://$MS_HOST/api/v1/models/MNN/$id/repo?Revision=master&FilePath=$name"
         var attempt = 0
-        while (attempt < 4) {
+        while (attempt < 6) {
             attempt++
             val conn = URL(urlStr).openConnection() as HttpURLConnection
             try {
@@ -186,7 +196,10 @@ object LocalModelStore {
                 val append = code == 206
                 if (code != 200 && code != 206) {
                     Log.w(TAG, "HTTP $code for $name (have=$have)")
-                    if (code in 400..499) return false
+                    try { com.xundao.yongwuzhijing.Diag.step(ctx, "本地模型下载 HTTP $code $name 第${attempt}次") } catch (_: Throwable) {}
+                    // 408/429 是限流/超时，值得重试；其它 4xx 直接放弃
+                    if (code in 400..499 && code != 408 && code != 429) return false
+                    Thread.sleep(800L * attempt)
                     continue
                 }
                 val total = conn.contentLengthLong.let { if (append) it + have else it }
@@ -204,15 +217,22 @@ object LocalModelStore {
                     }
                 }
                 val now = dest.length()
-                if (total > 0 && now < total) {
-                    Log.w(TAG, "$name 不完整 $now/$total，重试")
+                // 2026-12-21 s65e：服务端 chunked 没有 content-length 时 total=-1 → 以前直接 return true，
+                // 下到一半的权重文件也被当完整。现在拿仓库清单里的 expect 字节数兜底比对。
+                val want = if (total > 0) total else expect
+                if (want > 0 && now < want) {
+                    Log.w(TAG, "$name 不完整 $now/$want，重试")
+                    try { com.xundao.yongwuzhijing.Diag.step(ctx, "本地模型下载不完整 $name $now/$want") } catch (_: Throwable) {}
                     have = now
+                    Thread.sleep(500L * attempt)
                     continue
                 }
                 return true
             } catch (t: Throwable) {
                 Log.w(TAG, "下载 $name 出错: ${t.message}")
+                try { com.xundao.yongwuzhijing.Diag.step(ctx, "本地模型下载出错 $name: ${t.message}") } catch (_: Throwable) {}
                 have = if (dest.exists()) dest.length() else 0L
+                try { Thread.sleep(600L * attempt) } catch (_: Throwable) {}
             } finally {
                 try { conn.disconnect() } catch (_: Throwable) {}
             }
@@ -220,11 +240,20 @@ object LocalModelStore {
         return false
     }
 
+    /** 2026-12-21 s65e：正在下载的模型 id（null 表示没在下载），给 UI 区分「下载中」和「失败未下完」。 */
+    @Volatile private var dlId: String? = null
+    fun isDownloading(id: String): Boolean = dlId == id
+
     /**
      * 下载整模型。阻塞调用（调用方放线程池）。
      * @param onProgress (已下载字节, 总字节, 当前文件)
      */
     fun download(ctx: Context, id: String, entry: Entry?, onProgress: (Long, Long, String) -> Unit): Boolean {
+        dlId = id
+        try { return downloadInner(ctx, id, entry, onProgress) } finally { if (dlId == id) dlId = null }
+    }
+
+    private fun downloadInner(ctx: Context, id: String, entry: Entry?, onProgress: (Long, Long, String) -> Unit): Boolean {
         val e = entry ?: CATALOG.firstOrNull { it.id == id } ?: return false
         dir(ctx, id).mkdirs()
         // 2026-12-13 s43：先问仓库真实文件清单。CATALOG 里那 6 个名字是猜的，
@@ -248,7 +277,7 @@ object LocalModelStore {
                 continue
             }
             if (local.exists() && expect > 0 && local.length() > expect) local.delete()
-            val ok = fetchFile(ctx, id, name) { _ -> onProgress(installedBytes(ctx, id), total, name) }
+            val ok = fetchFile(ctx, id, name, expect) { _ -> onProgress(installedBytes(ctx, id), total, name) }
             if (!ok) {
                 Log.w(TAG, "下载失败: $id/$name")
                 return false
