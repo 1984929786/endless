@@ -88,6 +88,13 @@ Llm* Llm::createLLM(std::shared_ptr<LlmResources> resources) {
 #if MNN_BUILD_LLM_OMNI
         return new Omni(config);
 #else
+        // 2026-12-21 s66b：本构建只编文本引擎。Qwen3.5 这类 is_visual=true 的模型
+        // 走文本路径就能用（Llm::load 已给 deepstack/mrope 留了占位）。
+        // 音频/对讲模型仍拒绝。
+        if (config->is_visual() && !config->is_audio() && !config->has_talker()) {
+            MNN_PRINT("[xundao] OMNI 未编，is_visual 模型按纯文本 Llm 加载\n");
+            return new Llm(config);
+        }
         MNN_ERROR("Multimodal model requires MNN_BUILD_LLM_OMNI=ON.\n");
         return nullptr;
 #endif
@@ -180,7 +187,13 @@ Llm* Llm::createLLM(const std::string& config_path) {
 #if MNN_BUILD_LLM_OMNI
         llm = new Omni(config);
 #else
-        MNN_ERROR("Multimodal model requires MNN_BUILD_LLM_OMNI=ON.\n");
+        // 2026-12-21 s66b：同上 —— 纯文本引擎也能加载 is_visual 的模型
+        if (config->is_visual() && !config->is_audio() && !config->has_talker()) {
+            MNN_PRINT("[xundao] OMNI 未编，is_visual 模型按纯文本 Llm 加载\n");
+            llm = new Llm(config);
+        } else {
+            MNN_ERROR("Multimodal model requires MNN_BUILD_LLM_OMNI=ON.\n");
+        }
 #endif
     } else {
         llm = new Llm(config);
