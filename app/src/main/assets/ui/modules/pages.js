@@ -544,8 +544,10 @@
   function renderMnn() {
     var box = C.$('#mnnList');
     // 2026-12-21 s65：离开页后定时器不停，仍在每 3 秒同步调一次 brain.localList。
-    var viewHome = C.$('#viewBrain');
-    if (viewHome && viewHome.hidden) {
+    // 注意：内置模型列表在 viewEdit 的 #mnnSec 里（不是 viewBrain）。
+    // 用 #mnnSec 的 hidden 判断，只有它真显示时才拉数据，否则列表会永远停在「加载中…」。
+    var sec = C.$('#mnnSec');
+    if (sec && sec.hidden) {
       if (mnnTimer) { clearInterval(mnnTimer); mnnTimer = null; }
       return;
     }
