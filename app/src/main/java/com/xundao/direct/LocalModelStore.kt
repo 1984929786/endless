@@ -152,11 +152,28 @@ object LocalModelStore {
         if (wLen <= 1_000_000L) return false
         // 2026-12-21 s65e：原来只查 >1MB —— 下到 31MB/311MB 的残包也当「已下载」，
         // 道友点它当模型用，模型吐出一个「—」（输入 376 词 / 输出 5 词）。
-        // 拿目录总大小跟目录估算值对一下：不到一半就肯定没下完。
+        // 先看 .manifest.json（下载时按仓库清单写的每个文件字节数）— 有就逐文件精确核对。
+        val mf = File(d, ".manifest.json")
+        if (mf.exists()) {
+            try {
+                val files = JSONObject(mf.readText()).optJSONObject("files")
+                if (files != null && files.length() > 0) {
+                    val ks = files.keys()
+                    while (ks.hasNext()) {
+                        val k = ks.next()
+                        val sz = files.optLong(k, 0L)
+                        val f = File(d, k)
+                        if (sz > 0 && (!f.exists() || f.length() != sz)) return false
+                    }
+                    return true
+                }
+            } catch (_: Throwable) {}
+        }
+        // 没清单（旧安装）只能用总量兜底：不到目录估算值的 90% 就不算下完。
         val e = CATALOG.firstOrNull { it.id == id }
         if (e != null && e.bytes > 0) {
             val tot = d.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
-            if (tot < e.bytes / 2) return false
+            if (tot < e.bytes * 9 / 10) return false
         }
         return true
     }
@@ -264,6 +281,15 @@ object LocalModelStore {
                 // 子目录会带路径，落盘时同样带路径（fetchFile 已 mkdirs 父目录）
         } else e.files
         val total = if (remote != null) remote.sumOf { it.second } else e.bytes
+        // 2026-12-21 s65e：写一份清单（每个文件应有多少字节），isReady 以后按它精确核对，
+        // 不再靠「>1MB」「超过一半」这种拍脑袋的阈值。
+        if (remote != null) {
+            try {
+                val m = JSONObject()
+                for ((p, sz) in remote) m.put(p, sz)
+                File(dir(ctx, id), ".manifest.json").writeText(JSONObject().put("files", m).toString())
+            } catch (_: Throwable) {}
+        }
         val list = names.ifEmpty { e.files }
         Log.d(TAG, "下载 $id 文件数 ${list.size} 总量 $total")
         for (name in list) {

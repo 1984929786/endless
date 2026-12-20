@@ -757,6 +757,12 @@ class NativeBridge(private val context: Context) {
                 } catch (_: Throwable) {}
                 if (h.isCancelled()) return
                 val raw = if (looped) trimLoop(out.toString()) else out.toString()
+                // 2026-12-21 s65f：把本轮看到的 prompt 头 / 模型原始出字记进日志页，
+                // 下次再“只会说你好/吐—”，日志里能直接看出是提示问题还是模型问题。
+                try {
+                    if (round == 0) com.xundao.yongwuzhijing.Diag.step(context, "本地提示 " + modelId + "(" + msgs.length() + "条): " + msgs.toString().take(180).replace("\n", " "))
+                    com.xundao.yongwuzhijing.Diag.step(context, "本地出字 " + raw.length + "字: " + raw.take(120).replace("\n", " "))
+                } catch (_: Throwable) {}
                 val calls = try { ToolLoop.parseLocalCalls(raw) } catch (t: Throwable) { ArrayList<JSONObject>() }
                 // 解析出调用：执行 → 把 tool 结果拼回 prompt 再问一轮
                 if (calls.isEmpty() || round >= 2) {
