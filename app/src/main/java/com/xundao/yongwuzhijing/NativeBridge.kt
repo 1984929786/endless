@@ -279,6 +279,14 @@ class NativeBridge(private val context: Context) {
         // ---------------- 本地模型（MNN，内置引擎） ----------------
         // 2026-12-12：不靠外部推理服务，模型文件下到 files/llm/<id>/，用包内 libmnnllmapp.so 推理。
         "localList" -> {
+            // 2026-12-21 s66：只留一个内置模型。旧的目录删掉，active 指向旧模型的改指唯一的新模型。
+            try {
+                com.xundao.direct.LocalModelStore.cleanupLegacy(c)
+                val bs = BrainStore.get(c)
+                if (bs.isLocalActive() && com.xundao.direct.LocalModelStore.CATALOG.none { it.id == bs.activeModel() }) {
+                    bs.applyLocal(com.xundao.direct.LocalModelStore.CATALOG[0].id)
+                }
+            } catch (_: Throwable) {}
             val arr = JSONArray()
             for (e in com.xundao.direct.LocalModelStore.CATALOG) {
                 arr.put(JSONObject()

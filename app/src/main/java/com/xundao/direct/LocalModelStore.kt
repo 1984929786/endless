@@ -30,30 +30,30 @@ object LocalModelStore {
     data class Entry(val id: String, val name: String, val note: String, val bytes: Long, val files: List<String>)
 
     val CATALOG: List<Entry> = listOf(
-        // 2026-12-17 s58：把默认从 Qwen3-0.6B 换成 MiniCPM5-1B。
-        // 理由：OpenBMB 2026-05 的 MiniCPM5-1B 是 1B 级开源 SOTA（官方直接对比 Qwen3.5-0.8B 胜），
-        // 中文、端侧、带桌面宠物用例；MNN 官方已导出（MNN/MiniCPM5-1B-MNN，599MB，llama 架构）。
+        // 2026-12-21 s66（道友定）：内置模型只留一个 —— 最新最强的手机开源模型。
+        // 依据 MNN 官方模型市场 model_market.json（v22）的 recommended 列表头名系列：
+        // Qwen3.5（官方推荐、Think+Vision、0.55GB）。2B 要 1.3GB、内存吃紧不选。
+        // 原先的 MiniCPM5-1B / Qwen3-0.6B / MiniCPM4-0.5B / Gemma3 270M 全部下架。
         Entry(
-            id = "MiniCPM5-1B-MNN", name = "MiniCPM5 1B", note = "1B 级最强，推荐（约 600MB）",
-            bytes = 629_000_000L,
-            files = listOf("llm_config.json", "llm.mnn", "llm.mnn.json", "llm.mnn.weight", "embeddings_int4.bin")
-        ),
-        Entry(
-            id = "Qwen3-0.6B-MNN", name = "Qwen3 0.6B", note = "老版备选，更小（约 400MB）",
-            bytes = 419_000_000L,
-            files = listOf("llm_config.json", "llm.mnn", "llm.mnn.json", "llm.mnn.weight")
-        ),
-        Entry(
-            id = "MiniCPM4-0.5B-MNN", name = "MiniCPM4 0.5B", note = "中文好、更小（约 297MB）",
-            bytes = 311_000_000L,
-            files = listOf("llm_config.json", "llm.mnn", "llm.mnn.weight")
-        ),
-        Entry(
-            id = "gemma-3-270m-it-MNN", name = "Gemma3 270M", note = "最小最快，中文一般（约 294MB）",
-            bytes = 308_000_000L,
-            files = listOf("llm_config.json", "llm.mnn", "llm.mnn.json", "llm.mnn.weight")
+            id = "Qwen3.5-0.8B-MNN", name = "Qwen3.5 0.8B", note = "最新推荐 · 中文强 · 约 550MB",
+            bytes = 547_648_308L,
+            files = listOf("config.json", "llm_config.json", "llm.mnn", "llm.mnn.json", "llm.mnn.weight",
+                "tokenizer.txt", "visual.mnn", "visual.mnn.weight")
         )
     )
+
+    /** 2026-12-21 s66：只留 CATALOG 里的模型，其它旧内置模型目录删掉释放空间。 */
+    fun cleanupLegacy(ctx: Context) {
+        try {
+            val keep = CATALOG.map { it.id }.toSet()
+            root(ctx).listFiles()?.forEach { f ->
+                if (f.isDirectory && !keep.contains(f.name)) {
+                    com.xundao.yongwuzhijing.Boot.trace(ctx, "清理旧内置模型 " + f.name)
+                    f.deleteRecursively()
+                }
+            }
+        } catch (_: Throwable) {}
+    }
 
     /**
      * 下载前先探文件清单（2026-12-13 s43）：
@@ -146,6 +146,12 @@ object LocalModelStore {
             val cfg = JSONObject(File(d, "config.json").readText())
             val ef = cfg.optString("embedding_file", "")
             if (ef.isNotBlank() && !File(d, ef).exists()) return false
+        } catch (_: Throwable) {}
+        // 2026-12-21 s66：多模态模型（Qwen3.5 带 is_visual=true）缺 visual.* 加载会失败
+        try {
+            val lc = JSONObject(File(d, "llm_config.json").readText())
+            if (lc.optBoolean("is_visual", false) &&
+                (!File(d, "visual.mnn").exists() || !File(d, "visual.mnn.weight").exists())) return false
         } catch (_: Throwable) {}
         // 权重文件必须是有内容的（0 字节 / 下载中断会留下空文件）
         val wLen = File(d, "llm.mnn.weight").length()
