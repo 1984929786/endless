@@ -514,7 +514,7 @@ class NativeBridge(private val context: Context) {
                 val model = a.optString("model")
                 val ref = Knowledge.contextFor(context, text, 2600)
                 // 2026-12-02：身份/能力/事实/行为四条纪律统一走 Knowledge.sysPrompt
-                DirectClient.sysSuffix = Knowledge.sysPrompt(context, ref, Knowledge.memoryContext(context, text, 4000))
+                h.sysPrompt = Knowledge.sysPrompt(context, ref, Knowledge.memoryContext(context, text, 4000))
                 // 2026-12-03：带工具的循环版 —— 模型能真的查/读/写，而不是"我做不到"
                 h.onFinish = { done -> gw.appendAssistantMessage(sessionId, done) }
                 pool.execute { agentStream(store.currentProvider(), model, hist, h) }
@@ -536,9 +536,9 @@ class NativeBridge(private val context: Context) {
                 val port = gw.port(); val tok = gw.token(); val model = a.optString("model")
                 // 2026-12-02：默认走的就是这条，但以前根本没有 system ——
                 // 模型不知道自己是「无极」、不知道手机能干什么，一遇事就答「我做不到」。
-                DirectClient.sysSuffix = Knowledge.sysPrompt(context, Knowledge.contextFor(context, text, 2000), Knowledge.memoryContext(context, text, 4000))
+                h.sysPrompt = Knowledge.sysPrompt(context, Knowledge.contextFor(context, text, 2000), Knowledge.memoryContext(context, text, 4000))
                 h.onFinish = { done -> gw.appendAssistantMessage(sessionId, done) }
-                pool.execute { agentGwStream(port, tok, model, withSys(hist), h) }
+                pool.execute { agentGwStream(port, tok, model, hist, h) }
             }
         }
         val ret = JSONObject().put("ok", true).put("id", hid).put("sessionId", sessionId).put("strategy", strategy)
@@ -809,6 +809,9 @@ class NativeBridge(private val context: Context) {
                     val name = c.optString("name")
                     h.step("第" + (round + 1) + "轮 · 调 " + name + ToolLoop.shortArgs(c.optString("args")))
                     val out = ToolLoop.exec(name, c.optString("args"), context, projRoot)
+                    // 2026-12-21 s65：工具行可能跑很久（搜索），去掉提前 markDone 后看门狗还活着，
+                    // 每个工具执行完都刷新一次，别把正常干活误判成卡死。
+                    h.progress()
                     h.step("完成：" + name + "（" + out.length + " 字）", done = true)
                     msgs.put(JSONObject().put("role", "tool").put("tool_call_id", c.optString("id"))
                         .put("content", out.take(8000)))
@@ -832,6 +835,7 @@ class NativeBridge(private val context: Context) {
         val projRoot = ProjectKit.root(context)
         val tools = try { ToolLoop.spec() } catch (t: Throwable) { JSONArray() }
         val msgs = JSONArray()
+        if (h.sysPrompt.isNotBlank()) msgs.put(JSONObject().put("role", "system").put("content", h.sysPrompt))
         for (i in 0 until history.length()) msgs.put(history.getJSONObject(i))
         try {
             for (round in 0 until ToolLoop.MAX_ROUNDS) {

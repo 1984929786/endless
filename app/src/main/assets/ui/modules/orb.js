@@ -11,6 +11,9 @@
   var cvs, ctx, host;
   var ang = 0, t = 0;
   var dragging = false, moved = false, sx = 0, sy = 0, ox = 0, oy = 0;
+  // 2026-12-21 s65：touch 之后浏览器还会补发 click，
+  // 以前 touchend 和 click 各调一次 voiceToggle → 刚进通话就被自己挂断。
+  var lastTouchTap = 0;
 
   var COLORS = {
     on: { ring: '205,127,50', fish: '#f4f2e8', fishDark: '#141414', lit: '#E8DCC4' },
@@ -185,6 +188,7 @@
       dragging = false;
       if (!moved) {
         // 轻点 → 开始/停止语音听
+        lastTouchTap = Date.now();
         voiceToggle();
       } else {
         var rect = host.getBoundingClientRect();
@@ -194,6 +198,8 @@
 
     // 桌面端点击 → 语音开关
     host.addEventListener('click', function () {
+      // 手机上的 tap 已经由 touchend 处理过，忽略随后补发的 click
+      if (Date.now() - lastTouchTap < 600) { moved = false; return; }
       if (!moved) { voiceToggle(); }
       moved = false;
     });

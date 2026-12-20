@@ -43,6 +43,10 @@ object SearchProxy {
     @Volatile private var server: ServerSocket? = null
     @Volatile private var thread: Thread? = null
     @Volatile private var appCtx: Context? = null
+    // 2026-12-21 s65：以前 accept 循环里同步 handle，一次搜索卡 30-90 秒全队队列堵死。
+    private val pool: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newFixedThreadPool(4) { r ->
+        Thread(r, "search-conn").apply { isDaemon = true }
+    }
 
     fun baseUrl(): String = "http://127.0.0.1:$PORT"
 
@@ -78,10 +82,11 @@ object SearchProxy {
                 if (ss.isClosed) return else continue
             }
             try {
-                handle(s)
+                pool.execute {
+                    try { handle(s) } catch (e: Throwable) { Log.w(TAG, "handle: " + e.message) }
+                    finally { try { s.close() } catch (_: Throwable) {} }
+                }
             } catch (e: Throwable) {
-                Log.w(TAG, "handle: " + e.message)
-            } finally {
                 try { s.close() } catch (_: Throwable) {}
             }
         }

@@ -21,7 +21,8 @@ import java.util.Locale
  */
 object Diag {
     private const val NAME = "ywzj-diag.log"
-    private val fmt = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US)
+    // 2026-12-21 s65：SimpleDateFormat 非线程安全，主线程/mem-guard/崩溃处理器会并发调 → 时间戳串位或抛异常。
+    private val fmt = ThreadLocal.withInitial { SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US) }
 
     /**
      * 日志路径（2026-12-08 改）：**直接追加到网关日志 gateway.log**。
@@ -53,7 +54,7 @@ object Diag {
     fun step(ctx: Context, text: String) {
         try {
             val sb = StringBuilder()
-            sb.append(fmt.format(Date())).append(' ')
+            sb.append(fmt.get().format(Date())).append(' ')
             sb.append(text).append(" | ").append(memSnap()).append('\n')
             logFile(ctx).appendText(sb.toString())
             Boot.trace(ctx, "[diag] " + text)

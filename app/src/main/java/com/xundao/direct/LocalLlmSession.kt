@@ -2,6 +2,7 @@ package com.xundao.direct
 
 import android.util.Log
 import androidx.annotation.Keep
+import kotlin.concurrent.withLock
 
 /**
  * 本地模型（MNN LLM）会话的 Java 侧骨架。
@@ -24,6 +25,11 @@ class LocalLlmSession(private val modelId: String, private val configPath: Strin
     @Volatile
     private var ptr: Long = 0L
 
+    // 2026-12-21 s65：本地模型只有一个 native 实例（keep_history），
+    // 文本/语音两条链能同时进来。以前无锁 → 并发 generate 或 generate 中 release → UAF 崩溃。
+    // 现在所有 native 调用串行化；取消仍由 listener 返回 true 生效（generate 返回后 reset 才能拿到锁）。
+    private val lock = java.util.concurrent.locks.ReentrantLock()
+
     @Volatile
     var lastError: String? = null
         private set
@@ -36,17 +42,19 @@ class LocalLlmSession(private val modelId: String, private val configPath: Strin
      * @param configJson       运行期 map（is_r1 / mmap_dir / keep_history）
      */
     fun load(history: List<String>?, mergedConfigJson: String?, configJson: String?): Boolean {
-        return try {
-            Log.d(TAG, "initNative start modelId=$modelId")
-            ptr = initNative(configPath, history, mergedConfigJson, configJson)
-            if (ptr == 0L) lastError = "initNative returned 0（模型目录或 config.json 不对？）"
-            ptr != 0L
-        } catch (t: Throwable) {
-            // 2026-12-13 s43：native 现在会把真因（哪个文件缺 / 内存不够 / json 不认）放在异常 message 里。
-            // 以前这里只读 message，null 时就成了个空字符串，用户看到的永远是同一句猜的话。
-            lastError = t.message ?: "${t.javaClass.simpleName}"
-            Log.e(TAG, "load 失败：$lastError")
-            false
+        return lock.withLock {
+            try {
+                Log.d(TAG, "initNative start modelId=$modelId")
+                ptr = initNative(configPath, history, mergedConfigJson, configJson)
+                if (ptr == 0L) lastError = "initNative returned 0（模型目录或 config.json 不对？）"
+                ptr != 0L
+            } catch (t: Throwable) {
+                // 2026-12-13 s43：native 现在会把真因（哪个文件缺 / 内存不够 / json 不认）放在异常 message 里。
+                // 以前这里只读 message，null 时就成了个空字符串，用户看到的永远是同一句猜的话。
+                lastError = t.message ?: "${t.javaClass.simpleName}"
+                Log.e(TAG, "load 失败：$lastError")
+                false
+            }
         }
     }
 
@@ -56,42 +64,48 @@ class LocalLlmSession(private val modelId: String, private val configPath: Strin
      * 不再把「用户：…助手：…」拼成一段塞进单条 user 消息（那会被小模型当文本续写）。
      */
     fun generateWithHistory(prompt: String, messagesJson: String, listener: GenerateProgressListener): HashMap<String, Any>? {
-        if (ptr == 0L) { lastError = "not loaded"; return null }
-        return try {
-            submitWithHistoryNative(ptr, prompt, messagesJson, listener)
-        } catch (t: Throwable) {
-            lastError = "${t.javaClass.simpleName}: ${t.message}"
-            null
+        return lock.withLock {
+            if (ptr == 0L) { lastError = "not loaded"; return@withLock null }
+            try {
+                submitWithHistoryNative(ptr, prompt, messagesJson, listener)
+            } catch (t: Throwable) {
+                lastError = "${t.javaClass.simpleName}: ${t.message}"
+                null
+            }
         }
     }
 
     fun generate(prompt: String, keepHistory: Boolean, listener: GenerateProgressListener): HashMap<String, Any>? {
-        if (ptr == 0L) { lastError = "not loaded"; return null }
-        return try {
-            submitNative(ptr, prompt, keepHistory, listener)
-        } catch (t: Throwable) {
-            lastError = "${t.javaClass.simpleName}: ${t.message}"
-            null
+        return lock.withLock {
+            if (ptr == 0L) { lastError = "not loaded"; return@withLock null }
+            try {
+                submitNative(ptr, prompt, keepHistory, listener)
+            } catch (t: Throwable) {
+                lastError = "${t.javaClass.simpleName}: ${t.message}"
+                null
+            }
         }
     }
 
     fun reset() {
-        if (ptr != 0L) try { resetNative(ptr) } catch (_: Throwable) {}
+        lock.withLock { if (ptr != 0L) try { resetNative(ptr) } catch (_: Throwable) {} }
     }
 
     fun release() {
-        if (ptr != 0L) {
-            try { releaseNative(ptr) } catch (_: Throwable) {}
-            ptr = 0L
+        lock.withLock {
+            if (ptr != 0L) {
+                try { releaseNative(ptr) } catch (_: Throwable) {}
+                ptr = 0L
+            }
         }
     }
 
     fun setSystemPrompt(s: String) {
-        if (ptr != 0L) try { updateSystemPromptNative(ptr, s) } catch (_: Throwable) {}
+        lock.withLock { if (ptr != 0L) try { updateSystemPromptNative(ptr, s) } catch (_: Throwable) {} }
     }
 
     fun setMaxNewTokens(n: Int) {
-        if (ptr != 0L) try { updateMaxNewTokensNative(ptr, n) } catch (_: Throwable) {}
+        lock.withLock { if (ptr != 0L) try { updateMaxNewTokensNative(ptr, n) } catch (_: Throwable) {} }
     }
 
     // ---- native：签名必须与 llm_mnn_jni.cpp 完全一致（类名换成 com/xundao/direct/LocalLlmSession）----

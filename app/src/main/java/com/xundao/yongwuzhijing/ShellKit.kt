@@ -107,6 +107,34 @@ object ShellKit {
         return JSONObject().put("ok", true)
     }
 
+    private fun pidOf(p: Process): Long = try {
+        val m = Process::class.java.getMethod("pid")
+        (m.invoke(p) as Int).toLong()
+    } catch (t: Throwable) {
+        try {
+            val f = Process::class.java.getDeclaredField("pid"); f.isAccessible = true
+            (f.get(p) as Int).toLong()
+        } catch (_: Throwable) { -1L }
+    }
+
+    /** 从 /proc 找子孙进程，先杀子孙再杀自己（子进程可能拿着 stdout 管道不放）。 */
+    private fun killTree(pid: Long) {
+        try {
+            val kids = ArrayList<Long>()
+            File("/proc").listFiles()?.forEach { d ->
+                val id = d.name.toLongOrNull() ?: return@forEach
+                val stat = try { File(d, "stat").readText() } catch (_: Throwable) { "" }
+                val rp = stat.lastIndexOf(')')
+                if (rp > 0) {
+                    val parts = stat.substring(rp + 2).split(' ')
+                    if (parts.getOrNull(1)?.toLongOrNull() == pid) kids.add(id)
+                }
+            }
+            for (k in kids) killTree(k)
+        } catch (_: Throwable) {}
+        try { Runtime.getRuntime().exec(arrayOf("kill", "-9", pid.toString())).waitFor() } catch (_: Throwable) {}
+    }
+
     /**
      * 真正执行。用 sh -c 是为了支持管道/重定向；
      * Android 上应用进程里 spawn 自定义路径会 EACCES，但 /system/bin/sh 可以（F9 的老结论）。
@@ -122,9 +150,12 @@ object ShellKit {
             pb.redirectErrorStream(true)
             val p = pb.start()
             val sb = StringBuilder()
+            val pid = pidOf(p)
             // 超时看门狗：超了就杀，绝不留孤儿
+            // 2026-12-21 s65：只 destroyForcibly(sh) 杀不掉管道里的子进程→读线程永远等不到 EOF。
+            // 改为递归杀整个子孙进程树。
             val killer = Thread {
-                try { Thread.sleep(to * 1000L); p.destroyForcibly() } catch (_: Throwable) {}
+                try { Thread.sleep(to * 1000L); if (pid > 0) killTree(pid) else p.destroyForcibly() } catch (_: Throwable) {}
             }
             killer.isDaemon = true
             killer.start()

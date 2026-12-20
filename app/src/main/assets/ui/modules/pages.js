@@ -53,7 +53,7 @@
     var el = document.getElementById('gwbar');
     if (!el) return;
     try {
-      var r = Y.call('gw', 'diag', {});
+      var r = C.call('gw', 'diag', {});
       renderApprovals();
       {
         var d = (r && r.data) || {};
@@ -543,6 +543,12 @@
 
   function renderMnn() {
     var box = C.$('#mnnList');
+    // 2026-12-21 s65：离开页后定时器不停，仍在每 3 秒同步调一次 brain.localList。
+    var viewHome = C.$('#viewBrain');
+    if (viewHome && viewHome.hidden) {
+      if (mnnTimer) { clearInterval(mnnTimer); mnnTimer = null; }
+      return;
+    }
     var r = C.call('brain', 'localList', {});
     var items = (r && r.items) || [];
     if (!items.length) { box.innerHTML = '没有可用模型'; return; }

@@ -143,6 +143,12 @@ object SessionParser {
     private fun chainWithGaps(f: File, limit: Int): List<JSONObject>? {
         val chain = chainOf(f) ?: return null
         val all = readAll(f) ?: return chain
+        // 2026-12-21 s65：原来每条 user 都 all.indexOfFirst 一次（O(n²)）。
+        val idxById = HashMap<String, Int>()
+        for (ai in all.indices) {
+            val id = all[ai].optString("id")
+            if (id.isNotEmpty() && !idxById.containsKey(id)) idxById[id] = ai
+        }
         val seenIds = HashSet<String>()
         for (o in chain) seenIds.add(o.optString("id"))
         val result = ArrayList<JSONObject>(chain.size + 16)
@@ -169,7 +175,7 @@ object SessionParser {
             }
             if (hasText) continue
             // 从全量里按顺序找这条 user 之后的第一个非工具 assistant 正文
-            val pos = all.indexOfFirst { it.optString("id") == o.optString("id") && it.optString("id").isNotEmpty() }
+            val pos = idxById[o.optString("id")] ?: -1
             if (pos < 0) continue
             var k = pos + 1
             while (k < all.size) {

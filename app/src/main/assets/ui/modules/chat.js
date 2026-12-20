@@ -143,6 +143,7 @@
 
   // ---------- 发送 ----------
   function send() {
+    try { if (window.YWZJ_STEPS && window.YWZJ_STEPS.reset) window.YWZJ_STEPS.reset(); } catch (e) {}
     var inp = C.$('#inp');
     var text = (inp.value || '').trim();
     // 2026-12-01：只有图片、没有文字也允许发送
@@ -311,7 +312,6 @@
       // 2026-12-05：过程行已在上面拆好了（spFull），这里不再重拆一遍。
       var sp = { text: plain.slice(0, m._type.shown), steps: spFull.steps };
       m.text = sp.text;
-      m.text = sp.text;
       // 2026-12-05 修：这里以前是 `m.steps = sp.steps`，会把原生侧传下来的步骤**整个覆盖掉**。
       // 而原生侧（StreamHandle.snapshot）才是真正的过程来源：
       // 「第 N 轮 · 调 exec」「已发出，等模型回应」这些全在那边。
@@ -348,12 +348,13 @@
 
     if (r.done) {
       // 打字机还没吐完 → 先别收尾，等它吐完（最多再等 2 秒）
-      if (S.strategy !== 'direct' && m._type && m._type.shown < (r.text || '').length && Date.now() - (m._t0 || 0) < 2000) {
+      var donePlain = (S.strategy === 'direct') ? (r.text || '') : splitSteps(r.text || '').text;
+      if (S.strategy !== 'direct' && m._type && m._type.shown < donePlain.length && Date.now() - (m._t0 || 0) < 2000) {
         if (!m._t0) m._t0 = Date.now();
         setTimeout(function () { poll(id, t0, n + 1); }, 24);
         return;
       }
-      m.text = r.text || m.text || '';
+      m.text = donePlain || m.text || '';
       // 兜底：真的一个字都没有（网关读不到会话）→ 从会话记录补读，再不行就明说
       if (!m.text && !r.error) {
         var s = C.call('session', 'load', { id: S.sessionId || 'main' });
@@ -408,6 +409,7 @@
   }
 
   function stop() {
+    try { if (window.YWZJ_STEPS && window.YWZJ_STEPS.reset) window.YWZJ_STEPS.reset(); } catch (e) {}
     if (S.streamId) {
       C.call('chat', 'abort', {});
       var m = agentLast();
@@ -434,7 +436,15 @@
   }
 
   // ---------- 会话 ----------
+  function cancelInflight() {
+    if (S.streamId) { try { C.call('chat', 'abort', {}); } catch (e) {} }
+    S.streamId = null;
+    S.busy = false;
+    setSendBtn(false);
+  }
+
   function loadSession(id) {
+    cancelInflight();
     var r = C.call('session', 'load', { id: id });
     // 2026-12-05：走统一入口，不再直写 S.sessionId。
     // 旧代码这里写的是 localStorage 的 'ywzj_last_session'，
@@ -456,6 +466,7 @@
   }
 
   function newSession() {
+    cancelInflight();
     var r = C.call('session', 'new', {});
     var id = (r.ok && r.id) ? r.id : '';
     // 用户显式点「新对话」才允许换会话号（这是唯一允许换的地方）
@@ -527,7 +538,7 @@
           showPick();
         };
         vr.onerror = function () { C.toast('读取视频失败'); };
-        vr.readAsDataURL(f);
+        vr.readAsDataURL(vf);
         return;
       }
       var arr = pickArr();

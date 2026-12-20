@@ -152,5 +152,10 @@
     return { text: out, steps: markSteps.concat(steps) };
   }
 
-  global.YWZJ_STEPS = { split: split };
+  global.YWZJ_STEPS = {
+    split: split,
+    // 2026-12-21 s65：流被中止/切会话后，toolStartAt 里会残留上一轮的时间戳，
+    // 下一轮同名工具「已跑 Ns」会变成天文数字。新流开始时清一次。
+    reset: function () { toolStartAt = {}; }
+  };
 })(window);

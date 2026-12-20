@@ -153,6 +153,10 @@ class MainActivity : Activity() {
                     val i = Intent(Intent.ACTION_GET_CONTENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
                         type = "*/*"
+                        // 2026-12-21 s65：前端 input 有 multiple，但原生没放开多选 → 每次只能选 1 张。
+                        if (params?.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                        }
                         if (!types.isNullOrEmpty()) putExtra(Intent.EXTRA_MIME_TYPES, types)
                     }
                     startActivityForResult(Intent.createChooser(i, "选择图片"), 7301)
@@ -285,8 +289,16 @@ class MainActivity : Activity() {
             val cb = fileCb
             fileCb = null
             if (cb != null) {
-                val u = if (resultCode == RESULT_OK) data?.data else null
-                cb.onReceiveValue(if (u != null) arrayOf(u) else null)
+                val uris = ArrayList<Uri>()
+                if (resultCode == RESULT_OK && data != null) {
+                    val clip = data.clipData
+                    if (clip != null) {
+                        for (i in 0 until clip.itemCount) clip.getItemAt(i)?.uri?.let { uris.add(it) }
+                    } else {
+                        data.data?.let { uris.add(it) }
+                    }
+                }
+                cb.onReceiveValue(if (uris.isNotEmpty()) uris.toTypedArray() else null)
             }
             return
         }
@@ -301,6 +313,11 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        // 2026-12-21 s65：这三个是进程级静态回调，lambda 捕获了 Activity → 内存泄漏；
+        // 不清理的旧实例还会继续收 runOnUiThread。
+        try { VoiceController.onState = null } catch (_: Throwable) {}
+        try { VoiceController.onHangup = null } catch (_: Throwable) {}
+        try { VoiceMic.request = null } catch (_: Throwable) {}
         try { main?.destroy(); splash?.destroy() } catch (_: Throwable) {}
         super.onDestroy()
     }

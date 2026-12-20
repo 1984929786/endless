@@ -168,7 +168,21 @@ class BrainStore(private val ctx: Context) {
     private fun save(o: JSONObject) {
         val f = file()
         f.parentFile?.mkdirs()
-        f.writeText(o.toString(2))
+        writeAtomic(f, o.toString(2))
+    }
+
+    /** 2026-12-21 s65：先写临时文件再 rename，防写到一半被杀把 brain.json/openclaw.json 截成空文件。 */
+    private fun writeAtomic(f: File, text: String) {
+        try {
+            val tmp = File(f.absolutePath + ".tmp")
+            tmp.writeText(text)
+            if (!tmp.renameTo(f)) {
+                f.writeText(text)
+                try { tmp.delete() } catch (_: Throwable) {}
+            }
+        } catch (_: Throwable) {
+            try { f.writeText(text) } catch (_: Throwable) {}
+        }
     }
 
     /** 迁移旧版：EncryptedSharedPreferences 里的 StepFun key */
@@ -437,7 +451,7 @@ class BrainStore(private val ctx: Context) {
         agents.put("defaults", defaults)
         cfg.put("agents", agents)
         cfgFile().parentFile?.mkdirs()
-        cfgFile().writeText(cfg.toString(2))
+        writeAtomic(cfgFile(), cfg.toString(2))
         Boot.trace(ctx, "脑已切换: " + id + "/" + useModel)
         return true
     }

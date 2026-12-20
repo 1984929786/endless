@@ -272,6 +272,7 @@ object LocalModelStore {
     @Volatile private var cachedId: String? = null
     @Volatile private var cachedSession: LocalLlmSession? = null
 
+    @Synchronized
     fun session(ctx: Context, id: String): LocalLlmSession? {
         cachedSession?.let { if (cachedId == id && it.isLoaded()) return it }
         cachedSession?.release()
@@ -392,6 +393,7 @@ object LocalModelStore {
     }
 
     /** 2026-12-17 s56：清掉当前已加载 session 的对话历史（系统提示保留）。 */
+    @Synchronized
     fun resetCached() {
         cachedSession?.reset()
     }

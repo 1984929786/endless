@@ -45,6 +45,8 @@ class GatewayService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
         if (action == ACTION_STOP) {
+            // 2026-12-21 s65：不先停守夜，15 秒后它会又把网关拉起来（用户点停止变成无效）。
+            try { GatewayLauncher.get(this).stopGuard() } catch (_: Throwable) {}
             GatewayLauncher.get(this).stop()
             stopSelf()
             return START_NOT_STICKY

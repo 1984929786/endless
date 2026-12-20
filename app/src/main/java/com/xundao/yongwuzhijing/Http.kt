@@ -45,6 +45,7 @@ object Http {
         headers: Map<String, String>,
         body: String,
         timeoutMs: Int,
+        onConn: ((HttpURLConnection) -> Unit)? = null,
         onLine: (String) -> Unit
     ): HttpURLConnection {
         val conn = URL(url).openConnection() as HttpURLConnection
@@ -63,6 +64,8 @@ object Http {
             throw StreamHttpError(code, errText.take(300))
         }
         try {
+            // 2026-12-21 s65：把连接交给句柄，cancel/看门狗才能真的断开正在 readLine 的流。
+            try { onConn?.invoke(conn) } catch (_: Throwable) {}
             val reader = conn.inputStream.bufferedReader(Charsets.UTF_8)
             while (true) {
                 val line = reader.readLine() ?: break
@@ -95,8 +98,24 @@ class StreamHandle(val id: String, val sessionId: String) {
     @Synchronized fun markToolUsed() { usedTool = true }
     @Volatile var cancelled = false; private set
     @Volatile private var conn: HttpURLConnection? = null
+    // 2026-12-21 s65：原来系统提示存在 DirectClient 进程级全局变量里，
+    // 两条会话并发送送会互相覆盖身份/记忆。改成每个句柄自带一份。
+    @Volatile var sysPrompt: String = ""
 
-    private var watchdog: java.util.Timer? = null
+    // 2026-12-21 s65：原来 conn 从没被赋值 → cancel/超时 disconnect 永远落空。
+    @Synchronized fun bind(c: HttpURLConnection) {
+        conn = c
+        if (cancelled) try { c.disconnect() } catch (_: Throwable) {}
+    }
+
+    private val wdLock = Any()
+    private var wdTask: java.util.concurrent.ScheduledFuture<*>? = null
+    private fun cancelWatchdog() {
+        synchronized(wdLock) {
+            try { wdTask?.cancel(false) } catch (_: Throwable) {}
+            wdTask = null
+        }
+    }
 
     @Synchronized fun markStarted() { started = true; kick() }
 
@@ -135,14 +154,14 @@ class StreamHandle(val id: String, val sessionId: String) {
     @Synchronized fun appendReasoning(s: String) { reasoning.append(s) }
     @Synchronized fun progress() { kick() }
     @Synchronized fun textOf(): String = text.toString()
-    @Synchronized fun fail(msg: String) { if (!done) { error = msg; done = true }; watchdog?.cancel() }
+    @Synchronized fun fail(msg: String) { if (!done) { error = msg; done = true }; cancelWatchdog() }
     // 2026-12-03：收工回调。模型说完话不代表落盘了 —— 以前回复只活在这个句柄里，
     // 网关一重启就没了。NativeBridge 在这里把正文写进会话文件。
     @Volatile var onFinish: ((String) -> Unit)? = null
 
     @Synchronized fun markDone() {
         if (!cancelled) done = true
-        watchdog?.cancel()
+        cancelWatchdog()
         try { onFinish?.invoke(text.toString()) } catch (_: Throwable) {}
     }
 
@@ -150,7 +169,7 @@ class StreamHandle(val id: String, val sessionId: String) {
 
     @Synchronized fun cancel() {
         cancelled = true; done = true
-        watchdog?.cancel()
+        cancelWatchdog()
         try { conn?.disconnect() } catch (_: Throwable) {}
     }
 
@@ -162,17 +181,18 @@ class StreamHandle(val id: String, val sessionId: String) {
     // 网关侧的 `: keep-alive` 注释帧也会走 progress()，所以正常情况下根本不会触发。
     private fun kick(idleMs: Long = if (text.isEmpty()) FIRST_BYTE_MS else IDLE_MS) {
         if (done || cancelled) return
-        watchdog?.cancel()
-        watchdog = java.util.Timer("wd", true)
-        watchdog!!.schedule(object : java.util.TimerTask() {
-            override fun run() {
+        // 2026-12-21 s65：以前每行 SSE 都 new 一个 Timer 线程又 cancel → 长回答上千个线程对象。
+        // 改成共用一个调度线程，只 cancel 旧的 task 再 schedule 新的。
+        synchronized(wdLock) {
+            try { wdTask?.cancel(false) } catch (_: Throwable) {}
+            wdTask = WATCHDOG.schedule({
                 if (!done && !cancelled) {
                     try { conn?.disconnect() } catch (_: Throwable) {}
                     val waited = if (text.isEmpty()) "等了 " + (idleMs / 1000) + " 秒还没开始回话" else "已经 " + (idleMs / 1000) + " 秒没有新内容"
                     fail("超时（" + waited + "），已停止。可能是模型/网关那边卡住了，重发一次试试。")
                 }
-            }
-        }, idleMs)
+            }, idleMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
     }
 
     companion object {
@@ -187,6 +207,12 @@ class StreamHandle(val id: String, val sessionId: String) {
          * 下次若 110 秒还不够，不要无限加大 —— 先查为何服务端真的断流。
          */
         const val IDLE_MS = 110_000L
+
+        /** 所有句柄共用的看门狗调度线程（守护线程，随进程退出） */
+        private val WATCHDOG: java.util.concurrent.ScheduledExecutorService =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+                Thread(r, "wd").apply { isDaemon = true }
+            }
     }
 
     @Synchronized fun snapshot(): JSONObject = JSONObject()
@@ -203,7 +229,6 @@ class StreamHandle(val id: String, val sessionId: String) {
 
 /** 直连提供商（OpenAI 兼容 SSE），带现场推理 */
 object DirectClient {
-    var sysSuffix: String = ""
 
 
     fun stream(provider: JSONObject, model: String, history: JSONArray, h: StreamHandle,
@@ -214,7 +239,7 @@ object DirectClient {
         val key = provider.optString("key")
         val mid = model.ifBlank { provider.optJSONArray("models")?.optJSONObject(0)?.optString("id") ?: "" }
         if (baseUrl.isBlank() || mid.isBlank()) { h.fail("提供商地址或模型为空"); return }
-        val body = JSONObject().put("model", mid).put("stream", true).put("messages", withSys(history))
+        val body = JSONObject().put("model", mid).put("stream", true).put("messages", withSys(history, h.sysPrompt))
         // 2026-12-17 s61：DeepSeek 思考模型（V4.1-Flash-1214 = deepseek-flash）的思考模式要求
         // 带 tool_calls 的 assistant 消息回传 reasoning_content，否则下一轮 400：
         //   "The reasoning_content in the thinking mode must be passed back to the API"。
@@ -230,11 +255,14 @@ object DirectClient {
             h.step("已发出，等模型回应…")
             h.markStarted()
             Http.streamSse(baseUrl + "/chat/completions", mapOf("Authorization" to "Bearer " + key),
-                body.toString(), 600000) { line ->
+                body.toString(), 600000, { h.bind(it) }) { line ->
                 if (h.isCancelled()) throw InterruptedException("cancelled")
                 if (!line.startsWith("data:")) return@streamSse
                 val payload = line.removePrefix("data:").trim()
-                if (payload == "[DONE]") { h.markDone(); return@streamSse }
+                // 2026-12-21 s65：这里不能 markDone。agentStream 是逐轮调本函数的，
+                // 带 tool_calls 的轮也会收到 [DONE]；提前标 done → 看门狗停、前端停轮询，
+                // 后面几轮工具调用和最终回答都看不见。收尾由 agentStream 决定。
+                if (payload == "[DONE]") return@streamSse
                 try {
                     val d = JSONObject(payload).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")
                         ?: return@streamSse
@@ -265,7 +293,6 @@ object DirectClient {
                     h.progress()
                 } catch (_: Throwable) {}
             }
-            h.markDone()
         } catch (e: InterruptedException) {
             h.fail("已停止")
         } catch (e: Http.StreamHttpError) {
@@ -282,10 +309,10 @@ object DirectClient {
 }
 
 /** 在历史最前面插入随身文档（"参考手册"），不改动用户内容 */
-fun withSys(history: JSONArray): JSONArray {
-    if (DirectClient.sysSuffix.isBlank()) return history
+fun withSys(history: JSONArray, sys: String): JSONArray {
+    if (sys.isBlank()) return history
     val out = JSONArray()
-    out.put(JSONObject().put("role", "system").put("content", DirectClient.sysSuffix))
+    out.put(JSONObject().put("role", "system").put("content", sys))
     for (i in 0 until history.length()) out.put(history.getJSONObject(i))
     return out
 }
@@ -326,7 +353,7 @@ object GatewayClient {
         var lastBeat = System.currentTimeMillis()
         val t0 = lastBeat
         h.upsertStep("已交给网关，等模型回应…")
-        Http.streamSse("http://127.0.0.1:$port/v1/chat/completions", headers, body.toString(), 600000) { line ->
+        Http.streamSse("http://127.0.0.1:$port/v1/chat/completions", headers, body.toString(), 600000, { h.bind(it) }) { line ->
             if (h.isCancelled()) throw InterruptedException("cancelled")
             if (!line.startsWith("data:")) {
                 h.progress()
@@ -463,7 +490,7 @@ object GatewayClient {
         var chars = 0
         var lastBeat = System.currentTimeMillis()
         val t0 = lastBeat
-        Http.streamSse("http://127.0.0.1:$port/v1/chat/completions", headers, body.toString(), 600000) { line ->
+        Http.streamSse("http://127.0.0.1:$port/v1/chat/completions", headers, body.toString(), 600000, { h.bind(it) }) { line ->
             if (h.isCancelled()) throw InterruptedException("cancelled")
             // 2026-12-03：网关每 10 秒发一条 `: keep-alive` 注释帧。
             // 它不进正文，但**证明对面还活着** —— 必须刷新看门狗，

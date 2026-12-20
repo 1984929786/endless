@@ -595,6 +595,9 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         } catch (t: Throwable) { false }
     }
 
+    // 2026-12-21 s65：守夜线程 / JS 桥线程 / 服务线程可能同时进来。
+    // 原来越过 isStarting 的检查→设置无锁，两个 start 会各起一个 node 进程抢端口。
+    @Synchronized
     fun start(): Boolean {
         // 2026-12-02：配置检查必须**先于**“进程活着就返回”。
         //
@@ -704,8 +707,10 @@ class GatewayLauncher private constructor(private val ctx: Context) {
                 try {
                     process.inputStream.bufferedReader(Charsets.UTF_8).use { r ->
                         val buf = CharArray(4096)
-                        log.outputStream().use { out ->
-                            while (process.isAlive) {
+                        // 2026-12-21 s65：原来用 log.outputStream() 默认 truncate →
+                        // 每次启动把整个 gateway.log（含刚写的启动横幅和上次崩溃现场）清空。
+                        java.io.FileOutputStream(log, true).use { out ->
+                            while (true) {
                                 val n = r.read(buf)
                                 if (n <= 0) break
                                 out.write(String(buf, 0, n).toByteArray(Charsets.UTF_8))
@@ -768,6 +773,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         }
     } catch (t: Throwable) { -1 }
 
+    @Synchronized
     fun stop() {
         try {
             proc?.destroy()
@@ -780,6 +786,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         } catch (_: Throwable) {}
     }
 
+    @Synchronized
     fun restart(): Boolean {
         stop()
         Thread.sleep(1200)
