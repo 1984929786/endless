@@ -153,8 +153,7 @@ class StreamHandle(val id: String, val sessionId: String) {
     /** 把含指定文字的未完成步骤标成完成（收尾时清掉一直挂着的「推理中…」）。 */
     @Synchronized fun finishStepContaining(needle: String) {
         try {
-            for (i in 0 until steps.length()) {
-                val o = steps.optJSONObject(i) ?: continue
+            for (o in steps) {
                 if (!o.optBoolean("done") && o.optString("s").contains(needle)) o.put("done", true)
             }
         } catch (_: Throwable) {}
