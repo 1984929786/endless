@@ -154,6 +154,16 @@ class StreamHandle(val id: String, val sessionId: String) {
     @Synchronized fun appendReasoning(s: String) { reasoning.append(s) }
     @Synchronized fun progress() { kick() }
     @Synchronized fun textOf(): String = text.toString()
+
+    /** 2026-12-21 s66c：Qwen3.5 等模型吐思考时常常没有 <think> 开头（模板/模型自己），只有 </think> 收尾。
+     *  取最后一个 </think> 之后；再清掉残留标签。界面快照与落盘都走这份。 */
+    @Synchronized fun cleanText(): String {
+        var s = text.toString()
+        val i = s.lastIndexOf("</think>")
+        if (i >= 0) s = s.substring(i + 8)
+        s = s.replace("<think>", "").replace("</think>", "")
+        return s.trimStart()
+    }
     @Synchronized fun fail(msg: String) { if (!done) { error = msg; done = true }; cancelWatchdog() }
     // 2026-12-03：收工回调。模型说完话不代表落盘了 —— 以前回复只活在这个句柄里，
     // 网关一重启就没了。NativeBridge 在这里把正文写进会话文件。
@@ -162,7 +172,7 @@ class StreamHandle(val id: String, val sessionId: String) {
     @Synchronized fun markDone() {
         if (!cancelled) done = true
         cancelWatchdog()
-        try { onFinish?.invoke(text.toString()) } catch (_: Throwable) {}
+        try { onFinish?.invoke(cleanText()) } catch (_: Throwable) {}
     }
 
     fun isCancelled() = cancelled
@@ -218,7 +228,7 @@ class StreamHandle(val id: String, val sessionId: String) {
     @Synchronized fun snapshot(): JSONObject = JSONObject()
         .put("id", id)
         .put("sessionId", sessionId)
-        .put("text", text.toString())
+        .put("text", cleanText())
         .put("reasoning", reasoning.toString())
         .put("steps", JSONArray().also { a -> steps.forEach { a.put(it) } })
         .put("done", done)

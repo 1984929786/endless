@@ -1882,6 +1882,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
                 .put("timestamp", nowIso())
                 .put("message", msg)
             f.appendText(line.toString() + "\n")
+            try { Diag.step(ctx, "追加user " + f.name + " 行数/大小=" + f.length() + " id=" + id.take(28)) } catch (_: Throwable) {}
         } catch (t: Throwable) {
             Boot.trace(ctx, "appendUserMessage 失败: " + t.message); CrashCatcher.stage("会话写入失败", t)
         }
@@ -1921,6 +1922,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
                 .put("timestamp", nowIso())
                 .put("message", msg)
             f.appendText(line.toString() + "\n")
+            try { Diag.step(ctx, "追加assistant " + f.name + " 大小=" + f.length() + " id=" + id.take(28)) } catch (_: Throwable) {}
             // 记忆流水记一行摘要，保证「开新会话也记得上一轮」
             try { Knowledge.appendDaily(ctx, "我：" + text.replace(Regex("\\s+"), " ").take(160)) } catch (_: Throwable) {}
         } catch (t: Throwable) {

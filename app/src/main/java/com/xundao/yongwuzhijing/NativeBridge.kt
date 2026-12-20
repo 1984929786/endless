@@ -511,6 +511,13 @@ class NativeBridge(private val context: Context) {
                 gw.appendUserMessage(sessionId, text, imgPath, imgMime)
                 h.onFinish = { done -> gw.appendAssistantMessage(sessionId, done) }
                 val hist = gw.openaiHistoryMulti(sessionId, userText, imgPaths, imgMime, appendUser = false)
+                // 2026-12-21 s66c 诊断：历史为什么每轮只有 1 条（道友实机：每轮都在答第一句「你好」）
+                try {
+                    val hLast = if (hist.length() > 0) hist.optJSONObject(hist.length() - 1) else null
+                    Diag.step(context, "本地会话 sid=" + sessionId + " hist=" + hist.length() + " 末条=" +
+                        (hLast?.optString("role") ?: "-") + ":" + (hLast?.optString("content") ?: "").take(24) +
+                        " 文本=" + text.take(16))
+                } catch (_: Throwable) {}
                 if (!com.xundao.direct.LocalModelStore.isReady(context, mid)) {
                     h.fail("本地模型 " + mid + " 还没下载完，去「添加模型 → 本机运行」下载")
                 } else {
