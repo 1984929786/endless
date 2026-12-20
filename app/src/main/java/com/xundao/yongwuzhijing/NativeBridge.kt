@@ -644,7 +644,11 @@ class NativeBridge(private val context: Context) {
             // 做法：不再告诉它「你不能联网没工具」，而是把同一个 ToolLoop 的工具清单
             // 以 <function name="..."><param>...</param></function> 形式写进 system prompt，
             // 由 agentLocal 解析它的调用来真执行（search_web / current_time / recall_memory…）。
-            val localTools = try { ToolLoop.localSpec() } catch (t: Throwable) { JSONArray() }
+            // 2026-12-21 s65d：Gemma3 270M 这类极小模型（<0.5B）背不住一长串工具说明，
+            // 而且 Gemma3 滑窗只有 512 tok：system + 工具清单就超了 → 每轮只会回「你好！」。
+            // 对极小模型：不给工具清单，用极简 system（仅身份 + 时间）。
+            val tiny = modelId.contains("270m", true) || modelId.contains("0.3b", true) || modelId.contains("500m", true)
+            val localTools = if (tiny) JSONArray() else try { ToolLoop.localSpec() } catch (t: Throwable) { JSONArray() }
             s.setSystemPrompt(Knowledge.localSysPrompt(context, localTools))
             // 2026-12-17 s59：以前把整段历史拼成「用户：…\n助手：…\n」当成一条 user 消息发。
             // MiniCPM5/Qwen3 的 chat template 会把它当「对话文本」续写：第 3 轮实机输出
@@ -721,6 +725,8 @@ class NativeBridge(private val context: Context) {
             val projRoot = ProjectKit.root(context)
             var round = 0
             var finalText = ""
+            var lastPromptTok = -1L
+            var lastDecodeTok = -1L
             // 累积本轮已执行的工具结果，下一轮把它们拼到 user 消息里（不污染已有的 msgs）
             val toolTrace = StringBuilder()
             var pending: String = lastUserText
@@ -729,7 +735,7 @@ class NativeBridge(private val context: Context) {
                 // 从第二轮起，把工具结果拼在 pending 里一起发；msgs 仍保留真实历史
                 val sentPrompt = if (toolTrace.isEmpty()) pending else pending + "\n" + toolTrace.toString()
                 var looped = false
-                s.generateWithHistory(sentPrompt, msgs.toString()) { chunk ->
+                val gres = s.generateWithHistory(sentPrompt, msgs.toString()) { chunk ->
                     if (h.isCancelled()) {
                         true
                     } else {
@@ -740,6 +746,12 @@ class NativeBridge(private val context: Context) {
                         false
                     }
                 }
+                // 2026-12-21 s65d：把引擎返回的 token 数记下来（界面可见）——
+                // 用来区分「模型没收到 prompt / 模板坏了」还是「模型本身不行」。
+                try {
+                    (gres?.get("prompt_len") as? Number)?.let { lastPromptTok = it.toLong() }
+                    (gres?.get("decode_len") as? Number)?.let { lastDecodeTok = it.toLong() }
+                } catch (_: Throwable) {}
                 if (h.isCancelled()) return
                 val raw = if (looped) trimLoop(out.toString()) else out.toString()
                 val calls = try { ToolLoop.parseLocalCalls(raw) } catch (t: Throwable) { ArrayList<JSONObject>() }
@@ -774,6 +786,10 @@ class NativeBridge(private val context: Context) {
             else {
                 // 最终文本回放一次（流式阶段不直接上屏，避免输出工具调用杂音）
                 h.appendText(doneText)
+                // 2026-12-21 s65d：收尾把「推理中」改成完成信息（此前一直挂着转圈）+ token 计数。
+                if (lastPromptTok >= 0) {
+                    h.upsertStep("本地模型 " + modelId + " · 输入 " + lastPromptTok + " 词 / 输出 " + lastDecodeTok + " 词", done = true)
+                }
                 h.progress()
                 h.markDone()
             }
