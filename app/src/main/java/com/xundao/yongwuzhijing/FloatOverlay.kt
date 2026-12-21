@@ -518,7 +518,12 @@ object FloatOverlay {
         petX = (cx - petW / 2f).toInt().coerceIn(0, (m.widthPixels - petW).coerceAtLeast(0))
         petY = (cy - petH / 2f).toInt().coerceIn(0, (m.heightPixels - petH).coerceAtLeast(0))
         ensureFx()
-        fxJs("window.__fx&&window.__fx.play(" + cx + "," + cy + "," + (petX + petW / 2f) + "," + (petY + petH / 2f) + "," + petW + "," + petH + ")")
+        // 2026-12-21 S101：WebView 的 CSS 像素 = 物理像素 / density，之前直接传物理像素，
+        // 目标落在画布外（屏 1080 物理 / 360 CSS）→ 粒子全部飞屏幕外看不到。这里换算成 CSS 像素。
+        val k = if (d > 0f) d else 3f
+        fxJs("window.__fx&&window.__fx.play(" + (cx / k) + "," + (cy / k) + "," +
+            ((petX + petW / 2f) / k) + "," + ((petY + petH / 2f) / k) + "," +
+            (petW / k) + "," + (petH / k) + ")")
         try { VoiceController.start(c) } catch (_: Throwable) {}
     }
 
@@ -546,8 +551,10 @@ object FloatOverlay {
             return
         }
         ensureFx()
+        // S101：同样把物理像素换成 CSS 像素（涟漪才画在手指点的位置）
+        val kk = dm().density.let { if (it > 0f) it else 3f }
         val code = "window.__fx&&window.__fx.act(" + org.json.JSONObject.quote(kind) + "," +
-            x + "," + y + "," + x2 + "," + y2 + "," + org.json.JSONObject.quote(text) + ")"
+            (x / kk) + "," + (y / kk) + "," + (x2 / kk) + "," + (y2 / kk) + "," + org.json.JSONObject.quote(text) + ")"
         fxJs(code)
         scheduleFxRemove(2200)
     }
