@@ -55,9 +55,25 @@ object FloatOverlay {
 
     fun isRunning(): Boolean = running
 
-    /** 兼容旧调用（S93 的"本 App 前台隐藏"已废弃；S95 起浮层球在哪都显示）。 */
+    /** S96：前台切到本 App 就藏浮层球（用 App 里原来那颗），切到别的 App 就显示浮层球。 */
     fun setOwnForeground(v: Boolean) {
-        // no-op
+        main.post {
+            if (ownFg == v) return@post
+            ownFg = v
+            applyOrbVisibility()
+        }
+    }
+
+    private fun applyOrbVisibility() {
+        val o = orb ?: return
+        try {
+            o.visibility = if (ownFg) View.GONE else View.VISIBLE
+            val lp = ballLp ?: return
+            if (ownFg) lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            else lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            wm?.updateViewLayout(o, lp)
+        } catch (_: Throwable) {
+        }
     }
 
     fun startIfNeeded(c: Context) {
@@ -164,6 +180,7 @@ object FloatOverlay {
                 wm?.addView(ow, blp)
                 orb = ow
                 ballLp = blp
+                applyOrbVisibility()
                 ow.loadUrl("https://appassets.androidplatform.net/assets/ui/orbfloat.html")
 
                 // 2) 特效层（全屏、不可触摸、透明 WebView）

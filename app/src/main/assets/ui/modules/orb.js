@@ -159,21 +159,6 @@
     cvs = C.$('#orbC');
     if (!host || !cvs) return;
     ctx = cvs.getContext('2d');
-    // 2026-12-21 S94：无障碍浮层球在线时，隐藏 App 内这颗球 ——
-    // 全系统只留浮层那一颗（它在本 App 和其他 App 上都能看到，点它就在原地变 3D 人物）。
-    var _lastConn = null;
-    function syncOrbHost() {
-      try {
-        var r = C.call('ui', 'handState', {});
-        var conn = !!(r && r.ok && r.connected);
-        if (conn !== _lastConn) {
-          _lastConn = conn;
-          host.style.display = conn ? 'none' : '';
-        }
-      } catch (e) { }
-    }
-    syncOrbHost();
-    setInterval(syncOrbHost, 3000);
     try {
       var saved = JSON.parse(localStorage.getItem('ywzj_orb_pos') || 'null');
       if (saved) setPos(saved.x, saved.y);
