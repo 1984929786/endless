@@ -48,9 +48,32 @@ object FloatOverlay {
     private var pageReady = false
     private val pendingJs = ArrayList<String>()
     @Volatile private var inCall = false
+    /** 2026-12-21 S93：本 App 在前台时隐藏浮层球——App 里本来就有那颗球，不能出现两个。 */
+    @JvmField var ownFg = false
     private var assetLoader: WebViewAssetLoader? = null
 
     fun isRunning(): Boolean = running
+
+    /** S93：前台切到本 App 就藏浮层球，切到别的 App 就显示。 */
+    fun setOwnForeground(v: Boolean) {
+        main.post {
+            if (ownFg == v) return@post
+            ownFg = v
+            applyBallVisibility()
+        }
+    }
+
+    private fun applyBallVisibility() {
+        val b = ball ?: return
+        try {
+            b.visibility = if (ownFg) View.GONE else View.VISIBLE
+            val lp = ballLp ?: return
+            if (ownFg) lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            else lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            wm?.updateViewLayout(b, lp)
+        } catch (_: Throwable) {
+        }
+    }
 
     /** 2026-12-21 修：实机“API 模型能操作但看不到球”→ 之前用 applicationContext 的 WindowManager 加 TYPE_ACCESSIBILITY_OVERLAY，
      *  没有无障碍服务 token → addView 直接抛异常被 catch 吞掉。现在必须用 AccessibilityService 自己的 Context。 */
@@ -92,6 +115,7 @@ object FloatOverlay {
                 wm?.addView(b, blp)
                 ball = b
                 ballLp = blp
+                applyBallVisibility()
 
                 // 2) 特效层（全屏、不可触摸、透明 WebView）
                 try {
