@@ -56,6 +56,10 @@ object VoiceController {
 
     /** 状态变化回调（线程可能是工作线程；宿主负责切主线程）。 */
     @Volatile var onState: ((VoiceState) -> Unit)? = null
+    /** 2026-12-21 S91：系统浮层（太极球/3D 人物）的状态钩子，和宿主 onState 互不干扰。 */
+    @Volatile var onOverlayState: ((String) -> Unit)? = null
+    /** 识别到告别词 → 通知浮层散回太极球。 */
+    @Volatile var onOverlayHangup: (() -> Unit)? = null
     /** 识别到告别词 → 通知 UI 散回太极球（宿主负责发 ywzj-hangup 事件）。 */
     @Volatile var onHangup: (() -> Unit)? = null
 
@@ -190,7 +194,10 @@ object VoiceController {
                 // 2026-12-08：补上 onHangup 接线。之前 VoiceController 定义了 onHangup 回调，
                 // 但从未 built.setOnHangup 注册到引擎 → 识别到「拜拜/再见」后 hangupCb 为 null，
                 // 什么也不发生 → 不散回太极球（道友实测）。
-                built.setOnHangup { try { onHangup?.invoke() } catch (_: Throwable) {} }
+                built.setOnHangup {
+                    try { onHangup?.invoke() } catch (_: Throwable) {}
+                    try { onOverlayHangup?.invoke() } catch (_: Throwable) {}
+                }
                 built.setOnLog { m -> Log.i(TAG, m) }
                 built.setStateListener { st -> onState?.invoke(st); notifyState() }
                 built.start()
@@ -263,7 +270,9 @@ object VoiceController {
     }
 
     private fun notifyState() {
-        onState?.invoke(engine?.state ?: VoiceState.IDLE)
+        val st = engine?.state ?: VoiceState.IDLE
+        onState?.invoke(st)
+        try { onOverlayState?.invoke(st.name) } catch (_: Throwable) {}
     }
 
     /** 读 /proc/meminfo 的 MemAvailable（MB）；读不到返回 -1。 */

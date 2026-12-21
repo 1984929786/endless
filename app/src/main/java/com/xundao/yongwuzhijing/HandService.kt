@@ -28,6 +28,7 @@ class HandService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         PhoneBridge.start()
+        FloatOverlay.start(this)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -39,6 +40,7 @@ class HandService : AccessibilityService() {
     override fun onUnbind(intent: Intent?): Boolean {
         instance = null
         PhoneBridge.stop()
+        FloatOverlay.stop()
         return super.onUnbind(intent)
     }
 

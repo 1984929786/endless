@@ -43,6 +43,7 @@ object HandKit {
         } catch (t: Throwable) {
             return "读屏失败：" + (t.message ?: t.javaClass.simpleName)
         }
+        try { FloatOverlay.act("tree") } catch (_: Throwable) {}
         if (arr.length() == 0) return "当前屏幕没有可读的节点（可能是不支持无障碍的页面或锁屏）。"
         val sb = StringBuilder()
         val n = minOf(arr.length(), 80)
@@ -83,6 +84,7 @@ object HandKit {
             ""
         }
         if (label.isNotEmpty() && RISKY.containsMatchIn(label)) {
+            try { FloatOverlay.act("deny", text = label) } catch (_: Throwable) {}
             return "没点：「" + label.take(30) + "」看起来是发送/删除/支付/确认类按钮。按规矩要先问用户，用户同意后再点同一位置。请现在把这句话问用户。"
         }
         val ok = try {
@@ -90,6 +92,7 @@ object HandKit {
         } catch (_: Throwable) {
             false
         }
+        if (ok) { try { FloatOverlay.act("tap", x.toFloat(), y.toFloat()) } catch (_: Throwable) {} }
         return if (ok) {
             "已点 (" + x.toInt() + "," + y.toInt() + ")" + (if (label.isNotEmpty()) "：" + label.take(30) else "")
         } else {
@@ -105,6 +108,7 @@ object HandKit {
         } catch (_: Throwable) {
             false
         }
+        if (ok) { try { FloatOverlay.act("swipe", x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat()) } catch (_: Throwable) {} }
         return if (ok) "已滑动" else "滑动失败"
     }
 
@@ -116,6 +120,9 @@ object HandKit {
         } catch (t: Throwable) {
             "FAILED"
         }
+        try {
+            if (r == "OK" || r == "OK_PASTE") FloatOverlay.act("type", text = text)
+        } catch (_: Throwable) {}
         return when (r) {
             "OK", "OK_PASTE" -> "已写入"
             "NO_FOCUS" -> "没有焦点输入框：先用 phone_tap 点一下要输入的框"
@@ -131,6 +138,7 @@ object HandKit {
         } catch (_: Throwable) {
             false
         }
+        if (ok) { try { FloatOverlay.act("key", text = name) } catch (_: Throwable) {} }
         return if (ok) "已按 " + name else "系统键不认识：只支持 back/home/recents/notifications"
     }
 }

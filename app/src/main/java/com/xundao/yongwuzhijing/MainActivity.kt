@@ -33,6 +33,8 @@ class MainActivity : Activity() {
     // 2026-12-01：聊天发图需要系统选择器。<input type=file> 在 WebView 里必须由
     // onShowFileChooser 接管，否则点了没反应（这就是「不能发截图」的原因）。
     private var fileCb: ValueCallback<Array<Uri>>? = null
+    // 2026-12-21 S91：浮层球点一下（麦克风没授权时）拉主界面 → 页面加载完派发一次 ywzj-orb-tap
+    private var orbTapPending = false
 
     private fun bridge(): NativeBridge = NativeBridge(applicationContext)
 
@@ -54,6 +56,7 @@ class MainActivity : Activity() {
         root = FrameLayout(this)
         root.setBackgroundColor(0xFF0d0f13.toInt())
         setContentView(root, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        if (intent?.getBooleanExtra("orb_tap", false) == true) orbTapPending = true
         showSplash()
         // 启动网关（前台服务）
         GatewayService.start(this)
@@ -111,6 +114,24 @@ class MainActivity : Activity() {
      * 1. 只查「进程活不活」，不问模型状态 —— 网关与模型解耦（道友 12-05 要求）。
      * 2. 不在这里启动 AgentClient，不碰 brain，避免把「模型未就绪」误判为「网关没起来」。
      */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra("orb_tap", false)) {
+            val w = main
+            if (w != null) {
+                try {
+                    w.evaluateJavascript(
+                        "try{window.dispatchEvent(new CustomEvent('ywzj-orb-tap'))}catch(e){}", null
+                    )
+                } catch (_: Throwable) {
+                }
+            } else {
+                orbTapPending = true
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         try {
@@ -176,6 +197,13 @@ class MainActivity : Activity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 Boot.trace(this@MainActivity, "page loaded: " + url)
                 CrashCatcher.stage("页面已加载: " + url)
+                // 2026-12-21 S91：浮层球拉起的意图 —— 主界面就绪后派发一次「进通话」
+                if (orbTapPending && url != null && url.contains("index.html")) {
+                    orbTapPending = false
+                    view?.evaluateJavascript(
+                        "try{window.dispatchEvent(new CustomEvent('ywzj-orb-tap'))}catch(e){}", null
+                    )
+                }
             }
 
             // 2026-12-08：渲染进程崩溃兜底。
