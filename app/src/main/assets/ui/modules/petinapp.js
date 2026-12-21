@@ -20,42 +20,74 @@ function sizeFx() {
   fx.width = innerWidth; fx.height = innerHeight;
 }
 let particles = [];
+// 2026-12-21 S99：转场粒子 5 秒，丰富彩色动态，最后瞬间收拢组成人物
+const PALETTE = ['255,196,64', '255,120,80', '120,230,255', '180,140,255', '255,110,200', '140,255,170', '255,240,180'];
 function burstTo(rect, onDone) {
   const cx = orbHost.getBoundingClientRect();
   const ox = cx.left + cx.width / 2, oy = cx.top + cx.height / 2;
   const tx = rect.x + rect.w / 2, ty = rect.y + rect.h / 2;
+  const W = rect.w, H = rect.h;
+  const DUR = 5.0, COLLAPSE_AT = 4.25;
   particles = [];
-  for (let i = 0; i < 90; i++) {
-    const a = Math.random() * Math.PI * 2, rad = Math.random() * 22;
+  let t0 = performance.now(), last = 0;
+  function spawn() {
+    const a = Math.random() * Math.PI * 2;
+    const rad = Math.random() * 16;
     particles.push({
       x: ox + Math.cos(a) * rad, y: oy + Math.sin(a) * rad,
-      vx: (Math.random() - 0.5) * 6, vy: (Math.random() - 0.5) * 6,
-      tx: tx + (Math.random() - 0.5) * rect.w * 0.7,
-      ty: ty + (Math.random() - 0.5) * rect.h * 0.7,
-      life: 0, max: 0.9 + Math.random() * 0.4,
-      col: Math.random() < 0.5 ? '205,127,50' : '230,220,200'
+      vx: Math.cos(a) * (2 + Math.random() * 5), vy: Math.sin(a) * (2 + Math.random() * 5) - 1.2,
+      tx: tx + (Math.random() - 0.5) * W * 1.1, ty: ty + (Math.random() - 0.5) * H * 1.1,
+      age: 0, max: 0.8 + Math.random() * 1.0,
+      size: 1.1 + Math.random() * 2.4,
+      col: PALETTE[(Math.random() * PALETTE.length) | 0],
+      spin: (Math.random() < 0.5 ? -1 : 1) * (0.015 + Math.random() * 0.05),
+      ph: Math.random() * 6.28
     });
   }
-  const t0 = performance.now();
-  (function step() {
-    const elapsed = (performance.now() - t0) / 1000;
+  (function step(now) {
+    const t = (now - t0) / 1000;
+    const dt = last ? Math.min(0.05, (now - last) / 1000) : 0.016;
+    last = now;
+    if (!talking) { fctx.clearRect(0, 0, fx.width, fx.height); return; }
     fctx.clearRect(0, 0, fx.width, fx.height);
-    let alive = 0;
-    for (const p of particles) {
-      p.life += 0.016;
-      if (p.life < p.max) {
-        alive++;
-        p.x += p.vx; p.y += p.vy; p.vx *= 0.92; p.vy *= 0.92;
-        p.x += (p.tx - p.x) * (p.life > 0.2 ? 0.08 : 0);
-        p.y += (p.ty - p.y) * (p.life > 0.2 ? 0.08 : 0);
-        const alpha = 1 - p.life / p.max;
-        fctx.fillStyle = 'rgba(' + p.col + ',' + (alpha * 0.9) + ')';
-        fctx.beginPath(); fctx.arc(p.x, p.y, 2.2 * alpha + 0.5, 0, 7); fctx.fill();
+    if (t < COLLAPSE_AT) {
+      if (particles.length < 320) {
+        let n = 2 + (Math.random() < 0.12 ? 6 : 0);
+        while (n-- > 0) spawn();
       }
     }
-    if (alive > 0) requestAnimationFrame(step);
-    else { fctx.clearRect(0, 0, fx.width, fx.height); if (onDone) onDone(); }
-  })();
+    const collapse = t >= COLLAPSE_AT;
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.age += dt;
+      if (!collapse && p.age >= p.max) { particles.splice(i, 1); continue; }
+      if (collapse) {
+        p.x += (tx - p.x) * 0.16;
+        p.y += (ty - p.y) * 0.16;
+      } else {
+        p.vx *= 0.96; p.vy *= 0.96;
+        p.x += p.vx; p.y += p.vy;
+        const dx = p.x - tx, dy = p.y - ty;
+        const ca = Math.cos(p.spin), sa = Math.sin(p.spin);
+        p.x = tx + dx * ca - dy * sa;
+        p.y = ty + dx * sa + dy * ca;
+        p.x += (p.tx - p.x) * 0.012;
+        p.y += (p.ty - p.y) * 0.012;
+      }
+      const tw = 0.55 + 0.45 * Math.sin(p.age * 9 + p.ph);
+      const alpha = collapse ? 0.95 : Math.max(0, 1 - p.age / p.max) * tw;
+      fctx.fillStyle = 'rgba(' + p.col + ',' + alpha.toFixed(3) + ')';
+      fctx.beginPath();
+      fctx.arc(p.x, p.y, p.size * (0.7 + 0.6 * tw), 0, 6.2832);
+      fctx.fill();
+    }
+    if (t >= DUR) {
+      fctx.clearRect(0, 0, fx.width, fx.height);
+      if (onDone) onDone();
+      return;
+    }
+    requestAnimationFrame(step);
+  })(t0);
 }
 
 /* ===== 进/出通话 ===== */
@@ -75,12 +107,17 @@ function enterCall() {
   talking = true;
   ensurePet().then(function () {
     const r = stage.getBoundingClientRect();
-    burstTo({ x: r.left, y: r.top, w: r.width, h: r.height }, function () { });
-    stage.classList.add('on');
     if (orbHost) orbHost.classList.add('pet-hidden');
-    pet.start();
-    pet.setEmotion('happy');
-    pet.play('idle');
+    setStatus('凝聚中…');
+    // 2026-12-21 S99：5 秒粒子动态结束，瞬间组成人物
+    burstTo({ x: r.left, y: r.top, w: r.width, h: r.height }, function () {
+      if (!talking) return;
+      stage.classList.add('on');
+      setStatus('');
+      pet.start();
+      pet.setEmotion('happy');
+      pet.play('idle');
+    });
     startVoice();
   }).catch(function (e) {
     talking = false;

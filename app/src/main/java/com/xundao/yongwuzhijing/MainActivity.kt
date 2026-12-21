@@ -222,6 +222,8 @@ class MainActivity : Activity() {
             FloatOverlay.startIfPermitted(this)
         } catch (_: Throwable) {
         }
+        // S99：向导走完 → 正式进主界面
+        try { enterMain() } catch (_: Throwable) {}
     }
 
     /** 2026-12-21 S94：浮层球点一下但麦克风未授权 → 只负责弹权限，不进 App 内人物（人物在浮层里）。 */
@@ -381,6 +383,8 @@ class MainActivity : Activity() {
 
     fun enterMain() {
         if (swiched) return
+        // 2026-12-21 S99：首次权限向导没走完之前不正式进主界面（停在开屏）
+        if (permStep >= 0) return
         swiched = true
         val r = Runnable {
             if (main == null) {

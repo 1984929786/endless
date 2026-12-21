@@ -37,7 +37,8 @@ const statusEl = document.getElementById('status');
 
 let pet = null;
 let shown = false;
-let particles = [];
+const PALETTE = ['255,196,64', '255,120,80', '120,230,255', '180,140,255', '255,110,200', '140,255,170', '255,240,180'];
+let trans = null;
 let acts = [];
 let raf = 0;
 let lastT = 0;
@@ -87,16 +88,25 @@ function layoutStatus() {
   statusEl.style.top = top + 'px';
 }
 
-function burst(x, y, tx, ty) {
-  for (let i = 0; i < 70; i++) {
-    const a = Math.random() * Math.PI * 2;
-    const sp = 1 + Math.random() * 4;
-    particles.push({
-      x: x, y: y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 1.5,
-      tx: tx, ty: ty, t: 0, max: 0.5 + Math.random() * 0.35, col: '255,214,120'
-    });
-  }
+// 2026-12-21 S99：5 秒彩色粒子动态，最后瞬间收拢组成人物
+function startBurst(sx, sy, tx, ty, w, h, done) {
+  trans = { t0: performance.now(), sx: sx, sy: sy, tx: tx, ty: ty, w: w, h: h, done: done, ps: [], last: 0 };
   startFx();
+}
+
+function spawnOne(t) {
+  const a = Math.random() * Math.PI * 2;
+  const rad = Math.random() * 16;
+  t.ps.push({
+    x: t.sx + Math.cos(a) * rad, y: t.sy + Math.sin(a) * rad,
+    vx: Math.cos(a) * (2 + Math.random() * 5), vy: Math.sin(a) * (2 + Math.random() * 5) - 1.2,
+    tx: t.tx + (Math.random() - 0.5) * t.w * 1.1, ty: t.ty + (Math.random() - 0.5) * t.h * 1.1,
+    age: 0, max: 0.8 + Math.random() * 1.0,
+    size: 1.1 + Math.random() * 2.4,
+    col: PALETTE[(Math.random() * PALETTE.length) | 0],
+    spin: (Math.random() < 0.5 ? -1 : 1) * (0.015 + Math.random() * 0.05),
+    ph: Math.random() * 6.28
+  });
 }
 
 function lifeOf(k) {
@@ -185,37 +195,60 @@ function drawActs(now) {
   return alive;
 }
 
+function tickTrans(now) {
+  if (!trans) return false;
+  const t = trans;
+  const el = (now - t.t0) / 1000;
+  const dt = t.last ? Math.min(0.05, (now - t.last) / 1000) : 0.016;
+  t.last = now;
+  const COLLAPSE_AT = 4.25, DUR = 5.0;
+  if (el < COLLAPSE_AT) {
+    if (t.ps.length < 320) {
+      let n = 2 + (Math.random() < 0.12 ? 6 : 0);
+      while (n-- > 0) spawnOne(t);
+    }
+  } else if (el >= DUR) {
+    trans = null;
+    try { t.done(); } catch (e) {}
+    return false;
+  }
+  const collapse = el >= COLLAPSE_AT;
+  for (let i = t.ps.length - 1; i >= 0; i--) {
+    const p = t.ps[i];
+    p.age += dt;
+    if (!collapse && p.age >= p.max) { t.ps.splice(i, 1); continue; }
+    if (collapse) {
+      p.x += (t.tx - p.x) * 0.16;
+      p.y += (t.ty - p.y) * 0.16;
+    } else {
+      p.vx *= 0.96;
+      p.vy *= 0.96;
+      p.x += p.vx;
+      p.y += p.vy;
+      const dx = p.x - t.tx, dy = p.y - t.ty;
+      const ca = Math.cos(p.spin), sa = Math.sin(p.spin);
+      p.x = t.tx + dx * ca - dy * sa;
+      p.y = t.ty + dx * sa + dy * ca;
+      p.x += (p.tx - p.x) * 0.012;
+      p.y += (p.ty - p.y) * 0.012;
+    }
+    const tw = 0.55 + 0.45 * Math.sin(p.age * 9 + p.ph);
+    const alpha = collapse ? 0.95 : Math.max(0, 1 - p.age / p.max) * tw;
+    fctx.fillStyle = 'rgba(' + p.col + ',' + alpha.toFixed(3) + ')';
+    fctx.beginPath();
+    fctx.arc(p.x, p.y, p.size * (0.7 + 0.6 * tw), 0, 6.2832);
+    fctx.fill();
+  }
+  return true;
+}
+
 function tick(nowTs) {
   raf = 0;
   const now = performance.now();
-  const dt = lastT ? Math.min(0.05, (nowTs - lastT) / 1000) : 0.016;
-  lastT = nowTs;
   fctx.clearRect(0, 0, fx.width, fx.height);
   let alive = false;
 
-  if (particles.length) {
-    alive = true;
-    const ps = [];
-    for (const p of particles) {
-      p.t += dt;
-      if (p.t >= p.max) continue;
-      ps.push(p);
-      p.vx *= 0.92;
-      p.vy *= 0.92;
-      p.x += p.vx;
-      p.y += p.vy;
-      if (p.t > 0.15) {
-        p.x += (p.tx - p.x) * 0.08;
-        p.y += (p.ty - p.y) * 0.08;
-      }
-      const al = 1 - p.t / p.max;
-      fctx.fillStyle = 'rgba(' + p.col + ',' + (al * 0.9).toFixed(3) + ')';
-      fctx.beginPath();
-      fctx.arc(p.x, p.y, 2.2 * al + 0.5, 0, 6.2832);
-      fctx.fill();
-    }
-    particles = ps;
-  }
+  if (tickTrans(now)) alive = true;
 
   if (drawActs(now)) alive = true;
 
@@ -233,23 +266,29 @@ window.__fl = {
     shown = true;
     placePet(x, y);
     const r = petBox.getBoundingClientRect();
-    burst(x, y, r.left + r.width / 2, r.top + r.height / 2);
-    petBox.classList.add('on');
-    setStatus('在听…');
-    ensurePet().then(function () {
-      pet.start();
-      pet.setEmotion('happy');
-      pet.play('idle');
-    }).catch(function () {
-      setStatus('形象加载失败');
+    setStatus('凝聚中…');
+    // 2026-12-21 S99：5 秒粒子动态结束，瞬间组成人物
+    startBurst(x, y, r.left + r.width / 2, r.top + r.height / 2, r.width, r.height, function () {
+      if (!shown) return;
+      petBox.classList.add('on');
+      setStatus('在听…');
+      ensurePet().then(function () {
+        pet.start();
+        pet.setEmotion('happy');
+        pet.play('idle');
+      }).catch(function () {
+        setStatus('形象加载失败');
+      });
     });
   },
   exit: function () {
     if (!shown) return;
     shown = false;
+    trans = null;
     petBox.classList.remove('on');
     if (pet) { try { pet.stop(); } catch (e) {} }
     setStatus('');
+    fctx.clearRect(0, 0, fx.width, fx.height);
   },
   state: function (s) {
     if (!shown) return;
