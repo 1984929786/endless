@@ -99,10 +99,23 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 4401) {
             if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                VoiceController.start(applicationContext)
+                // 2026-12-21 S94：浮层在线时，授权完直接把通话开在浮层里（人物就地出现）
+                if (FloatOverlay.isRunning()) FloatOverlay.toggleCall()
+                else VoiceController.start(applicationContext)
             } else {
                 Boot.trace(this, "语音麦克风权限被拒")
             }
+        }
+    }
+
+    /** 2026-12-21 S94：浮层球点一下但麦克风未授权 → 只负责弹权限，不进 App 内人物（人物在浮层里）。 */
+    private fun ensureMicForFloat() {
+        try {
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 4401)
+            }
+        } catch (_: Throwable) {
         }
     }
 
@@ -117,19 +130,7 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.getBooleanExtra("orb_tap", false)) {
-            val w = main
-            if (w != null) {
-                try {
-                    w.evaluateJavascript(
-                        "try{window.dispatchEvent(new CustomEvent('ywzj-orb-tap'))}catch(e){}", null
-                    )
-                } catch (_: Throwable) {
-                }
-            } else {
-                orbTapPending = true
-            }
-        }
+        if (intent.getBooleanExtra("orb_tap", false)) ensureMicForFloat()
     }
 
     override fun onResume() {
@@ -197,12 +198,10 @@ class MainActivity : Activity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 Boot.trace(this@MainActivity, "page loaded: " + url)
                 CrashCatcher.stage("页面已加载: " + url)
-                // 2026-12-21 S91：浮层球拉起的意图 —— 主界面就绪后派发一次「进通话」
+                // 2026-12-21 S94：浮层球拉起的意图 —— 只补弹麦克风权限，不进 App 内人物
                 if (orbTapPending && url != null && url.contains("index.html")) {
                     orbTapPending = false
-                    view?.evaluateJavascript(
-                        "try{window.dispatchEvent(new CustomEvent('ywzj-orb-tap'))}catch(e){}", null
-                    )
+                    ensureMicForFloat()
                 }
             }
 

@@ -29,24 +29,9 @@ class HandService : AccessibilityService() {
         instance = this
         PhoneBridge.start()
         FloatOverlay.start(this)
-        // 2026-12-21 S93：当前前台就是本 App → 浮层球隐藏（App 里已有同一个球，不能变两个）
-        try {
-            val p = rootInActiveWindow?.packageName?.toString()
-            if (p != null) FloatOverlay.setOwnForeground(p == packageName)
-        } catch (_: Throwable) {
-        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // S93：跟踪前台包名，本 App 在前台时隐藏浮层球（用 App 内那颗）
-        if (event == null) return
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            val pkg = event.packageName?.toString() ?: return
-            try {
-                FloatOverlay.setOwnForeground(pkg == packageName)
-            } catch (_: Throwable) {
-            }
-        }
     }
 
     override fun onInterrupt() {
