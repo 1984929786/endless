@@ -159,6 +159,21 @@
     cvs = C.$('#orbC');
     if (!host || !cvs) return;
     ctx = cvs.getContext('2d');
+    // 2026-12-21 S97：只要系统级浮层球在跑（悬浮窗权限或无障碍），App 内这颗就不画 ——
+    // 同一颗球已经“升级”到系统层了；浮层没跑（没权限）时照旧用 App 内这颗。
+    var _lastFloat = null;
+    function syncOrbHost() {
+      try {
+        var r = C.call('ui', 'handState', {});
+        var on = !!(r && r.ok && r.float);
+        if (on !== _lastFloat) {
+          _lastFloat = on;
+          host.style.display = on ? 'none' : '';
+        }
+      } catch (e) { }
+    }
+    syncOrbHost();
+    setInterval(syncOrbHost, 3000);
     try {
       var saved = JSON.parse(localStorage.getItem('ywzj_orb_pos') || 'null');
       if (saved) setPos(saved.x, saved.y);

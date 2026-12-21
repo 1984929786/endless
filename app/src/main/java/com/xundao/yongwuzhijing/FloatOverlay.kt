@@ -43,6 +43,8 @@ object FloatOverlay {
     @JvmField var ownFg = false
     private var orbReady = false
     private var orbPendingJs = ArrayList<String>()
+    /** S97：窗口类型——有悬浮窗权限用 TYPE_APPLICATION_OVERLAY（不需要无障碍）；否则退用无障碍 overlay。 */
+    private var winType = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
 
     // 拖动状态
     private var downX = 0f
@@ -55,29 +57,30 @@ object FloatOverlay {
 
     fun isRunning(): Boolean = running
 
-    /** S96：前台切到本 App 就藏浮层球（用 App 里原来那颗），切到别的 App 就显示浮层球。 */
+    /** S96 的“本 App 前台隐藏”已废弃（S97：浮层球用悬浮窗权限，在所有 App（含本 App）都显示，App 内 #orb 隐藏）。 */
     fun setOwnForeground(v: Boolean) {
-        main.post {
-            if (ownFg == v) return@post
-            ownFg = v
-            applyOrbVisibility()
-        }
-    }
-
-    private fun applyOrbVisibility() {
-        val o = orb ?: return
-        try {
-            o.visibility = if (ownFg) View.GONE else View.VISIBLE
-            val lp = ballLp ?: return
-            if (ownFg) lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-            else lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-            wm?.updateViewLayout(o, lp)
-        } catch (_: Throwable) {
-        }
+        // no-op
     }
 
     fun startIfNeeded(c: Context) {
         if (!running) start(c)
+    }
+
+    /** 悬浮窗权限给了就能直接起（不用无障碍）；没给但无障碍开着也能起。 */
+    fun startIfPermitted(c: Context) {
+        if (running) return
+        val app = c.applicationContext
+        val can = try {
+            android.provider.Settings.canDrawOverlays(app)
+        } catch (_: Throwable) {
+            false
+        }
+        if (can) {
+            start(app)
+        } else {
+            val hs = HandService.instance
+            if (hs != null) start(hs)
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -87,7 +90,17 @@ object FloatOverlay {
             if (running) return@post
             try {
                 appCtx = app
-                wm = c.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                // S97：有悬浮窗权限 → TYPE_APPLICATION_OVERLAY（app context 即可、无需无障碍）；
+                // 否则只有在无障碍服务里才能用 TYPE_ACCESSIBILITY_OVERLAY（必须用服务自己的 context）
+                val canOverlay = try {
+                    android.provider.Settings.canDrawOverlays(app)
+                } catch (_: Throwable) {
+                    false
+                }
+                winType = if (canOverlay) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                else WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                val winCtx: Context = if (canOverlay) app else c
+                wm = winCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
                 val dm = app.resources.displayMetrics
                 val d = dm.density
                 val size = (60 * d).toInt()
@@ -169,7 +182,7 @@ object FloatOverlay {
                 }
                 val blp = WindowManager.LayoutParams(
                     size, size,
-                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    winType,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                         WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                     PixelFormat.TRANSLUCENT
@@ -180,7 +193,6 @@ object FloatOverlay {
                 wm?.addView(ow, blp)
                 orb = ow
                 ballLp = blp
-                applyOrbVisibility()
                 ow.loadUrl("https://appassets.androidplatform.net/assets/ui/orbfloat.html")
 
                 // 2) 特效层（全屏、不可触摸、透明 WebView）
@@ -210,7 +222,7 @@ object FloatOverlay {
                     val flp = WindowManager.LayoutParams(
                         WindowManager.LayoutParams.MATCH_PARENT,
                         WindowManager.LayoutParams.MATCH_PARENT,
-                        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                        winType,
                         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
@@ -229,7 +241,7 @@ object FloatOverlay {
                 VoiceController.onOverlayState = { st -> onVoiceState(st) }
                 VoiceController.onOverlayHangup = { exitCall() }
                 running = true
-                try { Diag.step(app, "浮层已加入（球 " + size + "px）") } catch (_: Throwable) {}
+                try { Diag.step(app, "浮层已加入（球 " + size + "px type=" + winType + "）") } catch (_: Throwable) {}
             } catch (t: Throwable) {
                 running = false
                 try { Diag.step(app, "浮层启动失败: " + (t.message ?: t.javaClass.simpleName)) } catch (_: Throwable) {}

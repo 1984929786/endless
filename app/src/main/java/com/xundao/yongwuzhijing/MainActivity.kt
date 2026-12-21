@@ -135,6 +135,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // 2026-12-21 S97：有悬浮窗权限（或无障碍开封）就把系统级浮层球拉起来
+        try { FloatOverlay.startIfPermitted(this) } catch (_: Throwable) {}
         try {
             val gw = GatewayLauncher.get(this)
             if (!gw.procAlive() && !gw.isRunning()) {

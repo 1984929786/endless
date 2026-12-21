@@ -999,6 +999,13 @@
         var g = C.call('ui', 'openAccessibility', {});
         C.toast(g && g.ok ? '在「已下载的服务」里打开「永无止境」' : ('失败：' + ((g && g.err) || '未知')), 4000);
       });
+      // 2026-12-21 S97：悬浮窗权限——开了就能把太极球/3D 人物/通话升为系统级悬浮（不需要无障碍）
+      B('#btnFloat', function () {
+        var r = C.call('ui', 'floatState', {});
+        if (r && r.ok && r.can) { C.toast('悬浮窗权限已开' + (r.running ? '，浮层球在跑' : ''), 3000); return; }
+        var g = C.call('ui', 'openFloatPermission', {});
+        C.toast(g && g.ok ? '允许「显示在其他应用上层」，回来就有浮层球了' : ('失败：' + ((g && g.err) || '未知')), 4000);
+      });
       B('#btnExportLog', function () {
         var r = C.call('diag', 'exportLog', {});
         C.toast(r.ok ? ('已导出：' + r.path) : ('导出失败：' + (r.err || '')), 4000);

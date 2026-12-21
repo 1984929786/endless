@@ -1058,8 +1058,20 @@ class NativeBridge(private val context: Context) {
                 ok(JSONObject().put("ok", true))
             } catch (t: Throwable) { err(t.message ?: "") }
         }
-        "handState" -> ok(JSONObject().put("enabled", HandKit.enabled(context)).put("connected", HandService.instance != null))
+        "handState" -> ok(JSONObject().put("enabled", HandKit.enabled(context)).put("connected", HandService.instance != null).put("float", FloatOverlay.isRunning()))
         "openAccessibility" -> if (HandKit.openSettings(context)) ok(JSONObject().put("opened", true)) else err("打不开无障碍设置")
+        "floatState" -> ok(JSONObject().put("can", android.provider.Settings.canDrawOverlays(context)).put("running", FloatOverlay.isRunning()))
+        "openFloatPermission" -> {
+            try {
+                val i = android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    android.net.Uri.parse("package:" + context.packageName))
+                i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(i)
+                ok(JSONObject().put("opened", true))
+            } catch (t: Throwable) {
+                err(t.message ?: "打不开悬浮窗设置")
+            }
+        }
         "info" -> ok(JSONObject()
             // 2026-11-30 修：原来 VERSION 是硬编码常量 "5.0.0"，改名升级后仍显示 5.0.0，
             // 等于假数据。现在读真实包版本（versionName + versionCode）。

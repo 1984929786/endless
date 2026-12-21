@@ -23,6 +23,7 @@ class BootReceiver : BroadcastReceiver() {
         try {
             Boot.trace(ctx, "开机/更新后拉起网关服务: " + a)
             GatewayService.start(ctx)
+            FloatOverlay.startIfPermitted(ctx)
         } catch (t: Throwable) {
             Boot.trace(ctx, "开机自启失败: " + t.message)
         }
