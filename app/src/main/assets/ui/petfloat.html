@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>虚拟人物</title>
+<style>
+  html,body{margin:0;height:100%;background:transparent;overflow:hidden;}
+  #petCanvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block;}
+  #st{position:absolute;left:50%;bottom:2px;transform:translateX(-50%);max-width:96%;font:11px/1.2 sans-serif;
+    color:#f0e6d2;background:rgba(28,22,14,.82);border-radius:8px;padding:2px 7px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:none;pointer-events:none;}
+</style>
+</head>
+<body>
+<canvas id="petCanvas"></canvas>
+<div id="st"></div>
+<script type="importmap">
+{ "imports": {
+  "three": "./lib/three.module.min.js",
+  "three/addons/loaders/GLTFLoader.js": "./lib/GLTFLoader.js",
+  "three-vrm": "./lib/three-vrm.module.min.js",
+  "three-vrm-animation": "./lib/three-vrm-animation.module.min.js"
+} }
+</script>
+<script type="module">
+import { createPet } from './modules/pet3d.js';
+// 2026-12-21 S100：3D 虚拟人物单独一个小窗（132×198，可拖动，轻点挂断），
+// 只在通话/粒子转场结束后存在——不再挂全屏特效层，不挡别的 App 触摸。
+const cvs = document.getElementById('petCanvas');
+const st = document.getElementById('st');
+let pet = null;
+let stTimer = 0;
+
+function setSt(t) {
+  if (!t) { st.style.display = 'none'; return; }
+  st.textContent = t;
+  st.style.display = 'block';
+}
+function flash(t) {
+  setSt(t);
+  clearTimeout(stTimer);
+  stTimer = setTimeout(function () { setSt(''); }, 1300);
+}
+
+window.__pf = {
+  begin: function () {
+    if (!pet) {
+      pet = createPet({ canvas: cvs, basePath: './' });
+      pet.onError(function () { });
+      pet.load(function () { }).then(function () {
+        pet.setIdleActions(['wave', 'shift', 'think', 'shrug', 'nod', 'bashful']);
+        pet.start();
+        pet.setEmotion('happy');
+        pet.play('idle');
+      }).catch(function () {
+        setSt('形象加载失败');
+      });
+    } else {
+      pet.start();
+      pet.setEmotion('happy');
+      pet.play('idle');
+    }
+  },
+  state: function (s) {
+    if (s === 'LISTENING' || s === 'LOADING' || s === 'INTERRUPTED') setSt('在听…');
+    else if (s === 'PROCESSING') setSt('在想…');
+    else if (s === 'SPEAKING') setSt('在说话…');
+    else setSt('');
+    if (pet) {
+      try {
+        if (s === 'SPEAKING') { pet.setEmotion('happy'); pet.setLipAuto(1); }
+        else pet.setLipAuto(0);
+      } catch (e) { }
+    }
+  },
+  act: function (kind, text) {
+    var label = kind === 'type' ? ('输入：' + String(text || '').slice(0, 12)) :
+      kind === 'key' ? ('按键：' + String(text || '')) :
+      kind === 'tap' ? '点了一下' :
+      kind === 'swipe' ? '滑了一下' :
+      kind === 'tree' ? '看屏幕…' :
+      kind === 'deny' ? ('先问你：' + String(text || '').slice(0, 10)) :
+      String(text || '').slice(0, 14);
+    flash(label);
+  }
+};
+</script>
+</body>
+</html>
