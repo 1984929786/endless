@@ -110,40 +110,42 @@ object FloatOverlay {
                     }
                 }
                 ow.setOnTouchListener { _, ev ->
-                    val lp = ballLp ?: return@OnTouchListener true
-                    val w = wm ?: return@OnTouchListener true
-                    when (ev.actionMasked) {
-                        MotionEvent.ACTION_DOWN -> {
-                            downX = ev.rawX
-                            downY = ev.rawY
-                            startLpX = lp.x
-                            startLpY = lp.y
-                            dragging = true
-                            moved = false
-                        }
-                        MotionEvent.ACTION_MOVE -> {
-                            if (dragging) {
-                                val dx = ev.rawX - downX
-                                val dy = ev.rawY - downY
-                                if (!moved && (dx * dx + dy * dy) > slop * slop) moved = true
-                                if (moved) {
-                                    px = startLpX + dx.toInt()
-                                    py = startLpY + dy.toInt()
-                                    lp.x = px
-                                    lp.y = py
-                                    try {
-                                        w.updateViewLayout(ow, lp)
-                                    } catch (_: Throwable) {
+                    val lp = ballLp
+                    val w = wm
+                    if (lp != null && w != null) {
+                        when (ev.actionMasked) {
+                            MotionEvent.ACTION_DOWN -> {
+                                downX = ev.rawX
+                                downY = ev.rawY
+                                startLpX = lp.x
+                                startLpY = lp.y
+                                dragging = true
+                                moved = false
+                            }
+                            MotionEvent.ACTION_MOVE -> {
+                                if (dragging) {
+                                    val dx = ev.rawX - downX
+                                    val dy = ev.rawY - downY
+                                    if (!moved && (dx * dx + dy * dy) > slop * slop) moved = true
+                                    if (moved) {
+                                        px = startLpX + dx.toInt()
+                                        py = startLpY + dy.toInt()
+                                        lp.x = px
+                                        lp.y = py
+                                        try {
+                                            w.updateViewLayout(ow, lp)
+                                        } catch (_: Throwable) {
+                                        }
                                     }
                                 }
                             }
-                        }
-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                            dragging = false
-                            if (!moved && ev.actionMasked == MotionEvent.ACTION_UP) {
-                                toggleCall()
-                            } else {
-                                savePos()
+                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                dragging = false
+                                if (!moved && ev.actionMasked == MotionEvent.ACTION_UP) {
+                                    toggleCall()
+                                } else {
+                                    savePos()
+                                }
                             }
                         }
                     }
