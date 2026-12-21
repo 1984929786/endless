@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>太极球</title>
+<style>
+  html,body{margin:0;height:100%;background:transparent;overflow:hidden;}
+  #orb{position:absolute;left:0;top:0;width:100%;height:100%;}
+  #orb canvas{width:100%;height:100%;display:block;border-radius:50%;}
+</style>
+</head>
+<body>
+<div id="orb"><canvas id="orbC" width="168" height="168"></canvas></div>
+<script>
+// 2026-12-21 S95：浮层版太极球 = 直接跑原来的 orb.js（同一个造型/配色/状态色），
+// 只是把 YWZJ 核心做个最小垫片：网关状态固定就绪；拖动/轻点由原生窗口接。
+window.YWZJ = {
+  core: {
+    $: function (sel) { return document.querySelector(sel); },
+    $all: function (sel) { return Array.prototype.slice.call(document.querySelectorAll(sel)); },
+    call: function () { return { ok: false }; },
+    toast: function () { }
+  },
+  state: { gw: { running: true, starting: false } }
+};
+// 屏蔽 App 里存过的球位置（本页面整个窗口就是球，不能被 setPos 挪走）
+try {
+  var _get = Storage.prototype.getItem;
+  Storage.prototype.getItem = function (k) {
+    if (k === 'ywzj_orb_pos') return null;
+    return _get.call(this, k);
+  };
+} catch (e) { }
+</script>
+<script src="modules/orb.js"></script>
+<script>
+  try { window.YWZJ.orb.init(); } catch (e) { }
+  window.__ovSetState = function (s) {
+    try { window.dispatchEvent(new CustomEvent('ywzj-voice-state', { detail: s })); } catch (e) { }
+  };
+</script>
+</body>
+</html>
