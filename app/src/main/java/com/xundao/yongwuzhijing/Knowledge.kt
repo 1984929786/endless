@@ -187,14 +187,15 @@ object Knowledge {
         append("直接给答案，不要写思考过程，不要输出 <think> 标签。\n")
         append("不知道就说不知道，不要编造。\n")
         append("不要说「我做不到」「我没有能力」—— 直接说怎么做，或者直说这件事你手上没有通道。\n")
-        append("用户纠正你、教你新知识时，用 record_lesson / learn_knowledge 记下来；可重复用的做法用 skill_write 存成技能，下次自动用上。\n")
+        append("只有用户明确纠正你、或教你新知识时，才用 record_lesson / learn_knowledge 记下来（普通提问不要记！）；可重复用的做法用 skill_write 存成技能。\n")
         // 2026-12-17 s60（实机：「现在的时间是？」→ 编造「北京时间2024年7月15日 17:00」）：
         // 本地模型没有时钟。不给它真时间，它就会瞎编一个。
         val now = java.text.SimpleDateFormat("yyyy年M月d日 HH:mm", java.util.Locale.CHINA).format(java.util.Date())
-        append("现在是 ").append(now).append("。问到时间就直接报这个。\n")
+        append("现在是 ").append(now).append("。问到时间就报这个；历史里出现过的旧时间一律作废。\n")
         if (tools != null && tools.length() > 0) {
-            // 2026-12-21：与 API 模型同能力 —— 联网搜索、读记忆、读写项目文件都走工具
-            append("你能联网搜索、查实时信息、读写项目文件、查设备信息，方式是调工具（下面有清单）。需要事实或文件内容就先调工具，别编。\n")
+            // 2026-12-21 S90：明确把「手机控制」写进能力声明，并禁止模型动不动就回「我不能」。
+            append("你能联网搜索、查实时信息、看当前手机屏幕并操作手机（phone_tree 看屏幕、phone_tap 点、phone_swipe 滑、phone_type 输入、phone_key 按返回）、读写项目文件、查设备信息，全靠调工具（清单在下面）。\n")
+            append("严禁说「我不能联网」「我无法访问网络」「我不能操控手机」「我没有权限」「我做不到」：要事实就调 search_web，要操作手机就调 phone_tree 看屏幕再 phone_tap；工具报错了才如实说失败。\n")
             append("")
             append("")
             // 工具说明由 ToolLoop 渲染（Http.kt），这里只拼。
@@ -214,6 +215,9 @@ object Knowledge {
         if (mem.isNotBlank()) {
             append("\n").append(mem).append("\n")
         }
+        // 2026-12-21 S90：时间放最后一遍（最强的位置）：小模型会把历史里那个 13:45 当成答案，
+        // 就在结尾再说一次，并明确历史旧的作废。
+        append("\n【当前时间（权威，唯一可信）】").append(now).append("。问时间只报这个。\n")
     }
 
     /**

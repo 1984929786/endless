@@ -703,6 +703,12 @@ object ToolLoop {
         // 2026-12-21：本地模型与 API 模型能力对齐（道友要求：能联网/搜索/调工具/能读能写）。
         // 工具集与 spec() 一致（除需审批的 run_shell 也保留，走同一审批队列）。
         add("current_time", "当前日期、时间、星期（手机时间）", JSONObject())
+        // 2026-12-21 S90：手机控制排前面（0.8B 对前面的工具更敏感）
+        add("phone_tree", "看手机当前屏幕的无障碍树（文字+中心坐标）", JSONObject())
+        add("phone_tap", "点屏幕某个坐标（来自 phone_tree 的中心）", JSONObject().put("x", "像素x").put("y", "像素y"))
+        add("phone_swipe", "滑动屏幕", JSONObject().put("x1", "起点x").put("y1", "起点y").put("x2", "终点x").put("y2", "终点y"))
+        add("phone_type", "往当前输入框写文字（先 tap 输入框）", JSONObject().put("text", "文字"))
+        add("phone_key", "系统键 back/home/recents/notifications", JSONObject().put("name", "键名"))
         add("search_web", "联网搜索实时信息：新闻、天气、股价、今天发生了什么", JSONObject().put("q", "搜索词"))
         add("recall_memory", "在长期记忆里找相关内容（以前说过的事、偏好）", JSONObject().put("q", "关键词"))
         add("remember_fact", "记住一条稳定事实（用户偏好、项目约定）", JSONObject().put("text", "要记住的内容"))
@@ -722,11 +728,6 @@ object ToolLoop {
         add("file_delete", "删除项目里的文件（软删）", JSONObject().put("path", "相对路径"))
         add("code_check", "对 JS/JSON 文件做语法自检", JSONObject().put("path", "相对路径"))
         add("run_shell", "申请执行 shell 命令（等用户在界面点同意后才会跑）", JSONObject().put("cmd", "要执行的命令").put("why", "为什么需要"))
-        add("phone_tree", "看手机当前屏幕的无障碍树（文字+中心坐标）", JSONObject())
-        add("phone_tap", "点屏幕某个坐标（来自 phone_tree 的中心）", JSONObject().put("x", "像素x").put("y", "像素y"))
-        add("phone_swipe", "滑动屏幕", JSONObject().put("x1", "起点x").put("y1", "起点y").put("x2", "终点x").put("y2", "终点y"))
-        add("phone_type", "往当前输入框写文字（先 tap 输入框）", JSONObject().put("text", "文字"))
-        add("phone_key", "系统键 back/home/recents/notifications", JSONObject().put("name", "键名"))
         return arr
     }
 

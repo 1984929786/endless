@@ -828,6 +828,8 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         val idChanged = writeIdentityCard()
         val apChanged = writeExecApprovals()
         seedLessons()
+        // 2026-12-21 S90：网关链路的 agent（API 模型）也能控手机：写 tools/phone.js + phone.sh + 技能
+        PhoneBridge.installWorkspaceFiles(File(root, "workspace"), nodeFile.absolutePath)
         ensureWorkspaceState()
         return before != after || idChanged || apChanged
     }
@@ -1165,6 +1167,11 @@ class GatewayLauncher private constructor(private val ctx: Context) {
 - **web_search / web_fetch** —— 搜网、抓网页
 - **memory_search / memory_get** —— 查长期记忆
 - **cron** —— 定时任务
+- **手机控制** —— 用 exec 跑 `sh tools/phone.sh tree` 看当前屏幕（带坐标），
+  `sh tools/phone.sh tap X Y` 点，`sh tools/phone.sh swipe X1 Y1 X2 Y2` 滑，
+  `sh tools/phone.sh type 文字` 输入，`sh tools/phone.sh key back` 系统键。
+  用户让你「打开 QQ / 点某个按钮 / 输入文字」时就用它：先 tree → tap → 再 tree 核实。
+  不要说「我不能操控手机」；工具报「手机控制没开」才让用户去无障碍里开。
 
 所以「下个歌」「存个文件」「跑个脚本」「帮我查一下」这些都是**我能做的**。
 先想用哪个工具，再动手。不要把三步能做完的事推回给用户。
