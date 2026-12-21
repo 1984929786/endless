@@ -14,6 +14,10 @@ object HandKit {
 
     private const val OFF = "手机控制没开：请用户到 设置 → 无障碍 → 已下载的服务 → 打开「永无止境」，开好后再说一次。"
 
+    private fun ensureOverlay(s: HandService) {
+        try { FloatOverlay.startIfNeeded(s) } catch (_: Throwable) {}
+    }
+
     fun enabled(ctx: Context): Boolean {
         if (HandService.instance != null) return true
         return try {
@@ -38,6 +42,7 @@ object HandKit {
 
     fun tree(ctx: Context): String {
         val s = HandService.instance ?: return OFF
+        ensureOverlay(s)
         val arr = try {
             s.tree()
         } catch (t: Throwable) {
@@ -77,6 +82,7 @@ object HandKit {
 
     fun tap(ctx: Context, x: Double, y: Double): String {
         val s = HandService.instance ?: return OFF
+        ensureOverlay(s)
         if (x <= 0 || y <= 0) return "坐标不对：要用 phone_tree 里「中心=x,y」的像素坐标。"
         val label = try {
             s.nodeTextAt(x.toFloat(), y.toFloat())
@@ -102,6 +108,7 @@ object HandKit {
 
     fun swipe(ctx: Context, x1: Double, y1: Double, x2: Double, y2: Double): String {
         val s = HandService.instance ?: return OFF
+        ensureOverlay(s)
         if (x1 <= 0 || y1 <= 0 || x2 <= 0 || y2 <= 0) return "坐标不对：要屏幕像素坐标。"
         val ok = try {
             s.swipe(x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat(), 300L)
@@ -114,6 +121,7 @@ object HandKit {
 
     fun type(ctx: Context, text: String): String {
         val s = HandService.instance ?: return OFF
+        ensureOverlay(s)
         if (text.isBlank()) return "文字为空"
         val r = try {
             s.typeText(text)
@@ -133,6 +141,7 @@ object HandKit {
 
     fun key(ctx: Context, name: String): String {
         val s = HandService.instance ?: return OFF
+        ensureOverlay(s)
         val ok = try {
             s.key(name)
         } catch (_: Throwable) {

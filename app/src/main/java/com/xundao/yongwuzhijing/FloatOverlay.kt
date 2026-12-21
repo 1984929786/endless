@@ -52,6 +52,12 @@ object FloatOverlay {
 
     fun isRunning(): Boolean = running
 
+    /** 2026-12-21 修：实机“API 模型能操作但看不到球”→ 之前用 applicationContext 的 WindowManager 加 TYPE_ACCESSIBILITY_OVERLAY，
+     *  没有无障碍服务 token → addView 直接抛异常被 catch 吞掉。现在必须用 AccessibilityService 自己的 Context。 */
+    fun startIfNeeded(c: Context) {
+        if (!running) start(c)
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     fun start(c: Context) {
         val app = c.applicationContext
@@ -59,7 +65,8 @@ object FloatOverlay {
             if (running) return@post
             try {
                 appCtx = app
-                wm = app.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                // 关键：WindowManager 必须拿服务自己的，不能拿 applicationContext 的（没 token）
+                wm = c.getSystemService(Context.WINDOW_SERVICE) as WindowManager
                 val dm = app.resources.displayMetrics
                 val d = dm.density
                 val size = (84 * d).toInt()
@@ -70,50 +77,8 @@ object FloatOverlay {
                 px = px.coerceIn(0, (dm.widthPixels - size).coerceAtLeast(0))
                 py = py.coerceIn(0, (dm.heightPixels - size).coerceAtLeast(0))
 
-                // 1) 特效层（全屏、不可触摸、透明 WebView）
-                val loader = WebViewAssetLoader.Builder()
-                    .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(app))
-                    .build()
-                assetLoader = loader
-                val w = WebView(app)
-                w.setBackgroundColor(0x00000000)
-                w.settings.javaScriptEnabled = true
-                w.settings.domStorageEnabled = true
-                w.settings.allowFileAccess = true
-                w.settings.mediaPlaybackRequiresUserGesture = false
-                w.settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
-                w.webViewClient = object : WebViewClient() {
-                    override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                        val u = request?.url ?: return null
-                        return try {
-                            loader.shouldInterceptRequest(u)
-                        } catch (_: Throwable) {
-                            null
-                        }
-                    }
-
-                    override fun onPageFinished(view: WebView?, url: String?) {
-                        pageReady = true
-                        flushJs()
-                    }
-                }
-                val flp = WindowManager.LayoutParams(
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                    PixelFormat.TRANSLUCENT
-                )
-                flp.gravity = Gravity.TOP or Gravity.START
-                wm?.addView(w, flp)
-                w.loadUrl("https://appassets.androidplatform.net/assets/ui/float.html")
-                wv = w
-
-                // 2) 太极球小窗（可触摸）
-                val b = BallView(app)
+                // 1) 太极球小窗（可触摸）—— 先加它，保证 WebView 出问题也能看到球
+                val b = BallView(c)
                 val blp = WindowManager.LayoutParams(
                     size, size,
                     WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -128,12 +93,60 @@ object FloatOverlay {
                 ball = b
                 ballLp = blp
 
+                // 2) 特效层（全屏、不可触摸、透明 WebView）
+                try {
+                    val loader = WebViewAssetLoader.Builder()
+                        .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(app))
+                        .build()
+                    assetLoader = loader
+                    val w = WebView(c)
+                    w.setBackgroundColor(0x00000000)
+                    w.settings.javaScriptEnabled = true
+                    w.settings.domStorageEnabled = true
+                    w.settings.allowFileAccess = true
+                    w.settings.mediaPlaybackRequiresUserGesture = false
+                    w.settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
+                    w.webViewClient = object : WebViewClient() {
+                        override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                            val u = request?.url ?: return null
+                            return try {
+                                loader.shouldInterceptRequest(u)
+                            } catch (_: Throwable) {
+                                null
+                            }
+                        }
+
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            pageReady = true
+                            flushJs()
+                        }
+                    }
+                    val flp = WindowManager.LayoutParams(
+                        WindowManager.LayoutParams.MATCH_PARENT,
+                        WindowManager.LayoutParams.MATCH_PARENT,
+                        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                        PixelFormat.TRANSLUCENT
+                    )
+                    flp.gravity = Gravity.TOP or Gravity.START
+                    wm?.addView(w, flp)
+                    w.loadUrl("https://appassets.androidplatform.net/assets/ui/float.html")
+                    wv = w
+                } catch (t: Throwable) {
+                    try { Diag.step(app, "浮层 WebView 失败: " + (t.message ?: t.javaClass.simpleName)) } catch (_: Throwable) {}
+                }
+
                 // 3) 语音状态 → 浮层人物/球
                 VoiceController.onOverlayState = { st -> onVoiceState(st) }
                 VoiceController.onOverlayHangup = { exitCall() }
                 running = true
-            } catch (_: Throwable) {
+                try { Diag.step(app, "浮层已加入（球 " + size + "px）") } catch (_: Throwable) {}
+            } catch (t: Throwable) {
                 running = false
+                try { Diag.step(app, "浮层启动失败: " + (t.message ?: t.javaClass.simpleName)) } catch (_: Throwable) {}
             }
         }
     }
