@@ -584,12 +584,13 @@ object FloatOverlay {
         inCall = true
         burstFinished = false
         hideOrb()
-        val m = dm()
-        val d = if (m.density > 0f) m.density else 3f
+        val d = dm().density.let { if (it > 0f) it else 3f }
         petRectFromBall()
         placePet()
         ensurePet()
         ensureFx()
+        val cx = px + ballSize / 2f
+        val cy = py + ballSize / 2f
         // 2026-12-21 S101：WebView 的 CSS 像素 = 物理像素 / density，之前直接传物理像素，
         // 目标落在画布外（屏 1080 物理 / 360 CSS）→ 粒子全部飞屏幕外看不到。这里换算成 CSS 像素。
         val k = if (d > 0f) d else 3f
