@@ -516,6 +516,16 @@ class NativeBridge(private val context: Context) {
         // 单动作命令（打开XX / 返回 / 看屏幕 / 下滑 / 点 x y / 输入 xx / 再来一次）
         // 本地语法表直接命中就当场执行（0 网络、0 推理），只有复杂任务才进模型。
         if (text.isNotBlank() && imgPaths.isEmpty()) {
+            // 2026-12-23 S111：常见聊天任务确定性执行（不靠 0.8B 模型演）。
+            val pt = try { PhoneTask.match(text) } catch (_: Throwable) { null }
+            if (pt != null) {
+                try { gw.appendUserMessage(sessionId, text) } catch (_: Throwable) {}
+                h.onFinish = { done -> gw.appendAssistantMessage(sessionId, done) }
+                val out = PhoneTask.run(context, pt, { h.isCancelled() }) { msg -> h.upsertStep(msg, done = true) }
+                h.appendText(out)
+                h.markDone()
+                return JSONObject().put("ok", true).put("id", hid).put("sessionId", sessionId).put("strategy", "instant")
+            }
             val fast = try { InstantKit.run(context, text) } catch (_: Throwable) { null }
             if (fast != null) {
                 try { gw.appendUserMessage(sessionId, text) } catch (_: Throwable) {}
@@ -701,7 +711,7 @@ class NativeBridge(private val context: Context) {
             // 而且 Gemma3 滑窗只有 512 tok：system + 工具清单就超了 → 每轮只会回「你好！」。
             // 对极小模型：不给工具清单，用极简 system（仅身份 + 时间）。
             val tiny = modelId.contains("270m", true) || modelId.contains("0.3b", true) || modelId.contains("500m", true)
-            val rawTools = if (tiny) JSONArray() else try { ToolLoop.localSpec() } catch (t: Throwable) { JSONArray() }
+            val localTools = if (tiny) JSONArray() else try { ToolLoop.localSpec() } catch (t: Throwable) { JSONArray() }
             // 2026-12-17 s59：以前把整段历史拼成「用户：…\n助手：…\n」当成一条 user 消息发。
             // MiniCPM5/Qwen3 的 chat template 会把它当「对话文本」续写：第 3 轮实机输出
             // 「用户：有什么能力？ 助手：有什么能力？」（答非所问）。
@@ -732,17 +742,6 @@ class NativeBridge(private val context: Context) {
                     upto = n - 1
                 }
             }
-            // 2026-12-22 S110：手机任务只给 5 个 phone_* 工具（工具越少 0.8B 越愿意调；避免编「已发送」）。
-            val phoneTask = InstantKit.isPhoneTask(lastUserText)
-            val localTools: JSONArray = if (phoneTask) {
-                val names = setOf("phone_tree", "phone_tap", "phone_swipe", "phone_type", "phone_key", "open_app")
-                val f = JSONArray()
-                for (i in 0 until rawTools.length()) {
-                    val o = rawTools.optJSONObject(i) ?: continue
-                    if (names.contains(o.optString("name"))) f.put(o)
-                }
-                f
-            } else rawTools
             // 2026-12-21：系统提示带上本轮问题相关的记忆 + 已有技能清单（技能可自造）。
             val localSys = Knowledge.localSysPrompt(context, localTools, lastUserText)
             s.setSystemPrompt(localSys)
@@ -805,8 +804,6 @@ class NativeBridge(private val context: Context) {
             }
             var lastSig = ""
             var lastKick = 0L
-            var forcedPhone = false
-            // 2026-12-22 S110e：统一 30 轮（MAX_ROUNDS），手机任务也用同一个上限。
             while (round < ToolLoop.MAX_ROUNDS) {
                 val out = StringBuilder()
                 // pending 已经包含累积的工具结果（见循环尾部）；msgs 仍保留真实历史
@@ -841,14 +838,6 @@ class NativeBridge(private val context: Context) {
                     com.xundao.yongwuzhijing.Diag.step(context, "本地出字 " + raw.length + "字: " + raw.take(120).replace("\n", " "))
                 } catch (_: Throwable) {}
                 val calls = try { ToolLoop.parseLocalCalls(raw) } catch (t: Throwable) { ArrayList<JSONObject>() }
-                // 2026-12-22 S110：手机任务里 0.8B 容易直接编「已发送」不调工具 → 强制重试一次。
-                if (phoneTask && !forcedPhone && round < ToolLoop.MAX_ROUNDS - 2 && calls.isEmpty()) {
-                    forcedPhone = true
-                    round++
-                    pending = "用户问题：" + lastUserText + "\n你不能直接回答已发送/已完成。现在必须调工具，先输出：\n" +
-                        "<tool_call>\n<function=phone_tree>\n</function>\n</tool_call>"
-                    continue
-                }
                 // 解析出调用：执行 → 把 tool 结果拼回 prompt 再问一轮
                 if (calls.isEmpty() || round >= ToolLoop.MAX_ROUNDS - 1) {
                     finalText = presentLocal(raw)

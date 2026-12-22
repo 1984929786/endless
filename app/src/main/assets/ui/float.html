@@ -57,7 +57,8 @@
     t.ps.push({
       x: t.sx + Math.cos(a) * rad, y: t.sy + Math.sin(a) * rad,
       vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 1.0,
-      tx: t.tx + (Math.random() - 0.5) * t.w * 1.15, ty: t.ty + (Math.random() - 0.5) * t.h * 1.15,
+      tx: Math.max(16, Math.min(innerWidth - 16, t.tx + (Math.random() - 0.5) * t.w * 1.15)),
+      ty: Math.max(16, Math.min(innerHeight - 16, t.ty + (Math.random() - 0.5) * t.h * 1.15)),
       age: 0, max: 0.9 + Math.random() * 1.1,
       size: 1.0 + Math.random() * 2.2,
       col: PALETTE[(Math.random() * PALETTE.length) | 0],
@@ -100,11 +101,17 @@
         p.vx *= 0.962; p.vy *= 0.962;
         p.x += p.vx; p.y += p.vy;
         var dx = p.x - t.tx, dy = p.y - t.ty;
-        var ca = Math.cos(p.spin), sa = Math.sin(p.spin);
+        // 2026-12-23 S111：原来每帧旋转 p.spin(最大 0.08 rad) 且绕目标旋转，
+        // 转 4 秒会绕好几圈，轨道半径=球到人物距离 → 粒子飞到屏幕外面。
+        // 改小旋转角 + 限制在屏幕内。
+        var ang = p.spin * 0.35;
+        var ca = Math.cos(ang), sa = Math.sin(ang);
         p.x = t.tx + dx * ca - dy * sa;
         p.y = t.ty + dx * sa + dy * ca;
         p.x += (p.tx - p.x) * 0.016;
         p.y += (p.ty - p.y) * 0.016;
+        p.x = Math.max(8, Math.min(innerWidth - 8, p.x));
+        p.y = Math.max(8, Math.min(innerHeight - 8, p.y));
       }
       var tw = 0.55 + 0.45 * Math.sin(p.age * 9 + p.ph);
       var alpha = collapse ? (0.62 + 0.38 * cf) : Math.max(0, 1 - p.age / p.max) * (0.42 + 0.58 * tw);

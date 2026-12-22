@@ -132,10 +132,6 @@ object PhoneBridge {
             val text = when (path) {
                 "/ping" -> "手机控制在线"
                 "/tree" -> HandKit.tree(ctx)
-                "/open" -> {
-                    val o = JSONObject(body)
-                    InstantKit.openApp(ctx, o.optString("name")) ?: ("没找到应用：" + o.optString("name"))
-                }
                 "/tap" -> {
                     val o = JSONObject(body)
                     HandKit.tap(ctx, o.optDouble("x", -1.0), o.optDouble("y", -1.0))
@@ -167,7 +163,6 @@ object PhoneBridge {
 //   node phone.js swipe X1 Y1 X2 Y2
 //   node phone.js type 文字
 //   node phone.js key back|home|recents|notifications
-//   node phone.js open QQ
 const http = require('http');
 const TOKEN = 'ywzj0f3a9c71b24d58e6a1c0b7f9d2e4a';
 function call(method, p, body) {
@@ -197,8 +192,7 @@ function call(method, p, body) {
     else if (c === 'swipe') r = await call('POST', '/swipe', { x1: Number(a[1]), y1: Number(a[2]), x2: Number(a[3]), y2: Number(a[4]) });
     else if (c === 'type') r = await call('POST', '/type', { text: a.slice(1).join(' ') });
     else if (c === 'key') r = await call('POST', '/key', { name: a[1] || '' });
-    else if (c === 'open') r = await call('POST', '/open', { name: a.slice(1).join(' ') });
-    else { console.log('用法: phone.js tree | tap X Y | swipe X1 Y1 X2 Y2 | type 文字 | key back|home|recents | open 应用名'); process.exit(2); }
+    else { console.log('用法: phone.js tree | tap X Y | swipe X1 Y1 X2 Y2 | type 文字 | key back|home|recents'); process.exit(2); }
     console.log(r.text || JSON.stringify(r));
     process.exit(r && r.ok ? 0 : 1);
   } catch (e) {
@@ -219,13 +213,12 @@ description: 看手机当前屏幕并操作手机（点按、滑动、输入文�
 网关链路的 exec 跑这几个命令（在 workspace 目录下）：
 
 - `sh tools/phone.sh tree` —— 看当前屏幕：每行「[序号] 文字 (类) 中心=x,y 可点/可输入」
-- `sh tools/phone.sh open QQ` —— 按应用名直接打开 App（比在桌面找图标快）
 - `sh tools/phone.sh tap X Y` —— 点坐标（用 tree 里的 中心=x,y）
 - `sh tools/phone.sh swipe X1 Y1 X2 Y2` —— 滑动
 - `sh tools/phone.sh type 文字` —— 往焦点输入框写文字（先 tap 输入框）
 - `sh tools/phone.sh key back` —— 系统键：back / home / recents / notifications
 
-流程：要先打开某个 App 优先用 `open 应用名`；再 tree → 按坐标 tap → 再 tree 核实；输入先 tap 输入框再 type。
+流程：先 tree → 按坐标 tap → 再 tree 核实；输入先 tap 输入框再 type。
 速度：能用一条 exec 串起来就别分成多条（少来回、更快），例如：`sh tools/phone.sh tap X Y && sleep 0.4 && sh tools/phone.sh tree`。
 聊天/发消息场景：输入框是 tree 里标了「可输入」的节点（通常就1个，在屏幕底部），先 tap 它中心再 type；发送按钮固定在输入框右侧（屏幕右下，文字「发送」，可点），**不需要滑动屏幕找**，直接 tree 里找「发送」节点点它的中心坐标；输入框里已经有字时就差这一步，点完就完成，不要再滑/乱点。
 报「手机控制没开」时：让用户到 设置→无障碍→已下载的服务→打开「永无止境」。

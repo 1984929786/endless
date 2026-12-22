@@ -17,11 +17,6 @@ object InstantKit {
     // 只要出现这些词/标点，就是「任务」而不是单动作 → 交回模型（同 Freefall 的 TASKY 护栏）
     private val TASKY = Regex("(然后|并且|接着|之后|再点|再给|给|发给|发送|搜索|查一下|帮我搜|把|让|和|与|以及|里面|里的|[，,;；。])")
     private val APP_TASKY = Regex("(然后|并且|接着|给|发|搜|查|找|把|让|[，,;；。])")
-    // 2026-12-22 S110：判断是不是「要操作手机」的任务（本地模型/语音路由共用）
-    private val PHONE_TASK = Regex(
-        "(打开|启动|点击|点一下|滑动|滑一下|上滑|下滑|输入|打字|看屏幕|看下屏幕|看当前屏幕|操作手机|发送|发给|删除|返回|主页|桌面|通知栏|QQ|微信|支付宝|淘宝|抖音|相机|设置里|消息)"
-    )
-    fun isPhoneTask(text: String): Boolean = PHONE_TASK.containsMatchIn(text)
     private val POLITE = Regex("^(?:请|请你|帮我|请帮我|麻烦你?|帮忙|给我)\\s*")
     private val TAIL = Regex("[.!！。?？]+$")
 
@@ -99,7 +94,6 @@ object InstantKit {
         return HandKit.swipe(ctx, x.toDouble(), y1.toDouble(), x.toDouble(), y2.toDouble())
     }
 
-    /** 按应用名打开 App（先精确匹配 label/包名，再唯一包含匹配）；找不到返回 null。 */
     fun openApp(ctx: Context, name: String): String? {
         return try {
             val pm = ctx.packageManager

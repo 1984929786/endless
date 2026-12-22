@@ -25,6 +25,9 @@ class VoiceFastLlm(
     companion object {
         const val PHONE_SESSION = "voice-phone"
         private val STOP_WORDS = setOf("停止", "停下", "别动", "别动了", "不要动了", "取消", "停", "stop")
+        private val PHONE_TASK = Regex(
+            "(打开|启动|点击|点一下|滑动|滑一下|上滑|下滑|输入|打字|看屏幕|看下屏幕|看当前屏幕|操作手机|发送|发给|删除|返回|主页|桌面|通知栏|QQ|微信|支付宝|淘宝|抖音|相机|设置里|给我)"
+        )
     }
 
     @Volatile private var phoneRef: LlmStream? = null
@@ -60,7 +63,22 @@ class VoiceFastLlm(
             return CancelHandle { }
         }
 
-        // 2) Freefall 式免模型快路径（单动作）
+        // 2) 常见聊天任务：本地确定性执行（打开X给Y发送信息：Z）
+        val pt = try { PhoneTask.match(t) } catch (_: Throwable) { null }
+        if (pt != null) {
+            val stopped = java.util.concurrent.atomic.AtomicBoolean(false)
+            Thread({
+                try {
+                    val res = PhoneTask.run(app, pt, { stopped.get() })
+                    if (!stopped.get()) { onChunk(spoken(res)); onDone() }
+                } catch (e: Throwable) {
+                    if (!stopped.get()) onError(e)
+                }
+            }, "voice-phone-task").start()
+            return CancelHandle { stopped.set(true) }
+        }
+
+        // 2b) Freefall 式免模型快路径（单动作）
         val fast = try { InstantKit.run(app, t) } catch (_: Throwable) { null }
         if (fast != null) {
             onChunk(spoken(fast))
@@ -69,7 +87,7 @@ class VoiceFastLlm(
         }
 
         // 3) 复杂手机任务 → 带工具的网关 agent（只给本轮原话，不把闲聊历史塞进去）
-        if (InstantKit.isPhoneTask(t)) {
+        if (PHONE_TASK.containsMatchIn(t)) {
             val p = phone()
             if (p != null) {
                 val h = p.send(t, onChunk, onDone, onError)

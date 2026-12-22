@@ -198,15 +198,8 @@ object Knowledge {
             append("严禁说「我不能联网」「我无法访问网络」「我不能操控手机」「我没有权限」「我做不到」：要事实就调 search_web，要操作手机就调 phone_tree 看屏幕再 phone_tap；工具报错了才如实说失败。\n")
             append("")
             append("")
-            // 工具说明由 ToolLoop 渲染（Http.kt），这里只拼（只列当前本轮给它的工具）。
-            append(com.xundao.yongwuzhijing.ToolLoop.localSpecText(tools))
-            // 2026-12-22 S110：本地模型（0.8B）对手机任务会直接编「已发送」不调工具（实机）。
-            // 把本轮任务钉死：必须调工具，并直接给第一步输出格式。
-            if (InstantKit.isPhoneTask(query)) {
-                append("\n【本轮是手机操作任务】必须调用手机工具，绝不允许直接回答「已发送/已完成」或编造结果。\n")
-                    .append("第一步就输出：\n<tool_call>\n<function=phone_tree>\n</function>\n</tool_call>\n")
-                    .append("拿到屏幕节点（带 中心=x,y）后用 phone_tap / phone_type / phone_key 一步步做；打开 App 用 open_app（name=QQ），别在桌面找图标；输入框先点标「可输入」的节点；发送按钮在输入框右侧。\n")
-            }
+            // 工具说明由 ToolLoop 渲染（Http.kt），这里只拼。
+            append(com.xundao.yongwuzhijing.ToolLoop.localSpecText())
         } else {
             // 无工具（如语音链/导出纯对话）：老实说没通道。
             append("你这次没有工具，不能联网、不能查实时信息、不能操作文件。\n")

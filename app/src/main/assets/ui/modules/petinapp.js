@@ -54,7 +54,8 @@ function burstTo(rect, onDone) {
     particles.push({
       x: ox + Math.cos(a) * rad, y: oy + Math.sin(a) * rad,
       vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 1.0,
-      tx: tx + (Math.random() - 0.5) * W * 1.15, ty: ty + (Math.random() - 0.5) * H * 1.15,
+      tx: Math.max(16, Math.min(innerWidth - 16, tx + (Math.random() - 0.5) * W * 1.15)),
+      ty: Math.max(16, Math.min(innerHeight - 16, ty + (Math.random() - 0.5) * H * 1.15)),
       age: 0, max: 0.9 + Math.random() * 1.1,
       size: 1.0 + Math.random() * 2.2,
       col: PALETTE[(Math.random() * PALETTE.length) | 0],
@@ -96,11 +97,15 @@ function burstTo(rect, onDone) {
         p.vx *= 0.962; p.vy *= 0.962;
         p.x += p.vx; p.y += p.vy;
         const dx = p.x - tx, dy = p.y - ty;
-        const ca = Math.cos(p.spin), sa = Math.sin(p.spin);
+        // 2026-12-23 S111：旋转角改小 + 屏幕内限位（同上，防粒子飞出屏幕）
+        const ang = p.spin * 0.35;
+        const ca = Math.cos(ang), sa = Math.sin(ang);
         p.x = tx + dx * ca - dy * sa;
         p.y = ty + dx * sa + dy * ca;
         p.x += (p.tx - p.x) * 0.016;
         p.y += (p.ty - p.y) * 0.016;
+        p.x = Math.max(8, Math.min(innerWidth - 8, p.x));
+        p.y = Math.max(8, Math.min(innerHeight - 8, p.y));
       }
       const tw = 0.55 + 0.45 * Math.sin(p.age * 9 + p.ph);
       const alpha = collapse ? (0.62 + 0.38 * cf) : Math.max(0, 1 - p.age / p.max) * (0.42 + 0.58 * tw);

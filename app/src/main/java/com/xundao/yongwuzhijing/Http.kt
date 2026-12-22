@@ -590,8 +590,7 @@ object GatewayClient {
  *     要做真正的命令执行，走 GitHub CI（源码推送 → 云端编译 → 拉回产物）。
  */
 object ToolLoop {
-    // 2026-12-22 S110e（道友）：内置模型所有任务统一提到 30 轮（防死循环靠同签名重复即停）。
-    const val MAX_ROUNDS = 30
+    const val MAX_ROUNDS = 6
 
     /** 本地模型允许调的工具名（用于解析时过滤：模型在正文里写 JSON 不会被当成工具调用） */
     private val LOCAL_TOOL_NAMES: Set<String> by lazy {
@@ -691,8 +690,6 @@ object ToolLoop {
             JSONArray().put("text"))
         add("phone_key", "按系统键：back（返回）/ home（桌面）/ recents（多任务）/ notifications（通知栏）。",
             JSONObject().put("name", pArg), JSONArray().put("name"))
-        add("open_app", "按应用名打开手机上的 App（如 QQ、微信、设置）。",
-            JSONObject().put("name", pArg), JSONArray().put("name"))
         return arr
     }
 
@@ -712,9 +709,8 @@ object ToolLoop {
         // 2026-12-21：本地模型与 API 模型能力对齐（道友要求：能联网/搜索/调工具/能读能写）。
         // 工具集与 spec() 一致（除需审批的 run_shell 也保留，走同一审批队列）。
         add("current_time", "当前日期、时间、星期（手机时间）", JSONObject())
-        // 2026-12-22 S110c：手机任务本地模型没有 launch 通道，找图标要好几轮；直接给 open_app。
+        // 2026-12-21 S90：手机控制排前面（0.8B 对前面的工具更敏感）
         add("phone_tree", "看手机当前屏幕的无障碍树（文字+中心坐标）", JSONObject())
-        add("open_app", "按应用名打开手机上的 App（如 QQ、微信、设置）；比在桌面找图标快", JSONObject().put("name", "应用名"))
         add("phone_tap", "点屏幕某个坐标（来自 phone_tree 的中心）", JSONObject().put("x", "像素x").put("y", "像素y"))
         add("phone_swipe", "滑动屏幕", JSONObject().put("x1", "起点x").put("y1", "起点y").put("x2", "终点x").put("y2", "终点y"))
         add("phone_type", "往当前输入框写文字（先 tap 输入框）", JSONObject().put("text", "文字"))
@@ -742,8 +738,8 @@ object ToolLoop {
     }
 
     /** 把 localSpec() 渲染成给本地小模型看的纯文本工具说明 */
-    fun localSpecText(tools: JSONArray = localSpec()): String {
-        val arr = tools
+    fun localSpecText(): String {
+        val arr = localSpec()
         val sb = StringBuilder()
         // 2026-12-21：改成 Qwen3.5 模板原生的 <tool_call><function=..><parameter=..> 格式，
         // 与它的训练模板一致，0.8B 成功率比自造的 <function name=""> 高。
@@ -752,7 +748,6 @@ object ToolLoop {
             .append("一次只给一个调用，拿到结果后再决定下一步；不需要工具时直接回答，不要写 <tool_call>。\n")
             .append("例：<tool_call>\n<function=search_web>\n<parameter=q>\n今天成都天气\n</parameter>\n</function>\n</tool_call>\n")
             .append("例：<tool_call>\n<function=file_read>\n<parameter=path>\n项目说明.md\n</parameter>\n</function>\n</tool_call>\n")
-            .append("例（看手机屏幕）：<tool_call>\n<function=phone_tree>\n</function>\n</tool_call>\n")
             .append("文件路径都写相对项目目录的（如 notes/a.md），不要绝对路径和 ..。\n")
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
@@ -975,7 +970,6 @@ object ToolLoop {
                 "code_check" -> ProjectKit.check(ctx, projRoot, a.optString("path"))
                 "phone_tree" -> HandKit.tree(ctx)
                 "phone_tap" -> HandKit.tap(ctx, a.optDouble("x", -1.0), a.optDouble("y", -1.0))
-                "open_app" -> InstantKit.openApp(ctx, a.optString("name")) ?: ("没找到应用：" + a.optString("name") + "（先 phone_tree 看桌面图标名）")
                 "phone_swipe" -> HandKit.swipe(ctx, a.optDouble("x1", -1.0), a.optDouble("y1", -1.0), a.optDouble("x2", -1.0), a.optDouble("y2", -1.0))
                 "phone_type" -> HandKit.type(ctx, a.optString("text"))
                 "phone_key" -> HandKit.key(ctx, a.optString("name"))
