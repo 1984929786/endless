@@ -226,6 +226,11 @@ object FloatOverlay {
                 orbLp = blp
                 ow.loadUrl("https://appassets.androidplatform.net/assets/ui/orbfloat.html")
 
+                // S104：浮层就绪 4 秒后空闲预加载人物（不占转场时间，也不挡触摸）
+                main.postDelayed({
+                    try { if (running && pet == null) { petRectFromBall(); ensurePet() } } catch (_: Throwable) {}
+                }, 4000)
+
                 VoiceController.onOverlayState = { st -> onVoiceState(st) }
                 VoiceController.onOverlayHangup = { exitCall() }
                 running = true
@@ -359,30 +364,43 @@ object FloatOverlay {
     // 2026-12-22 S102：原来转场 5 秒结束后才 new WebView 加载 petfloat + 15MB VRM，
     // 实机有约 4 秒空白（道友说的「黑暗」）。改为 beginCall 就提前建好小窗、
     // 藏在全屏粒子层下面预热（FLAG_NOT_TOUCHABLE），转场一结束直接揭开。
+    private fun petRectFromBall() {
+        val m = dm()
+        val d = if (m.density > 0f) m.density else 3f
+        petW = (132 * d).toInt()
+        petH = (198 * d).toInt()
+        val cx = px + ballSize / 2f
+        val cy = py + ballSize / 2f
+        petX = (cx - petW / 2f).toInt().coerceIn(0, (m.widthPixels - petW).coerceAtLeast(0))
+        petY = (cy - petH / 2f).toInt().coerceIn(0, (m.heightPixels - petH).coerceAtLeast(0))
+    }
+
+    // S104：人物改为浮层启动后空闲预加载一次（只 load 不渲染，透明窗口不挡触摸）；
+    // 转场时不再加载 15MB VRM，避免跟粒子动画抢 CPU/GPU；挂断只 hide 不销毁，下次秒开。
     private fun ensurePet() {
         main.post {
-            if (!inCall) return@post
             val c = winCtx ?: return@post
             if (pet != null) return@post
             try {
                 val w = makeWebView(c)
+                w.alpha = 0f
                 w.addJavascriptInterface(object {
                     @JavascriptInterface
                     fun ready() {
                         main.post {
                             petLoaded = true
-                            if (burstFinished) petJs("window.__pf&&window.__pf.show()")
+                            if (burstFinished && inCall) petJs("window.__pf&&window.__pf.show()")
                         }
                     }
                 }, "PfNative")
                 w.webViewClient = object : WebViewClient() {
                     override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? = intercept(request)
                     override fun onPageFinished(view: WebView?, url: String?) {
-                        if (!inCall) { removePet(); return }
+                        if (!running) { removePet(); return }
                         petReady = true
                         flushPet()
                         petJs("window.__pf&&window.__pf.begin()")
-                        if (voiceState.isNotEmpty()) petJs("window.__pf&&window.__pf.state(" + org.json.JSONObject.quote(voiceState) + ")")
+                        if (inCall && voiceState.isNotEmpty()) petJs("window.__pf&&window.__pf.state(" + org.json.JSONObject.quote(voiceState) + ")")
                     }
                 }
                 w.setOnTouchListener { _, ev ->
@@ -450,11 +468,35 @@ object FloatOverlay {
         main.post {
             val w = pet ?: return@post
             val lp = petLp ?: return@post
+            try { w.alpha = 1f } catch (_: Throwable) {}
             try {
                 lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
                 wm?.updateViewLayout(w, lp)
             } catch (_: Throwable) {}
             if (petLoaded) petJs("window.__pf&&window.__pf.show()")
+        }
+    }
+
+    /** 挂断：不销毁 WebView（下次通话秒开），只隐藏 + 停渲染并禁止触摸 */
+    private fun hidePet() {
+        main.post {
+            val w = pet ?: return@post
+            val lp = petLp ?: return@post
+            petJs("window.__pf&&window.__pf.hide()")
+            try { w.alpha = 0f } catch (_: Throwable) {}
+            try {
+                lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                wm?.updateViewLayout(w, lp)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun placePet() {
+        main.post {
+            val w = pet ?: return@post
+            val lp = petLp ?: return@post
+            lp.x = petX; lp.y = petY
+            try { wm?.updateViewLayout(w, lp) } catch (_: Throwable) {}
         }
     }
 
@@ -544,12 +586,8 @@ object FloatOverlay {
         hideOrb()
         val m = dm()
         val d = if (m.density > 0f) m.density else 3f
-        petW = (132 * d).toInt()
-        petH = (198 * d).toInt()
-        val cx = px + ballSize / 2f
-        val cy = py + ballSize / 2f
-        petX = (cx - petW / 2f).toInt().coerceIn(0, (m.widthPixels - petW).coerceAtLeast(0))
-        petY = (cy - petH / 2f).toInt().coerceIn(0, (m.heightPixels - petH).coerceAtLeast(0))
+        petRectFromBall()
+        placePet()
         ensurePet()
         ensureFx()
         // 2026-12-21 S101：WebView 的 CSS 像素 = 物理像素 / density，之前直接传物理像素，
@@ -565,7 +603,7 @@ object FloatOverlay {
         if (!inCall && pet == null) return
         inCall = false
         try { VoiceController.stop() } catch (_: Throwable) {}
-        removePet()
+        hidePet()
         removeFx()
         showOrb()
     }

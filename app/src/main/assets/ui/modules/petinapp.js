@@ -17,7 +17,7 @@ let stage, petCanvas, fx, fctx, orbHost;
 /* ===== 2D 粒子层 ===== */
 function sizeFx() {
   if (!fx) return;
-  const d = Math.min(window.devicePixelRatio || 1, 2);
+  const d = Math.min(window.devicePixelRatio || 1, 1.5);
   fx.width = Math.round(innerWidth * d);
   fx.height = Math.round(innerHeight * d);
   fctx.setTransform(d, 0, 0, d, 0, 0);
@@ -68,11 +68,7 @@ function burstTo(rect, onDone) {
     const dt = last ? Math.min(0.05, (now - last) / 1000) : 0.016;
     last = now;
     if (!talking) { fctx.globalCompositeOperation = 'source-over'; fctx.globalAlpha = 1; fctx.clearRect(0, 0, innerWidth, innerHeight); return; }
-    // 透明层拖尾：destination-out 逐帧抠掉一点透明度
-    fctx.globalCompositeOperation = 'destination-out';
-    fctx.fillStyle = 'rgba(0,0,0,0.26)';
-    fctx.fillRect(0, 0, innerWidth, innerHeight);
-    fctx.globalCompositeOperation = 'source-over';
+    fctx.clearRect(0, 0, innerWidth, innerHeight);
     if (!done) {
       if (t < COLLAPSE_AT) {
         if (particles.length < 200) {
@@ -86,7 +82,7 @@ function burstTo(rect, onDone) {
     }
     const collapse = t >= COLLAPSE_AT;
     const cf = collapse ? Math.min(1, Math.max(0, (t - COLLAPSE_AT) / (DUR - COLLAPSE_AT))) : 0;
-    fctx.globalCompositeOperation = 'lighter';
+    fctx.globalCompositeOperation = 'source-over';
     for (let i = particles.length - 1; i >= 0; i--) {
       const p = particles[i];
       p.age += dt;

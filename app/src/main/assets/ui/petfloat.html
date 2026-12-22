@@ -30,6 +30,7 @@ import { createPet } from './modules/pet3d.js';
 const cvs = document.getElementById('petCanvas');
 const st = document.getElementById('st');
 let pet = null;
+let loaded = false, wantShow = false;
 let stTimer = 0;
 
 function setSt(t) {
@@ -43,28 +44,39 @@ function flash(t) {
   stTimer = setTimeout(function () { setSt(''); }, 1300);
 }
 
+function activate() {
+  if (!pet) return;
+  pet.start();
+  pet.setEmotion('happy');
+  pet.play('idle');
+}
+
 window.__pf = {
-  show: function () { cvs.style.opacity = '1'; },
+  // S104：begin 只加载模型不渲染；show/hide 控制渲染与淡入淡出（挂断不销毁 WebView，下次秒开）
+  show: function () {
+    wantShow = true;
+    cvs.style.opacity = '1';
+    if (loaded) activate();
+  },
+  hide: function () {
+    wantShow = false;
+    cvs.style.opacity = '0';
+    if (pet) { try { pet.stop(); } catch (e) { } }
+    setSt('');
+  },
   begin: function () {
-    if (!pet) {
-      pet = createPet({ canvas: cvs, basePath: './' });
-      pet.onError(function () { });
-      pet.load(function () { }).then(function () {
-        pet.setIdleActions(['wave', 'shift', 'think', 'shrug', 'nod', 'bashful']);
-        pet.start();
-        pet.setEmotion('happy');
-        pet.play('idle');
-        try { if (window.PfNative && PfNative.ready) PfNative.ready(); } catch (e) { }
-      }).catch(function () {
-        setSt('形象加载失败');
-        try { if (window.PfNative && PfNative.ready) PfNative.ready(); } catch (e) { }
-      });
-    } else {
-      pet.start();
-      pet.setEmotion('happy');
-      pet.play('idle');
+    if (pet) { if (loaded && wantShow) activate(); return; }
+    pet = createPet({ canvas: cvs, basePath: './' });
+    pet.onError(function () { });
+    pet.load(function () { }).then(function () {
+      loaded = true;
+      pet.setIdleActions(['wave', 'shift', 'think', 'shrug', 'nod', 'bashful']);
       try { if (window.PfNative && PfNative.ready) PfNative.ready(); } catch (e) { }
-    }
+      if (wantShow) activate();
+    }).catch(function () {
+      setSt('形象加载失败');
+      try { if (window.PfNative && PfNative.ready) PfNative.ready(); } catch (e) { }
+    });
   },
   state: function (s) {
     if (s === 'LISTENING' || s === 'LOADING' || s === 'INTERRUPTED') setSt('在听…');
