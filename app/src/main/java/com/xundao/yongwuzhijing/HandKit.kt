@@ -3,6 +3,7 @@ package com.xundao.yongwuzhijing
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import org.json.JSONObject
 
 /**
  * 2026-12-21 S89：模型调 phone_* 工具时落到这里。
