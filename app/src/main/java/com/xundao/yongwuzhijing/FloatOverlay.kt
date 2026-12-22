@@ -53,6 +53,8 @@ object FloatOverlay {
     private var pet: WebView? = null
     private var petLp: WindowManager.LayoutParams? = null
     private var petReady = false
+    private var petLoaded = false
+    private var burstFinished = false
     private val petPending = ArrayList<String>()
     private var petX = -1
     private var petY = -1
@@ -354,16 +356,29 @@ object FloatOverlay {
     }
 
     // ===== 3D 人物小窗（可拖，轻点挂断） =====
-    private fun showPet() {
+    // 2026-12-22 S102：原来转场 5 秒结束后才 new WebView 加载 petfloat + 15MB VRM，
+    // 实机有约 4 秒空白（道友说的「黑暗」）。改为 beginCall 就提前建好小窗、
+    // 藏在全屏粒子层下面预热（FLAG_NOT_TOUCHABLE），转场一结束直接揭开。
+    private fun ensurePet() {
         main.post {
             if (!inCall) return@post
             val c = winCtx ?: return@post
             if (pet != null) return@post
             try {
                 val w = makeWebView(c)
+                w.addJavascriptInterface(object {
+                    @JavascriptInterface
+                    fun ready() {
+                        main.post {
+                            petLoaded = true
+                            if (burstFinished) petJs("window.__pf&&window.__pf.show()")
+                        }
+                    }
+                }, "PfNative")
                 w.webViewClient = object : WebViewClient() {
                     override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? = intercept(request)
                     override fun onPageFinished(view: WebView?, url: String?) {
+                        if (!inCall) { removePet(); return }
                         petReady = true
                         flushPet()
                         petJs("window.__pf&&window.__pf.begin()")
@@ -411,7 +426,9 @@ object FloatOverlay {
                 }
                 val lp = WindowManager.LayoutParams(
                     petW, petH, winType,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                     PixelFormat.TRANSLUCENT
                 )
                 lp.gravity = Gravity.TOP or Gravity.START
@@ -428,11 +445,25 @@ object FloatOverlay {
         }
     }
 
+    /** 转场结束：揭开预热好的人物小窗（去掉 NOT_TOUCHABLE，淡入） */
+    private fun revealPet() {
+        main.post {
+            val w = pet ?: return@post
+            val lp = petLp ?: return@post
+            try {
+                lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                wm?.updateViewLayout(w, lp)
+            } catch (_: Throwable) {}
+            if (petLoaded) petJs("window.__pf&&window.__pf.show()")
+        }
+    }
+
     private fun removePet() {
         main.post {
             try { pet?.let { wm?.removeView(it); it.destroy() } } catch (_: Throwable) {}
             pet = null
             petReady = false
+            petLoaded = false
             petPending.clear()
         }
     }
@@ -488,7 +519,8 @@ object FloatOverlay {
                 return@post
             }
             removeFx()
-            showPet()
+            burstFinished = true
+            revealPet()
         }
     }
 
@@ -508,6 +540,7 @@ object FloatOverlay {
     private fun beginCall() {
         val c = appCtx ?: return
         inCall = true
+        burstFinished = false
         hideOrb()
         val m = dm()
         val d = if (m.density > 0f) m.density else 3f
@@ -517,6 +550,7 @@ object FloatOverlay {
         val cy = py + ballSize / 2f
         petX = (cx - petW / 2f).toInt().coerceIn(0, (m.widthPixels - petW).coerceAtLeast(0))
         petY = (cy - petH / 2f).toInt().coerceIn(0, (m.heightPixels - petH).coerceAtLeast(0))
+        ensurePet()
         ensureFx()
         // 2026-12-21 S101：WebView 的 CSS 像素 = 物理像素 / density，之前直接传物理像素，
         // 目标落在画布外（屏 1080 物理 / 360 CSS）→ 粒子全部飞屏幕外看不到。这里换算成 CSS 像素。

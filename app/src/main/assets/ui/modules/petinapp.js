@@ -17,74 +17,124 @@ let stage, petCanvas, fx, fctx, orbHost;
 /* ===== 2D 粒子层 ===== */
 function sizeFx() {
   if (!fx) return;
-  fx.width = innerWidth; fx.height = innerHeight;
+  const d = Math.min(window.devicePixelRatio || 1, 2);
+  fx.width = Math.round(innerWidth * d);
+  fx.height = Math.round(innerHeight * d);
+  fctx.setTransform(d, 0, 0, d, 0, 0);
+}
+const glowCache = {};
+function glowOf(col) {
+  if (glowCache[col]) return glowCache[col];
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grd.addColorStop(0, 'rgba(255,255,255,0.95)');
+  grd.addColorStop(0.22, 'rgba(' + col + ',0.88)');
+  grd.addColorStop(0.55, 'rgba(' + col + ',0.30)');
+  grd.addColorStop(1, 'rgba(' + col + ',0)');
+  g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
+  glowCache[col] = c;
+  return c;
 }
 let particles = [];
-// 2026-12-21 S99：转场粒子 5 秒，丰富彩色动态，最后瞬间收拢组成人物
-const PALETTE = ['255,196,64', '255,120,80', '120,230,255', '180,140,255', '255,110,200', '140,255,170', '255,240,180'];
+// 2026-12-22 S102：转场粒子提质（DPR 清晰 + glow 精灵 + 拖尾 + 涡旋 + 收拢闪光）
+const PALETTE = ['255,196,64', '255,150,80', '120,230,255', '180,150,255', '255,110,200', '140,255,180', '90,160,255'];
 function burstTo(rect, onDone) {
   const cx = orbHost.getBoundingClientRect();
   const ox = cx.left + cx.width / 2, oy = cx.top + cx.height / 2;
   const tx = rect.x + rect.w / 2, ty = rect.y + rect.h / 2;
   const W = rect.w, H = rect.h;
-  const DUR = 5.0, COLLAPSE_AT = 4.25;
+  const DUR = 5.0, COLLAPSE_AT = 4.25, FLASH_DUR = 0.34;
   particles = [];
-  let t0 = performance.now(), last = 0;
+  let t0 = performance.now(), last = 0, done = false, doneAt = 0;
   function spawn() {
     const a = Math.random() * Math.PI * 2;
-    const rad = Math.random() * 16;
+    const rad = Math.random() * 18;
+    const sp = 1.6 + Math.random() * 4.4;
     particles.push({
       x: ox + Math.cos(a) * rad, y: oy + Math.sin(a) * rad,
-      vx: Math.cos(a) * (2 + Math.random() * 5), vy: Math.sin(a) * (2 + Math.random() * 5) - 1.2,
-      tx: tx + (Math.random() - 0.5) * W * 1.1, ty: ty + (Math.random() - 0.5) * H * 1.1,
-      age: 0, max: 0.8 + Math.random() * 1.0,
-      size: 1.1 + Math.random() * 2.4,
+      vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 1.0,
+      tx: tx + (Math.random() - 0.5) * W * 1.15, ty: ty + (Math.random() - 0.5) * H * 1.15,
+      age: 0, max: 0.9 + Math.random() * 1.1,
+      size: 1.0 + Math.random() * 2.2,
       col: PALETTE[(Math.random() * PALETTE.length) | 0],
-      spin: (Math.random() < 0.5 ? -1 : 1) * (0.015 + Math.random() * 0.05),
-      ph: Math.random() * 6.28
+      spin: (Math.random() < 0.5 ? -1 : 1) * (0.020 + Math.random() * 0.060),
+      ph: Math.random() * 6.28,
+      big: Math.random() < 0.08
     });
   }
   (function step(now) {
     const t = (now - t0) / 1000;
     const dt = last ? Math.min(0.05, (now - last) / 1000) : 0.016;
     last = now;
-    if (!talking) { fctx.clearRect(0, 0, fx.width, fx.height); return; }
-    fctx.clearRect(0, 0, fx.width, fx.height);
-    if (t < COLLAPSE_AT) {
-      if (particles.length < 320) {
-        let n = 2 + (Math.random() < 0.12 ? 6 : 0);
-        while (n-- > 0) spawn();
+    if (!talking) { fctx.globalCompositeOperation = 'source-over'; fctx.globalAlpha = 1; fctx.clearRect(0, 0, innerWidth, innerHeight); return; }
+    // 透明层拖尾：destination-out 逐帧抠掉一点透明度
+    fctx.globalCompositeOperation = 'destination-out';
+    fctx.fillStyle = 'rgba(0,0,0,0.26)';
+    fctx.fillRect(0, 0, innerWidth, innerHeight);
+    fctx.globalCompositeOperation = 'source-over';
+    if (!done) {
+      if (t < COLLAPSE_AT) {
+        if (particles.length < 460) {
+          let n = 3 + (Math.random() < 0.15 ? 7 : 0);
+          while (n-- > 0 && particles.length < 460) spawn();
+        }
+      } else if (t >= DUR) {
+        done = true; doneAt = now;
+        if (onDone) onDone();
       }
     }
     const collapse = t >= COLLAPSE_AT;
+    const cf = collapse ? Math.min(1, Math.max(0, (t - COLLAPSE_AT) / (DUR - COLLAPSE_AT))) : 0;
+    fctx.globalCompositeOperation = 'lighter';
     for (let i = particles.length - 1; i >= 0; i--) {
       const p = particles[i];
       p.age += dt;
       if (!collapse && p.age >= p.max) { particles.splice(i, 1); continue; }
       if (collapse) {
-        p.x += (tx - p.x) * 0.16;
-        p.y += (ty - p.y) * 0.16;
+        const cdx = tx - p.x, cdy = ty - p.y;
+        const pull = 0.085 + 0.115 * cf;
+        p.x += cdx * pull + (-cdy) * p.spin * 0.010;
+        p.y += cdy * pull + (cdx) * p.spin * 0.010;
       } else {
-        p.vx *= 0.96; p.vy *= 0.96;
+        p.vx *= 0.962; p.vy *= 0.962;
         p.x += p.vx; p.y += p.vy;
         const dx = p.x - tx, dy = p.y - ty;
         const ca = Math.cos(p.spin), sa = Math.sin(p.spin);
         p.x = tx + dx * ca - dy * sa;
         p.y = ty + dx * sa + dy * ca;
-        p.x += (p.tx - p.x) * 0.012;
-        p.y += (p.ty - p.y) * 0.012;
+        p.x += (p.tx - p.x) * 0.016;
+        p.y += (p.ty - p.y) * 0.016;
       }
       const tw = 0.55 + 0.45 * Math.sin(p.age * 9 + p.ph);
-      const alpha = collapse ? 0.95 : Math.max(0, 1 - p.age / p.max) * tw;
-      fctx.fillStyle = 'rgba(' + p.col + ',' + alpha.toFixed(3) + ')';
-      fctx.beginPath();
-      fctx.arc(p.x, p.y, p.size * (0.7 + 0.6 * tw), 0, 6.2832);
-      fctx.fill();
+      const alpha = collapse ? (0.62 + 0.38 * cf) : Math.max(0, 1 - p.age / p.max) * (0.42 + 0.58 * tw);
+      const rad = p.size * (collapse ? (3.0 + 1.3 * cf) : (2.5 + 1.4 * tw)) * (p.big ? 1.7 : 1);
+      fctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+      fctx.drawImage(glowOf(p.col), p.x - rad, p.y - rad, rad * 2, rad * 2);
+      if (p.size > 1.9 || p.big) {
+        fctx.globalAlpha = Math.max(0, Math.min(1, alpha * 0.9));
+        fctx.fillStyle = '#fff';
+        fctx.beginPath();
+        fctx.arc(p.x, p.y, p.size * 0.42, 0, 6.2832);
+        fctx.fill();
+      }
     }
-    if (t >= DUR) {
-      fctx.clearRect(0, 0, fx.width, fx.height);
-      if (onDone) onDone();
-      return;
+    fctx.globalAlpha = 1;
+    if (done) {
+      const fe = (now - doneAt) / 1000;
+      if (fe >= FLASH_DUR) {
+        fctx.globalCompositeOperation = 'source-over';
+        fctx.clearRect(0, 0, innerWidth, innerHeight);
+        return;
+      }
+      const ff = fe / FLASH_DUR;
+      const fr = 10 + 130 * ff;
+      const fa = Math.max(0, 1 - ff);
+      fctx.strokeStyle = 'rgba(255,224,150,' + (fa * 0.88).toFixed(3) + ')';
+      fctx.lineWidth = 1.5 + 2.5 * fa;
+      fctx.beginPath(); fctx.arc(tx, ty, fr, 0, 6.2832); fctx.stroke();
+      fctx.fillStyle = 'rgba(255,240,200,' + (fa * 0.32).toFixed(3) + ')';
+      fctx.beginPath(); fctx.arc(tx, ty, fr * 0.55, 0, 6.2832); fctx.fill();
     }
     requestAnimationFrame(step);
   })(t0);

@@ -21,24 +21,49 @@
   var acts = [];
   var trans = null;
   var raf = 0;
-  var PALETTE = ['255,196,64', '255,120,80', '120,230,255', '180,140,255', '255,110,200', '140,255,170', '80,140,255'];
+  // 2026-12-22 S102：粒子转场提质 + 消除转场后 4 秒黑屏（人物小窗提前预热，见 FloatOverlay.kt）。
+  // 高质量感：DPR 清晰画布 + 加色混合(glow 精灵) + 拖尾 + 环绕涡旋 + 收拢闪光环。
+  var PALETTE = ['255,196,64', '255,150,80', '120,230,255', '180,150,255', '255,110,200', '140,255,180', '90,160,255'];
+  var DPR = 1;
+  var glowCache = {};
 
-  function fit() { fx.width = innerWidth; fx.height = innerHeight; }
+  function fit() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    fx.width = Math.round(innerWidth * DPR);
+    fx.height = Math.round(innerHeight * DPR);
+    fctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
   fit();
   addEventListener('resize', fit);
 
+  function glowOf(col) {
+    if (glowCache[col]) return glowCache[col];
+    var c = document.createElement('canvas'); c.width = c.height = 64;
+    var g = c.getContext('2d');
+    var grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grd.addColorStop(0, 'rgba(255,255,255,0.95)');
+    grd.addColorStop(0.22, 'rgba(' + col + ',0.88)');
+    grd.addColorStop(0.55, 'rgba(' + col + ',0.30)');
+    grd.addColorStop(1, 'rgba(' + col + ',0)');
+    g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
+    glowCache[col] = c;
+    return c;
+  }
+
   function spawnOne(t) {
     var a = Math.random() * Math.PI * 2;
-    var rad = Math.random() * 16;
+    var rad = Math.random() * 18;
+    var sp = 1.6 + Math.random() * 4.4;
     t.ps.push({
       x: t.sx + Math.cos(a) * rad, y: t.sy + Math.sin(a) * rad,
-      vx: Math.cos(a) * (2 + Math.random() * 5), vy: Math.sin(a) * (2 + Math.random() * 5) - 1.2,
-      tx: t.tx + (Math.random() - 0.5) * t.w * 1.1, ty: t.ty + (Math.random() - 0.5) * t.h * 1.1,
-      age: 0, max: 0.8 + Math.random() * 1.0,
-      size: 1.1 + Math.random() * 2.4,
+      vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 1.0,
+      tx: t.tx + (Math.random() - 0.5) * t.w * 1.15, ty: t.ty + (Math.random() - 0.5) * t.h * 1.15,
+      age: 0, max: 0.9 + Math.random() * 1.1,
+      size: 1.0 + Math.random() * 2.2,
       col: PALETTE[(Math.random() * PALETTE.length) | 0],
-      spin: (Math.random() < 0.5 ? -1 : 1) * (0.015 + Math.random() * 0.05),
-      ph: Math.random() * 6.28
+      spin: (Math.random() < 0.5 ? -1 : 1) * (0.020 + Math.random() * 0.060),
+      ph: Math.random() * 6.28,
+      big: Math.random() < 0.08
     });
   }
 
@@ -48,41 +73,70 @@
     var el = (now - t.t0) / 1000;
     var dt = t.last ? Math.min(0.05, (now - t.last) / 1000) : 0.016;
     t.last = now;
-    var COLLAPSE_AT = 4.25, DUR = 5.0;
-    if (el < COLLAPSE_AT) {
-      if (t.ps.length < 320) {
-        var n = 2 + (Math.random() < 0.12 ? 6 : 0);
-        while (n-- > 0) spawnOne(t);
+    var COLLAPSE_AT = 4.25, DUR = 5.0, FLASH_DUR = 0.34;
+    if (!t.done) {
+      if (el < COLLAPSE_AT) {
+        if (t.ps.length < 460) {
+          var n = 3 + (Math.random() < 0.15 ? 7 : 0);
+          while (n-- > 0 && t.ps.length < 460) spawnOne(t);
+        }
+      } else if (el >= DUR && !t.done) {
+        t.done = true; t.doneAt = now;
       }
-    } else if (el >= DUR) {
-      trans = null;
-      try { if (window.FfNative && FfNative.burstDone) FfNative.burstDone(); } catch (e) {}
-      return false;
     }
     var collapse = el >= COLLAPSE_AT;
+    var cf = collapse ? Math.min(1, Math.max(0, (el - COLLAPSE_AT) / (DUR - COLLAPSE_AT))) : 0;
+    fctx.globalCompositeOperation = 'lighter';
     for (var i = t.ps.length - 1; i >= 0; i--) {
       var p = t.ps[i];
       p.age += dt;
       if (!collapse && p.age >= p.max) { t.ps.splice(i, 1); continue; }
       if (collapse) {
-        p.x += (t.tx - p.x) * 0.16;
-        p.y += (t.ty - p.y) * 0.16;
+        var cdx = t.tx - p.x, cdy = t.ty - p.y;
+        var pull = 0.085 + 0.115 * cf;
+        p.x += cdx * pull + (-cdy) * p.spin * 0.010;
+        p.y += cdy * pull + (cdx) * p.spin * 0.010;
       } else {
-        p.vx *= 0.96; p.vy *= 0.96;
+        p.vx *= 0.962; p.vy *= 0.962;
         p.x += p.vx; p.y += p.vy;
         var dx = p.x - t.tx, dy = p.y - t.ty;
         var ca = Math.cos(p.spin), sa = Math.sin(p.spin);
         p.x = t.tx + dx * ca - dy * sa;
         p.y = t.ty + dx * sa + dy * ca;
-        p.x += (p.tx - p.x) * 0.012;
-        p.y += (p.ty - p.y) * 0.012;
+        p.x += (p.tx - p.x) * 0.016;
+        p.y += (p.ty - p.y) * 0.016;
       }
       var tw = 0.55 + 0.45 * Math.sin(p.age * 9 + p.ph);
-      var alpha = collapse ? 0.95 : Math.max(0, 1 - p.age / p.max) * tw;
-      fctx.fillStyle = 'rgba(' + p.col + ',' + alpha.toFixed(3) + ')';
-      fctx.beginPath();
-      fctx.arc(p.x, p.y, p.size * (0.7 + 0.6 * tw), 0, 6.2832);
-      fctx.fill();
+      var alpha = collapse ? (0.62 + 0.38 * cf) : Math.max(0, 1 - p.age / p.max) * (0.42 + 0.58 * tw);
+      var rad = p.size * (collapse ? (3.0 + 1.3 * cf) : (2.5 + 1.4 * tw)) * (p.big ? 1.7 : 1);
+      fctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+      fctx.drawImage(glowOf(p.col), p.x - rad, p.y - rad, rad * 2, rad * 2);
+      if (p.size > 1.9 || p.big) {
+        fctx.globalAlpha = Math.max(0, Math.min(1, alpha * 0.9));
+        fctx.fillStyle = '#fff';
+        fctx.beginPath();
+        fctx.arc(p.x, p.y, p.size * 0.42, 0, 6.2832);
+        fctx.fill();
+      }
+    }
+    fctx.globalAlpha = 1;
+    if (t.done) {
+      var fe = (now - t.doneAt) / 1000;
+      if (fe >= FLASH_DUR) {
+        trans = null;
+        try { if (window.FfNative && FfNative.burstDone) FfNative.burstDone(); } catch (e) {}
+        fctx.globalCompositeOperation = 'source-over';
+        fctx.clearRect(0, 0, innerWidth, innerHeight);
+        return false;
+      }
+      var ff = fe / FLASH_DUR;
+      var fr = 10 + 130 * ff;
+      var fa = Math.max(0, 1 - ff);
+      fctx.strokeStyle = 'rgba(255,224,150,' + (fa * 0.88).toFixed(3) + ')';
+      fctx.lineWidth = 1.5 + 2.5 * fa;
+      fctx.beginPath(); fctx.arc(t.tx, t.ty, fr, 0, 6.2832); fctx.stroke();
+      fctx.fillStyle = 'rgba(255,240,200,' + (fa * 0.32).toFixed(3) + ')';
+      fctx.beginPath(); fctx.arc(t.tx, t.ty, fr * 0.55, 0, 6.2832); fctx.fill();
     }
     return true;
   }
@@ -159,9 +213,19 @@
   function tick() {
     raf = 0;
     var now = performance.now();
-    fctx.clearRect(0, 0, fx.width, fx.height);
     var alive = false;
-    if (tickTrans(now)) alive = true;
+    if (trans) {
+      // 透明层上的拖尾：用 destination-out 逐帧抠掉一点透明度（不能用黑填充，会挡住后面的 App）
+      fctx.globalCompositeOperation = 'destination-out';
+      fctx.fillStyle = 'rgba(0,0,0,0.26)';
+      fctx.fillRect(0, 0, innerWidth, innerHeight);
+      fctx.globalCompositeOperation = 'source-over';
+      if (tickTrans(now)) alive = true;
+    } else {
+      fctx.clearRect(0, 0, innerWidth, innerHeight);
+    }
+    fctx.globalCompositeOperation = 'source-over';
+    fctx.globalAlpha = 1;
     if (drawActs(now)) alive = true;
     if (alive) raf = requestAnimationFrame(tick);
   }
@@ -172,7 +236,7 @@
 
   window.__fx = {
     play: function (sx, sy, tx, ty, w, h) {
-      trans = { t0: performance.now(), sx: sx, sy: sy, tx: tx, ty: ty, w: w, h: h, ps: [], last: 0 };
+      trans = { t0: performance.now(), sx: sx, sy: sy, tx: tx, ty: ty, w: w, h: h, ps: [], last: 0, done: false, doneAt: 0 };
       startFx();
     },
     act: function (kind, x, y, x2, y2, text) {
@@ -183,7 +247,7 @@
     clear: function () {
       trans = null;
       acts = [];
-      fctx.clearRect(0, 0, fx.width, fx.height);
+      fctx.clearRect(0, 0, innerWidth, innerHeight);
     }
   };
 })();

@@ -6,7 +6,7 @@
 <title>虚拟人物</title>
 <style>
   html,body{margin:0;height:100%;background:transparent;overflow:hidden;}
-  #petCanvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block;}
+  #petCanvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block;opacity:0;transition:opacity .3s ease;}
   #st{position:absolute;left:50%;bottom:2px;transform:translateX(-50%);max-width:96%;font:11px/1.2 sans-serif;
     color:#f0e6d2;background:rgba(28,22,14,.82);border-radius:8px;padding:2px 7px;
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:none;pointer-events:none;}
@@ -44,6 +44,7 @@ function flash(t) {
 }
 
 window.__pf = {
+  show: function () { cvs.style.opacity = '1'; },
   begin: function () {
     if (!pet) {
       pet = createPet({ canvas: cvs, basePath: './' });
@@ -53,13 +54,16 @@ window.__pf = {
         pet.start();
         pet.setEmotion('happy');
         pet.play('idle');
+        try { if (window.PfNative && PfNative.ready) PfNative.ready(); } catch (e) { }
       }).catch(function () {
         setSt('形象加载失败');
+        try { if (window.PfNative && PfNative.ready) PfNative.ready(); } catch (e) { }
       });
     } else {
       pet.start();
       pet.setEmotion('happy');
       pet.play('idle');
+      try { if (window.PfNative && PfNative.ready) PfNative.ready(); } catch (e) { }
     }
   },
   state: function (s) {
