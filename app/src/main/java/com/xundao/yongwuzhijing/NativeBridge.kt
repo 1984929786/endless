@@ -806,9 +806,8 @@ class NativeBridge(private val context: Context) {
             var lastSig = ""
             var lastKick = 0L
             var forcedPhone = false
-            // 2026-12-22 S110d：日常任务统一 16 轮（MAX_ROUNDS），手机任务步骤更多放到 30 轮。
-            val maxRounds = if (phoneTask) 30 else ToolLoop.MAX_ROUNDS
-            while (round < maxRounds) {
+            // 2026-12-22 S110e：统一 30 轮（MAX_ROUNDS），手机任务也用同一个上限。
+            while (round < ToolLoop.MAX_ROUNDS) {
                 val out = StringBuilder()
                 // pending 已经包含累积的工具结果（见循环尾部）；msgs 仍保留真实历史
                 val sentPrompt = pending
@@ -842,20 +841,16 @@ class NativeBridge(private val context: Context) {
                     com.xundao.yongwuzhijing.Diag.step(context, "本地出字 " + raw.length + "字: " + raw.take(120).replace("\n", " "))
                 } catch (_: Throwable) {}
                 val calls = try { ToolLoop.parseLocalCalls(raw) } catch (t: Throwable) { ArrayList<JSONObject>() }
-                // 解析出调用：执行 → 把 tool 结果拼回 prompt 再问一轮
-                if (calls.isEmpty()) {
-                    // 2026-12-22 S110：手机任务里 0.8B 容易直接编「已发送」不调工具 → 强制重试一次。
-                    if (phoneTask && !forcedPhone && round < maxRounds - 2) {
-                        forcedPhone = true
-                        round++
-                        pending = "用户问题：" + lastUserText + "\n你不能直接回答已发送/已完成。现在必须调工具，先输出：\n" +
-                            "<tool_call>\n<function=phone_tree>\n</function>\n</tool_call>"
-                        continue
-                    }
-                    finalText = presentLocal(raw)
-                    break
+                // 2026-12-22 S110：手机任务里 0.8B 容易直接编「已发送」不调工具 → 强制重试一次。
+                if (phoneTask && !forcedPhone && round < ToolLoop.MAX_ROUNDS - 2 && calls.isEmpty()) {
+                    forcedPhone = true
+                    round++
+                    pending = "用户问题：" + lastUserText + "\n你不能直接回答已发送/已完成。现在必须调工具，先输出：\n" +
+                        "<tool_call>\n<function=phone_tree>\n</function>\n</tool_call>"
+                    continue
                 }
-                if (round >= maxRounds - 1) {
+                // 解析出调用：执行 → 把 tool 结果拼回 prompt 再问一轮
+                if (calls.isEmpty() || round >= ToolLoop.MAX_ROUNDS - 1) {
                     finalText = presentLocal(raw)
                     break
                 }
