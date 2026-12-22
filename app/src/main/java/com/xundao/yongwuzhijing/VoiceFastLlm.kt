@@ -25,9 +25,6 @@ class VoiceFastLlm(
     companion object {
         const val PHONE_SESSION = "voice-phone"
         private val STOP_WORDS = setOf("停止", "停下", "别动", "别动了", "不要动了", "取消", "停", "stop")
-        private val PHONE_TASK = Regex(
-            "(打开|启动|点击|点一下|滑动|滑一下|上滑|下滑|输入|打字|看屏幕|看下屏幕|看当前屏幕|操作手机|发送|发给|删除|返回|主页|桌面|通知栏|QQ|微信|支付宝|淘宝|抖音|相机|设置里|给我)"
-        )
     }
 
     @Volatile private var phoneRef: LlmStream? = null
@@ -72,7 +69,7 @@ class VoiceFastLlm(
         }
 
         // 3) 复杂手机任务 → 带工具的网关 agent（只给本轮原话，不把闲聊历史塞进去）
-        if (PHONE_TASK.containsMatchIn(t)) {
+        if (InstantKit.isPhoneTask(t)) {
             val p = phone()
             if (p != null) {
                 val h = p.send(t, onChunk, onDone, onError)
