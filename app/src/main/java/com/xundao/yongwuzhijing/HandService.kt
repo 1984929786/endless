@@ -101,7 +101,8 @@ class HandService : AccessibilityService() {
     }
 
     private fun walk(n: AccessibilityNodeInfo, out: JSONArray, depth: Int) {
-        if (out.length() >= 300 || depth > 14) return
+        // 2026-12-22 S109：QQ 聊天页节点数很多，300 上限会先被消息列表吃满，底部输入框/发送按钮根本进不了树。
+        if (out.length() >= 1500 || depth > 24) return
         val r = Rect()
         n.getBoundsInScreen(r)
         val t = n.text?.toString() ?: ""

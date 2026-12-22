@@ -48,33 +48,50 @@ object HandKit {
         }
         try { FloatOverlay.act("tree") } catch (_: Throwable) {}
         if (arr.length() == 0) return "当前屏幕没有可读的节点（可能是不支持无障碍的页面或锁屏）。"
+        // 2026-12-22 S109：进 QQ 聊天页节点会很多，旧版只列前 80 个（按层级顺序），
+        // 底部的「发送」按钮经常被截掉 → 模型只能不停滑/点却找不到发送。
+        // 现在把「可点/可输入」节点排到最前（上限 120），普通文字节点放后面（上限 30）。
         val sb = StringBuilder()
-        val n = minOf(arr.length(), 80)
-        for (i in 0 until n) {
-            val o = arr.optJSONObject(i) ?: continue
+        fun fmt(o: JSONObject, idx: Int): String {
             val b = o.optJSONArray("bounds")
-            var cx = 0
-            var cy = 0
-            if (b != null && b.length() == 4) {
-                cx = (b.optInt(0) + b.optInt(2)) / 2
-                cy = (b.optInt(1) + b.optInt(3)) / 2
-            }
+            val cx = if (b != null && b.length() == 4) (b.optInt(0) + b.optInt(2)) / 2 else 0
+            val cy = if (b != null && b.length() == 4) (b.optInt(1) + b.optInt(3)) / 2 else 0
             val t = o.optString("text")
             val d = o.optString("desc")
-            sb.append("[").append(i).append("] ")
+            val row = StringBuilder()
+            row.append("[").append(idx).append("] ")
             if (t.isNotBlank()) {
-                sb.append(t)
-                if (d.isNotBlank()) sb.append(" / ").append(d)
-            } else {
-                sb.append(d)
-            }
-            sb.append(" (").append(o.optString("cls")).append(")")
-            sb.append(" 中心=").append(cx).append(",").append(cy)
-            if (o.optBoolean("clickable")) sb.append(" 可点")
-            if (o.optBoolean("editable")) sb.append(" 可输入")
-            sb.append("\n")
+                row.append(t)
+                if (d.isNotBlank()) row.append(" / ").append(d)
+            } else row.append(d)
+            row.append(" (").append(o.optString("cls")).append(")")
+            row.append(" 中心=").append(cx).append(",").append(cy)
+            if (o.optBoolean("clickable")) row.append(" 可点")
+            if (o.optBoolean("editable")) row.append(" 可输入")
+            row.append("\n")
+            return row.toString()
         }
-        if (arr.length() > n) sb.append("……共 ").append(arr.length()).append(" 个节点，只列前 ").append(n).append(" 个\n")
+        val inter = ArrayList<JSONObject>()
+        val interNoLabel = ArrayList<JSONObject>()
+        val texts = ArrayList<JSONObject>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val labeled = o.optString("text").isNotBlank() || o.optString("desc").isNotBlank()
+            if (o.optBoolean("editable")) inter.add(o)
+            else if (o.optBoolean("clickable") && labeled) inter.add(o)
+            else if (o.optBoolean("clickable")) interNoLabel.add(o)
+            else texts.add(o)
+        }
+        var idx = 0
+        val capI = minOf(inter.size, 120)
+        for (i in 0 until capI) sb.append(fmt(inter[i], idx++))
+        if (inter.size > capI) sb.append("……可点/可输入节点还有 ").append(inter.size - capI).append(" 个未列出\n")
+        val capN = minOf(interNoLabel.size, 20)
+        for (i in 0 until capN) sb.append(fmt(interNoLabel[i], idx++))
+        if (interNoLabel.size > capN) sb.append("……无文字可点节点还有 ").append(interNoLabel.size - capN).append(" 个未列出\n")
+        val capT = minOf(texts.size, 30)
+        for (i in 0 until capT) sb.append(fmt(texts[i], idx++))
+        if (texts.size > capT) sb.append("……文字节点还有 ").append(texts.size - capT).append(" 个未列出\n")
         return sb.toString().trimEnd()
     }
 

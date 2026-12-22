@@ -1221,6 +1221,7 @@ class GatewayLauncher private constructor(private val ctx: Context) {
   `sh tools/phone.sh tap X Y` 点，`sh tools/phone.sh swipe X1 Y1 X2 Y2` 滑，
   `sh tools/phone.sh type 文字` 输入，`sh tools/phone.sh key back` 系统键。
   用户让你「打开 QQ / 点某个按钮 / 输入文字」时就用它：先 tree → tap → 再 tree 核实。
+  聊天/发消息：输入框是 tree 里标「可输入」的节点（屏幕底部），先 tap 它再 type；发送按钮固定在输入框右侧（屏幕右下，文字「发送」），tree 里找「发送」节点直接点它的中心；不需要滑动找，点完就完成。
   不要说「我不能操控手机」；工具报「手机控制没开」才让用户去无障碍里开。
 
 所以「下个歌」「存个文件」「跑个脚本」「帮我查一下」这些都是**我能做的**。
