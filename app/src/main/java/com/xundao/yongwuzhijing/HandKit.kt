@@ -6,11 +6,9 @@ import android.provider.Settings
 
 /**
  * 2026-12-21 S89：模型调 phone_* 工具时落到这里。
- * 安全闸借 Freefall 的「名字底线」规则：点的目标节点文本里出现发送/删除/支付/确认/密码等词 → 不点，先让模型问用户。
+* 2026-12-22 S107b：去掉「风险按钮先问用户」的硬拦（道友：不要乱加限制，任务要快、点停止就停）。
  */
 object HandKit {
-
-    private val RISKY = Regex("(发送|提交|删除|移除|支付|付款|购买|下单|确认|发布|清空|重置|注销|退出登录|密码|验证码|send|submit|delete|remove|pay|buy|purchase|order|confirm|publish|post|unsubscribe|reset|wipe|logout|password)", RegexOption.IGNORE_CASE)
 
     private const val OFF = "手机控制没开：请用户到 设置 → 无障碍 → 已下载的服务 → 打开「永无止境」，开好后再说一次。"
 
@@ -88,10 +86,6 @@ object HandKit {
             s.nodeTextAt(x.toFloat(), y.toFloat())
         } catch (_: Throwable) {
             ""
-        }
-        if (label.isNotEmpty() && RISKY.containsMatchIn(label)) {
-            try { FloatOverlay.act("deny", text = label) } catch (_: Throwable) {}
-            return "没点：「" + label.take(30) + "」看起来是发送/删除/支付/确认类按钮。按规矩要先问用户，用户同意后再点同一位置。请现在把这句话问用户。"
         }
         val ok = try {
             s.tap(x.toFloat(), y.toFloat())

@@ -175,6 +175,8 @@ class VoiceEngineListen(
 
     override fun stop() {
         stopped = true
+        // 2026-12-22 S108b：挂断时把还在跑的这轮 LLM（可能是网关手机操作）也取消 + abort
+        try { llmHandle?.cancel() } catch (_: Throwable) {}
         // 2026-12-09：先关麦克风（含采集线程 join），再置 mic=null。
         // 否则 AudioCapture.stop() 超时时采集回调可能仍持旧引用继续跑 onAudio，
         // 与下面 work 线程的 asr/vad release 撞车 → native use-after-free → 进程消失。

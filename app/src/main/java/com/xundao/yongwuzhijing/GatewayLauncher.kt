@@ -94,6 +94,56 @@ class GatewayLauncher private constructor(private val ctx: Context) {
         return if (p in 1..65535 && p >= 1024) p else DEFAULT_PORT
     }
 
+    // 2026-12-22 S107：用户点停止后网关 agent 还在继续跑工具循环（/v1 的 req.close 只退订 SSE，
+    // 不会中止 agent run）。用网关自己的 CLI 发一个 WS RPC：chat.abort { sessionKey }。
+    // 不做协议裸写（要设备身份/pairing），直接复用打包好的 openclaw gateway call。
+    @Volatile private var abortSpawning = false
+    fun abortSession(sessionKey: String) {
+        if (sessionKey.isBlank()) return
+        if (abortSpawning) return
+        abortSpawning = true
+        val t = Thread {
+            try {
+                val p = port()
+                val tok = token()
+                if (tok.isBlank()) throw IllegalStateException("no token")
+                val params = JSONObject().put("sessionKey", sessionKey).toString()
+                val cmd = listOf(
+                    nodeFile.absolutePath, ocMain.absolutePath,
+                    "gateway", "call", "chat.abort",
+                    "--params", params,
+                    "--url", "ws://127.0.0.1:" + p,
+                    "--token", tok
+                )
+                val pb = ProcessBuilder(cmd)
+                pb.directory(root)
+                val env = pb.environment()
+                env["OPENCLAW_STATE_DIR"] = homeDir.absolutePath
+                env["HOME"] = root.absolutePath
+                env["TMPDIR"] = File(root, "tmp").apply { mkdirs() }.absolutePath
+                env["NODE_OPTIONS"] = "--max-old-space-size=" + heapMb()
+                val sonameDir = prepareSonameLinks(libDir)
+                env["LD_LIBRARY_PATH"] = sonameDir.absolutePath + ":" + libDir.absolutePath + ":" + (env["LD_LIBRARY_PATH"] ?: "")
+                pb.redirectErrorStream(true)
+                val pr = pb.start()
+                val latch = java.util.concurrent.CountDownLatch(1)
+                Thread {
+                    try {
+                        pr.inputStream.bufferedReader(Charsets.UTF_8).use { r -> while (r.readLine() != null) {} }
+                    } catch (_: Throwable) {
+                    } finally { latch.countDown() }
+                }.start()
+                latch.await(9, java.util.concurrent.TimeUnit.SECONDS)
+                if (pr.isAlive) try { pr.destroy() } catch (_: Throwable) {}
+            } catch (_: Throwable) {
+            } finally {
+                abortSpawning = false
+            }
+        }
+        t.name = "gw-abort"
+        t.start()
+    }
+
     // ================= 安装运行时 =================
 
     /**

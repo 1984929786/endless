@@ -293,16 +293,24 @@ object VoiceController {
      * 真实模型名：从 BrainStore 当前 provider 取，填进 x-openclaw-model 头。
      */
     private fun buildLlm(app: Context): com.xundao.voice.core.LlmStream {
-        // 2026-12-12：本地模型（MNN）优先判定。它不走网关，直接用包内 .so 推理，
-        // 首字延迟从「网关往返 + 云端排队」降到纯本机计算。
-        if (BrainStore.get(app).isLocalActive()) {
+        // 2026-12-22 S108b：外套 VoiceFastLlm —— 语音里也能走 Freefall 式快命令 + 手机操作。
+        val base: com.xundao.voice.core.LlmStream = if (BrainStore.get(app).isLocalActive()) {
             val mid = BrainStore.get(app).activeModel()
             if (com.xundao.direct.LocalModelStore.isReady(app, mid)) {
                 Diag.step(app, "语音 LLM：本地模型 $mid")
-                return com.xundao.direct.LocalLlmStream(app, mid)
+                com.xundao.direct.LocalLlmStream(app, mid)
+            } else {
+                Diag.step(app, "本地模型 $mid 未就绪，回退网关")
+                buildGatewayVoice(app, null, "voice-pet")
             }
-            Diag.step(app, "本地模型 $mid 未就绪，回退网关")
+        } else buildGatewayVoice(app, null, "voice-pet")
+        Diag.step(app, "语音 LLM：已接快路径（InstantKit）+ 手机任务路由，工具已开放")
+        return VoiceFastLlm(app, base) {
+            buildGatewayVoice(app, VOICE_PHONE_PROMPT, VoiceFastLlm.PHONE_SESSION)
         }
+    }
+
+    private fun buildGatewayVoice(app: Context, prompt: String?, sessionKey: String): com.xundao.voice.core.LlmStream {
         val gw = GatewayLauncher.get(app)
         val port = gw.port()
         val token = gw.token()
@@ -318,7 +326,9 @@ object VoiceController {
             appContext = app,
             bridge = com.xundao.voice.core.GatewayBridgeClient("", ""),  // 不走桥：fixedEndpoint 已给定
             model = model,
-            fixedEndpoint = ep
+            sessionKey = sessionKey,
+            fixedEndpoint = ep,
+            systemPrompt = prompt ?: com.xundao.voice.core.VOICE_SYSTEM_PROMPT
         )
     }
 

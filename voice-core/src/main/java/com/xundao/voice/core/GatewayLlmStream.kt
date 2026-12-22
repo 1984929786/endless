@@ -39,7 +39,9 @@ class GatewayLlmStream(
      */
     private val sessionKey: String = "voice-pet",
     /** 空则每次现取。允许宿主注入（合入主 App 后可省掉桥）。 */
-    private val fixedEndpoint: GatewayBridgeClient.Endpoint? = null
+    private val fixedEndpoint: GatewayBridgeClient.Endpoint? = null,
+    /** 2026-12-22 S108b：语音模式可注入专用系统提示（手机操作路由用），默认保持桌宠提示 */
+    private val systemPrompt: String = VOICE_SYSTEM_PROMPT
 ) : LlmStream {
 
     private companion object {
@@ -110,17 +112,14 @@ class GatewayLlmStream(
                     // 只能走默认路径 → 又慢又时有时无。跟着主 App 的写法改。
                     put("model", "openclaw/default")
                     put("stream", true)
-                    // 2026-12-07 对照实测：主 App 自己聊天 10 秒出全文，插件同句 45 秒无反应。
-                    // 差别只在主 App 传了 tools + tool_choice。语音场景不要任何工具，
-                    // 显式声明空工具集 + none，让网关走「纯对话」快路径，别去发现内置工具/跑工具循环。
-                    put("tools", org.json.JSONArray())
-                    put("tool_choice", "none")
+                    // 2026-12-22 S108c（道友要求）：语音通话也要能调工具！
+                    // 不再传 tools:[] / tool_choice:none（那两个会禁掉网关 agent 的工具）。
                     put("messages", org.json.JSONArray().apply {
                         // 2026-12-07 读网关源码确认：role=system 的消息会被提取成 extraSystemPrompt 真正生效。
                         // 道友要求：①桌宠回复要一两句口语短话，不许几百字；②别长考、别用工具，直接说。
                         put(JSONObject().apply {
                             put("role", "system")
-                            put("content", VOICE_SYSTEM_PROMPT)
+                            put("content", systemPrompt)
                         })
                         put(JSONObject().apply {
                             put("role", "user")
@@ -152,7 +151,12 @@ class GatewayLlmStream(
                         if (payload.isEmpty()) continue          // 保活心跳
                         if (payload == "[DONE]") { sawDone = true; break }
                         val chunk = extractDelta(payload)
-                        if (!chunk.isNullOrEmpty()) onChunk(chunk)
+                        if (!chunk.isNullOrEmpty()) {
+                            // 2026-12-22 S108b：工具模式下网关会把工具进度写成 <<WZJ:tool|…>> 标记，
+                            // TTS 不能把它们念出来 → 剥掉；正文分片照常交给 TTS。
+                            val out = chunk.replace(Regex("<<WZJ:[^>]*>>"), "")
+                            if (out.isNotEmpty()) onChunk(out)
+                        }
                     }
                     if (cancelled.get()) return@Thread
                     if (!sawDone) Log.i(TAG, "流结束但没见到 [DONE]（可能是网关断流）")
@@ -203,5 +207,6 @@ class GatewayLlmStream(
  */
 const val VOICE_SYSTEM_PROMPT = "你现在是用户的语音桌宠，正在和他实时语音对话。" +
             "规则：每次只回一到两句很短的口语，像朋友聊天，不超过50个字；不要用列表、分点、标题；" +
-            "直接说人话，不要「好的」「当然」这类开场白；避免括号和表情符号；不要调用任何工具，直接回答。" +
+            "直接说人话，不要「好的」「当然」这类开场白；避免括号和表情符号。" +
+            "普通闲聊直接回答，不要调工具；需要查事实、搜索、时间、记忆、文件或操作手机时才调工具，能一次做完就不要拆多步。" +
             "直接说内容：不要在开头加任何标记、序号、括号说明或音效词。"

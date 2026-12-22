@@ -433,11 +433,18 @@ class NativeBridge(private val context: Context) {
         "streamStop" -> {
             val h = cache.remove("stream:" + a.optString("id")) as? StreamHandle
             h?.cancel()
+            // 2026-12-22 S107：网关 agent 在网关进程里循环跑工具，断开 SSE 停不住它
+            // → 必须另发 WS RPC chat.abort，否则会继续操作屏幕。
+            if (h != null && h.gwRun) { try { gw.abortSession(h.sessionId) } catch (_: Throwable) {} }
             ok(JSONObject().put("ok", true))
         }
         "abort" -> {
             for (k in cache.keys.toList()) {
-                if (k.startsWith("stream:")) (cache.remove(k) as? StreamHandle)?.cancel()
+                if (k.startsWith("stream:")) {
+                    val h = cache.remove(k) as? StreamHandle
+                    h?.cancel()
+                    if (h != null && h.gwRun) { try { gw.abortSession(h.sessionId) } catch (_: Throwable) {} }
+                }
             }
             ok(JSONObject().put("ok", true))
         }
@@ -505,6 +512,20 @@ class NativeBridge(private val context: Context) {
         if (text.isNotBlank()) {
             try { Knowledge.appendDaily(context, "用户：" + text.replace(Regex("\\s+"), " ").take(200)) } catch (_: Throwable) {}
         }
+        // 2026-12-22 S108：Freefall 式免模型快路径。
+        // 单动作命令（打开XX / 返回 / 看屏幕 / 下滑 / 点 x y / 输入 xx / 再来一次）
+        // 本地语法表直接命中就当场执行（0 网络、0 推理），只有复杂任务才进模型。
+        if (text.isNotBlank() && imgPaths.isEmpty()) {
+            val fast = try { InstantKit.run(context, text) } catch (_: Throwable) { null }
+            if (fast != null) {
+                try { gw.appendUserMessage(sessionId, text) } catch (_: Throwable) {}
+                h.onFinish = { done -> gw.appendAssistantMessage(sessionId, done) }
+                h.step("快速执行", done = true)
+                h.appendText(fast)
+                h.markDone()
+                return JSONObject().put("ok", true).put("id", hid).put("sessionId", sessionId).put("strategy", "instant")
+            }
+        }
         // 本地模型走哪条路：brain 里 active 就是 mnn-local，或前端点名 mnn-local/xxx
         val isLocal = BrainStore.get(context).isLocalActive() || a.optString("model").startsWith("mnn-local/")
         val strategy: String
@@ -549,6 +570,8 @@ class NativeBridge(private val context: Context) {
             }
             mode == "gateway_cli" -> {
                 strategy = "gateway_cli"
+                h.gwRun = true
+                h.onGatewayAbort = { try { gw.abortSession(sessionId) } catch (_: Throwable) {} }
                 // 2026-12-01：CLI 模式由 openclaw agent 自己写会话文件，
                 // 以前这里先 appendUserMessage 会写出一条孤立的用户消息，读回时对不上。
                 // CLI 模式网关自己写会话文件，这里只在它没写成功时兜底（幂等检查在同名最后一条）
@@ -557,6 +580,8 @@ class NativeBridge(private val context: Context) {
             }
             else -> {
                 strategy = "gateway_stream"
+                h.gwRun = true
+                h.onGatewayAbort = { try { gw.abortSession(sessionId) } catch (_: Throwable) {} }
                 // 2026-12-01：/v1 是无状态接口，网关不会替这次请求写会话。
                 // 不写 → 历史里没有本轮用户消息，模型看不到上下文，重开会话也看不到用户说过什么。
                 gw.appendUserMessage(sessionId, text, imgPath, imgMime)
@@ -943,6 +968,10 @@ class NativeBridge(private val context: Context) {
             }
             h.step("工具调用达到上限（" + ToolLoop.MAX_ROUNDS + " 轮）", done = true)
             h.markDone()
+        } catch (e: InterruptedException) {
+            // 2026-12-22 S107：用户点停止 / 7 分钟硬超时 → 让网关 agent 真的停手
+            try { gw.abortSession(h.sessionId) } catch (_: Throwable) {}
+            if (!h.isCancelled()) h.fail("已停止（网关那边也发了中止）。")
         } catch (t: Throwable) {
             // 2026-12-05：网关被杀/重启时，工具循环中途会抛 EOFException（连接断了）。
             // 以前这一抛就把已经收到的正文全丢了，界面上只剩一行红字。

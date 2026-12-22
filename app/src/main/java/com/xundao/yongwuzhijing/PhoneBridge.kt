@@ -219,7 +219,7 @@ description: 看手机当前屏幕并操作手机（点按、滑动、输入文�
 - `sh tools/phone.sh key back` —— 系统键：back / home / recents / notifications
 
 流程：先 tree → 按坐标 tap → 再 tree 核实；输入先 tap 输入框再 type。
-安全：发送/删除/支付/确认/提交/密码类按钮，先问用户再点（工具也会拦住并让你问）。
+速度：能用一条 exec 串起来就别分成多条（少来回、更快），例如：`sh tools/phone.sh tap X Y && sleep 0.4 && sh tools/phone.sh tree`。
 报「手机控制没开」时：让用户到 设置→无障碍→已下载的服务→打开「永无止境」。
 """.trimIndent()
 
@@ -235,7 +235,14 @@ description: 看手机当前屏幕并操作手机（点按、滑动、输入文�
             js.writeText(PHONE_JS)
             val sh = File(tools, "phone.sh")
             if (nodePath.isNotBlank()) {
-                sh.writeText("#!/system/bin/sh\nexec \"" + nodePath + "\" \"" + js.absolutePath + "\" \"\$@\"\n")
+                // 2026-12-22 S107：网关 exec 子进程可能拿不到 LD_LIBRARY_PATH，
+                // node 起来就报 libcares.so / libc++_shared.so not found（实机模型自己又改了一遍 phone.sh）。
+                // 这里把 node 目录和网关的 nodelibs 都写死进去，每次覆盖也不会丢。
+                val nd = File(nodePath).parent ?: ""
+                val nodelibs = File(ws.parentFile, "nodelibs").absolutePath
+                sh.writeText("#!/system/bin/sh\n" +
+                    "export LD_LIBRARY_PATH=\"" + nd + ":" + nodelibs + ":\$LD_LIBRARY_PATH\"\n" +
+                    "exec \"" + nodePath + "\" \"" + js.absolutePath + "\" \"\$@\"\n")
             }
             val skillDir = File(ws, "skills/phone-control").apply { mkdirs() }
             File(skillDir, "SKILL.md").writeText(PHONE_SKILL.replace("tools/phone.sh", ws.absolutePath + "/tools/phone.sh"))

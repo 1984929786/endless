@@ -101,6 +101,10 @@ class StreamHandle(val id: String, val sessionId: String) {
     // 2026-12-21 s65：原来系统提示存在 DirectClient 进程级全局变量里，
     // 两条会话并发送送会互相覆盖身份/记忆。改成每个句柄自带一份。
     @Volatile var sysPrompt: String = ""
+    /** 2026-12-22 S107：本轮是否走网关 agent（停的时候必须额外发 chat.abort） */
+    @Volatile var gwRun: Boolean = false
+    /** 网关链路中止回调：用户点停止 / 看门狗超时都要让网关 agent 真的停手 */
+    @Volatile var onGatewayAbort: (() -> Unit)? = null
 
     // 2026-12-21 s65：原来 conn 从没被赋值 → cancel/超时 disconnect 永远落空。
     @Synchronized fun bind(c: HttpURLConnection) {
@@ -197,6 +201,7 @@ class StreamHandle(val id: String, val sessionId: String) {
         cancelled = true; done = true
         cancelWatchdog()
         try { conn?.disconnect() } catch (_: Throwable) {}
+        try { onGatewayAbort?.invoke() } catch (_: Throwable) {}
     }
 
     // 2026-12-03：原来的看门狗只有一个 60 秒预算，**首字节之前也算在内**。
@@ -216,6 +221,7 @@ class StreamHandle(val id: String, val sessionId: String) {
                     try { conn?.disconnect() } catch (_: Throwable) {}
                     val waited = if (text.isEmpty()) "等了 " + (idleMs / 1000) + " 秒还没开始回话" else "已经 " + (idleMs / 1000) + " 秒没有新内容"
                     fail("超时（" + waited + "），已停止。可能是模型/网关那边卡住了，重发一次试试。")
+                    try { onGatewayAbort?.invoke() } catch (_: Throwable) {}
                 }
             }, idleMs, java.util.concurrent.TimeUnit.MILLISECONDS)
         }

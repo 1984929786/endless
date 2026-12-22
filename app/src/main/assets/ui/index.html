@@ -45,7 +45,9 @@
     }catch(e){}
   };
   window.addEventListener('click', function(e){
-    var el=e.target, id=el&&el.id?'#'+el.id:(el&&el.className?'.'+String(el.className).split(' ')[0]:el&&el.tagName);
+    // 2026-12-22 S107：调试探针默认关（一直顶着蓝条，像 BUG）—— 需要时设 localStorage['ywzj.tapDebug']='1'
+    try { if (window.localStorage.getItem('ywzj.tapDebug') !== '1') return; } catch (_) { return; }
+    var el=e.target, cls=el&&(typeof el.className==='string'?el.className:''), id=el&&el.id?'#'+el.id:(cls?'.'+cls.split(' ')[0]:el&&el.tagName);
     window.__tap('TAP '+id+' @'+Math.round(e.clientX)+','+Math.round(e.clientY));
   }, true);
 })();
