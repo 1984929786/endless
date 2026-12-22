@@ -76,9 +76,9 @@
     var COLLAPSE_AT = 4.25, DUR = 5.0, FLASH_DUR = 0.34;
     if (!t.done) {
       if (el < COLLAPSE_AT) {
-        if (t.ps.length < 460) {
+        if (t.ps.length < 200) {
           var n = 3 + (Math.random() < 0.15 ? 7 : 0);
-          while (n-- > 0 && t.ps.length < 460) spawnOne(t);
+          while (n-- > 0 && t.ps.length < 200) spawnOne(t);
         }
       } else if (el >= DUR && !t.done) {
         t.done = true; t.doneAt = now;

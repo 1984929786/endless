@@ -75,9 +75,9 @@ function burstTo(rect, onDone) {
     fctx.globalCompositeOperation = 'source-over';
     if (!done) {
       if (t < COLLAPSE_AT) {
-        if (particles.length < 460) {
+        if (particles.length < 200) {
           let n = 3 + (Math.random() < 0.15 ? 7 : 0);
-          while (n-- > 0 && particles.length < 460) spawn();
+          while (n-- > 0 && particles.length < 200) spawn();
         }
       } else if (t >= DUR) {
         done = true; doneAt = now;
