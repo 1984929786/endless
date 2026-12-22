@@ -60,9 +60,19 @@ class MainActivity : Activity() {
         showSplash()
         // 启动网关（前台服务）
         GatewayService.start(this)
-        // 2026-12-21 S98：首次打开 App 走一次权限向导（通知→悬浮窗→无障碍→电池）；
-        // 麦克风仍只在「点球进语音通话」时才申请（道友要求不变）。
-        maybeStartPermWizard()
+        // 2026-12-22 S105：权限页开关 → 系统运行时授权框（通知/麦克风）
+        PermAsk.request = { kind ->
+            runOnUiThread {
+                try {
+                    when (kind) {
+                        "notif" -> if (Build.VERSION.SDK_INT >= 33)
+                            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4301)
+                        "mic" -> requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 4402)
+                    }
+                } catch (_: Throwable) {}
+            }
+        }
+        // 2026-12-22 S106：取消首次启动的权限向导；权限列表直接放在设置页里。
         // 2026-12-08：去掉启动即申请麦克风。道友明确要求：麦克风只在「点太极球→变成人物」的
         // 通话状态才用，退出人物就释放。授权时机放到点球进通话时（voice.start 发现无权限 → VoiceMic.request 弹框），
         // 语义上只在虚拟人物状态申请。
@@ -99,7 +109,12 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 4301) {
-            permNext()
+            return
+        }
+        if (requestCode == 4402) {
+            if (grantResults.firstOrNull() != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                Boot.trace(this, "麦克风权限被拒")
+            }
             return
         }
         if (requestCode == 4401) {
@@ -111,119 +126,6 @@ class MainActivity : Activity() {
                 Boot.trace(this, "语音麦克风权限被拒")
             }
         }
-    }
-
-    // ===== 2026-12-21 S98：首次打开 App 的权限向导（麦克风除外） =====
-    private var permStep = -1
-    private var permWaiting = false
-
-    private fun maybeStartPermWizard() {
-        try {
-            val sp = getSharedPreferences("perm", MODE_PRIVATE)
-            if (sp.getBoolean("wizard_asked", false)) return
-            permStep = 0
-            root.postDelayed({ runPermWizard() }, 700)
-        } catch (_: Throwable) {
-        }
-    }
-
-    private fun permNext() {
-        permStep++
-        runPermWizard()
-    }
-
-    private fun notificationsOn(): Boolean {
-        return try {
-            val n = getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
-            n.areNotificationsEnabled()
-        } catch (_: Throwable) {
-            true
-        }
-    }
-
-    private fun runPermWizard() {
-        if (permStep < 0) return
-        try {
-            when (permStep) {
-                0 -> {
-                    if (notificationsOn()) { permNext(); return }
-                    if (Build.VERSION.SDK_INT >= 33) {
-                        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4301)
-                        return
-                    }
-                    permAsk("开启通知", "让通知栏显示「网关在跑」和通话状态。", "去开启") {
-                        startActivity(
-                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-                        )
-                    }
-                }
-                1 -> {
-                    if (Settings.canDrawOverlays(this)) { permNext(); return }
-                    permAsk("显示悬浮球", "允许「显示在其他应用上层」，太极八卦球和 3D 人物才能浮在其他 App 上。", "去开启") {
-                        startActivity(
-                            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + packageName))
-                        )
-                    }
-                }
-                2 -> {
-                    if (HandKit.enabled(this)) { permNext(); return }
-                    permAsk("手机控制（无障碍）", "打开「永无止境」的无障碍服务，才能看屏幕、点按、输入（不需要可跳过）。", "去开启") {
-                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                    }
-                }
-                3 -> {
-                    val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
-                    if (pm.isIgnoringBatteryOptimizations(packageName)) { permNext(); return }
-                    permAsk("后台不被杀", "把永无止境加入电池白名单，防止后台被系统清理。", "去允许") {
-                        startActivity(
-                            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-                                .setData(Uri.parse("package:" + packageName))
-                        )
-                    }
-                }
-                else -> permFinish()
-            }
-        } catch (_: Throwable) {
-            permFinish()
-        }
-    }
-
-    private fun permAsk(title: String, msg: String, go: String, launch: () -> Unit) {
-        try {
-            android.app.AlertDialog.Builder(this)
-                .setTitle(title)
-                .setMessage(msg)
-                .setCancelable(false)
-                .setPositiveButton(go) { d, _ ->
-                    d.dismiss()
-                    permWaiting = true
-                    try {
-                        launch()
-                    } catch (_: Throwable) {
-                        permWaiting = false
-                        permNext()
-                    }
-                }
-                .setNegativeButton("跳过") { _, _ -> permNext() }
-                .show()
-        } catch (_: Throwable) {
-            permNext()
-        }
-    }
-
-    private fun permFinish() {
-        permStep = -1
-        try {
-            getSharedPreferences("perm", MODE_PRIVATE).edit().putBoolean("wizard_asked", true).apply()
-        } catch (_: Throwable) {
-        }
-        try {
-            FloatOverlay.startIfPermitted(this)
-        } catch (_: Throwable) {
-        }
-        // S99：向导走完 → 正式进主界面
-        try { enterMain() } catch (_: Throwable) {}
     }
 
     /** 2026-12-21 S94：浮层球点一下但麦克风未授权 → 只负责弹权限，不进 App 内人物（人物在浮层里）。 */
@@ -253,11 +155,6 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        // 2026-12-21 S98：权限向导——从设置页/权限弹窗回来，继续下一项
-        if (permWaiting) {
-            permWaiting = false
-            permNext()
-        }
         // 2026-12-21 S97：有悬浮窗权限（或无障碍开着）就把系统级浮层球拉起来
         try { FloatOverlay.startIfPermitted(this) } catch (_: Throwable) {}
         try {
@@ -383,8 +280,6 @@ class MainActivity : Activity() {
 
     fun enterMain() {
         if (swiched) return
-        // 2026-12-21 S99：首次权限向导没走完之前不正式进主界面（停在开屏）
-        if (permStep >= 0) return
         swiched = true
         val r = Runnable {
             if (main == null) {
@@ -472,6 +367,7 @@ class MainActivity : Activity() {
         try { VoiceController.onState = null } catch (_: Throwable) {}
         try { VoiceController.onHangup = null } catch (_: Throwable) {}
         try { VoiceMic.request = null } catch (_: Throwable) {}
+        try { PermAsk.request = null } catch (_: Throwable) {}
         try { main?.destroy(); splash?.destroy() } catch (_: Throwable) {}
         super.onDestroy()
     }

@@ -316,3 +316,18 @@ input,textarea{font:inherit;color:var(--text)}
 #sesSelBar .ops{display:flex;gap:8px}
 #sesSelBar .ops .btn{flex:1;justify-content:center}
 #sesSelBar .ops #sesSelDel{flex:1.3}
+
+/* ---------- 2026-12-22 S106：权限排列（设置页内嵌，右侧开关，跟随深色主题） ---------- */
+.permblock{margin:10px 0 2px}
+.permhd{font-size:12px;color:var(--dim);margin:0 2px 6px;letter-spacing:1px}
+.permblock .plist{background:var(--card2);border:1px solid rgba(255,255,255,.06);border-radius:12px;overflow:hidden}
+.permblock .prow{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;
+  font-size:14px;color:var(--text);border-bottom:1px solid rgba(255,255,255,.05);cursor:pointer;user-select:none}
+.permblock .prow:last-child{border-bottom:none}
+.permblock .prow:active{background:rgba(255,255,255,.04)}
+.permblock .psw{width:46px;height:27px;border-radius:14px;background:#3a4150;position:relative;
+  transition:background .18s;flex:0 0 auto;font-style:normal}
+.permblock .psw:after{content:'';position:absolute;top:2px;left:2px;width:23px;height:23px;border-radius:50%;
+  background:#e9edf5;box-shadow:0 1px 2px rgba(0,0,0,.35);transition:left .18s}
+.permblock .prow.on .psw{background:#3b82f6}
+.permblock .prow.on .psw:after{left:21px}

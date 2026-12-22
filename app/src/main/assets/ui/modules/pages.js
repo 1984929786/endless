@@ -811,6 +811,16 @@
     C.$('#fetchHint').textContent = '✓ 拉到 ' + ids.length + ' 个模型';
   }
 
+  // ---------- 权限排列（2026-12-22 S106：直接嵌在设置页，右侧开关） ----------
+  function renderPerm() {
+    var r = C.call('ui', 'permState', {});
+    if (!r || !r.ok) return;
+    C.$all('.permblock .prow').forEach(function (row) {
+      var k = row.getAttribute('data-k');
+      row.classList.toggle('on', !!r[k]);
+    });
+  }
+
   // ---------- 设置 ----------
   function openSet() {
     showView('viewSet', true);
@@ -987,25 +997,23 @@
         }, 50);
       });
       B('#btnCrash', crash);
-      B('#btnBattery', function () {
-        var r = C.call('ui', 'requestBattery', {});
-        C.toast(r.ok ? '已打开电池优化设置' : ('失败：' + (r.err || '')));
+      // 2026-12-22 S106：权限列表直接排在设置页里（右侧开关）；点开关开/关
+      renderPerm();
+      C.$all('.permblock .prow').forEach(function (row) {
+        row.addEventListener('click', function () {
+          var k = row.getAttribute('data-k');
+          var r = C.call('ui', 'permToggle', { name: k });
+          if (!r || !r.ok) C.toast('打不开设置：' + ((r && r.err) || ''));
+          setTimeout(renderPerm, 400);
+          setTimeout(renderPerm, 1200);
+        });
       });
-      // 2026-12-21 S89：手机控制（无障碍）。
-      // 开着就报一句；没开就直接跳到系统无障碍页，让道友亲手打开（App 不能自己开）。
-      B('#btnHand', function () {
-        var r = C.call('ui', 'handState', {});
-        if (r && r.ok && r.enabled) { C.toast('手机控制已开启（能看屏幕、能点、能输入）', 3000); return; }
-        var g = C.call('ui', 'openAccessibility', {});
-        C.toast(g && g.ok ? '在「已下载的服务」里打开「永无止境」' : ('失败：' + ((g && g.err) || '未知')), 4000);
-      });
-      // 2026-12-21 S97：悬浮窗权限——开了就能把太极球/3D 人物/通话升为系统级悬浮（不需要无障碍）
-      B('#btnFloat', function () {
-        var r = C.call('ui', 'floatState', {});
-        if (r && r.ok && r.can) { C.toast('悬浮窗权限已开' + (r.running ? '，浮层球在跑' : ''), 3000); return; }
-        var g = C.call('ui', 'openFloatPermission', {});
-        C.toast(g && g.ok ? '允许「显示在其他应用上层」，回来就有浮层球了' : ('失败：' + ((g && g.err) || '未知')), 4000);
-      });
+      try {
+        setInterval(function () {
+          var v = document.getElementById('viewSet');
+          if (v && !v.hidden) renderPerm();
+        }, 1500);
+      } catch (e) {}
       B('#btnExportLog', function () {
         var r = C.call('diag', 'exportLog', {});
         C.toast(r.ok ? ('已导出：' + r.path) : ('导出失败：' + (r.err || '')), 4000);

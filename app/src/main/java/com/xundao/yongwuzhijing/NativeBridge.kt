@@ -1061,6 +1061,20 @@ class NativeBridge(private val context: Context) {
         "handState" -> ok(JSONObject().put("enabled", HandKit.enabled(context)).put("connected", HandService.instance != null).put("float", FloatOverlay.isRunning()))
         "openAccessibility" -> if (HandKit.openSettings(context)) ok(JSONObject().put("opened", true)) else err("打不开无障碍设置")
         "floatState" -> ok(JSONObject().put("can", android.provider.Settings.canDrawOverlays(context)).put("running", FloatOverlay.isRunning()))
+        // 2026-12-22 S105：权限页（浅色列表 + 右侧开关）的状态与开关动作
+        "permState" -> ok(JSONObject()
+            .put("notif", notifOn())
+            .put("overlay", android.provider.Settings.canDrawOverlays(context))
+            .put("hand", HandKit.enabled(context))
+            .put("battery", batteryIgnoring())
+            .put("mic", context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED))
+        "permToggle" -> permToggle(a.optString("name"))
+        "permDone" -> {
+            try {
+                context.getSharedPreferences("perm", Context.MODE_PRIVATE).edit().putBoolean("wizard_asked", true).apply()
+            } catch (_: Throwable) {}
+            ok(JSONObject().put("done", true))
+        }
         "openFloatPermission" -> {
             try {
                 val i = android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -1080,6 +1094,78 @@ class NativeBridge(private val context: Context) {
             .put("device", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
             .put("mem", memInfo(context)))
         else -> err("未知 ui 动作")
+    }
+
+    private fun notifOn(): Boolean = try {
+        val n = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        n.areNotificationsEnabled()
+    } catch (_: Throwable) { true }
+
+    private fun batteryIgnoring(): Boolean = try {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        pm.isIgnoringBatteryOptimizations(context.packageName)
+    } catch (_: Throwable) { false }
+
+    private fun openSysSettings(i: android.content.Intent) {
+        try {
+            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(i)
+        } catch (_: Throwable) {}
+    }
+
+    private fun openAppDetails() = openSysSettings(android.content.Intent(
+        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        android.net.Uri.parse("package:" + context.packageName)))
+
+    private fun openNotifSettings() = openSysSettings(android.content.Intent(
+        android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName))
+
+    private fun openOverlaySettings() = openSysSettings(android.content.Intent(
+        android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+        android.net.Uri.parse("package:" + context.packageName)))
+
+    /**
+     * 权限页每行的开关动作。系统不允许第三方 App 直接授予特权限（悬浮窗/无障碍/电池/通知）,
+     * 能直接做的就直接做（无障碍关=disableSelf、运行时权限弹系统框、电池白名单弹系统确认框），
+     * 其余一律跳到对应的那个系统开关页，用户在那里一拨即可。
+     */
+    private fun permToggle(name: String): String {
+        when (name) {
+            "notif" -> {
+                if (notifOn()) openNotifSettings()
+                else if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    val r = PermAsk.request
+                    if (r != null) r.invoke("notif") else openNotifSettings()
+                } else openNotifSettings()
+            }
+            "overlay" -> openOverlaySettings()
+            "hand" -> {
+                if (HandKit.enabled(context)) {
+                    val svc = HandService.instance
+                    if (svc != null) { try { svc.disableSelf() } catch (_: Throwable) { HandKit.openSettings(context) } }
+                    else HandKit.openSettings(context)
+                } else HandKit.openSettings(context)
+            }
+            "battery" -> {
+                if (batteryIgnoring()) {
+                    openSysSettings(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                } else {
+                    openSysSettings(android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        android.net.Uri.parse("package:" + context.packageName)))
+                }
+            }
+            "mic" -> {
+                val on = context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (on) openAppDetails()
+                else {
+                    val r = PermAsk.request
+                    if (r != null) r.invoke("mic") else openAppDetails()
+                }
+            }
+            else -> return err("未知权限: " + name)
+        }
+        return ok(JSONObject().put("tapped", name))
     }
 
     // ================= 技能 / 钱包 / 检索（持久化在 files/yongwuzhijing） =================

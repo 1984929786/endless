@@ -221,11 +221,18 @@
         <button class="btn" id="btnNetcheck">网络自检</button>
         <button class="btn" id="btnTls">放宽证书校验</button>
           <button class="btn" id="btnGwLog">查看日志</button>
-          <button class="btn" id="btnBattery">电池白名单</button>
-          <button class="btn" id="btnHand">手机控制（无障碍）</button>
-          <button class="btn" id="btnFloat">悬浮窗权限</button>
           <button class="btn" id="btnWallpaper">设为壁纸</button>
         </div></div>
+        <!-- 2026-12-22 S106：权限不再用单独向导/页面，直接排列在设置页这里（右侧开关） -->
+        <div class="permblock">
+          <div class="permhd">权限</div>
+          <div class="plist">
+            <div class="prow" data-k="notif"><span>通知</span><i class="psw"></i></div>
+            <div class="prow" data-k="overlay"><span>悬浮窗</span><i class="psw"></i></div>
+            <div class="prow" data-k="hand"><span>手机控制（无障碍）</span><i class="psw"></i></div>
+            <div class="prow" data-k="battery"><span>后台不被杀</span><i class="psw"></i></div>
+          </div>
+        </div>
         <div class="logbox" id="gwLogBox" hidden></div>
       </div>
       <div class="sec">
