@@ -699,7 +699,10 @@ class NativeBridge(private val context: Context) {
                 h.fail("本地模型加载失败（" + modelId + "）：可能是模型文件不完整或内存不够\n===== 自检 =====\n" + localDiag(modelId))
                 return
             }
-            s.setMaxNewTokens(1024)
+            // 2026-12-23 S127（道友：回复最后被截断）：1024 词不够 → S127b 按道友要求再提到 4096；
+            // 真撞到上限时明确告知可继续，而不是默默截一半。
+            val maxNewTokens = 4096
+            s.setMaxNewTokens(maxNewTokens)
             // 2026-12-17 s57：原来喂的是 Knowledge.sysPrompt（约 2700 字、写给联网大模型的）。
             // 0.6B 背不住会把提示词里的元话语当回答（实机：「身份卡已插入提示词前」）。
             // 小模型只吃极简提示。
@@ -897,6 +900,9 @@ class NativeBridge(private val context: Context) {
             }
             h.finishStepContaining("推理中")
             var doneText = finalText.trim()
+            if (doneText.isNotBlank() && lastDecodeTok >= 0 && lastDecodeTok >= maxNewTokens - 8) {
+                doneText += "\n\n（已达本轮输出上限，内容可能被截断；说「继续」我接着写）"
+            }
             if (doneText.isBlank() && toolTrace.isNotEmpty()) {
                 // 到轮次上限时模型可能只吐了工具调用：把最后结果摘要给用户，而不是报「没有输出」
                 doneText = "（已到工具轮次上限，最后结果）\n" + toolTrace.toString().take(1200)

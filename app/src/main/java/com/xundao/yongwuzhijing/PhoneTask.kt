@@ -119,15 +119,24 @@ object PhoneTask {
             val ed = waitNode(s, 2600, cancelled) { o -> o.optBoolean("editable") && cy(o) < h / 2 }
             if (ed == null) return "卡住：找不到顶部搜索输入框（可能没进搜索页）"
             step("进搜索页")
-            HandKit.tap(ctx, cx(ed).toDouble(), cy(ed).toDouble())
-            Thread.sleep(400)
-            // 2026-12-23 S121b：输入联系人也要核对「写进去了」，不再不看返回值
-            var whoRes = ""
-            for (att in 1..2) {
-                whoRes = HandKit.type(ctx, task.who)
-                if (whoRes.startsWith("已写入")) break
-                HandKit.tap(ctx, cx(ed).toDouble(), cy(ed).toDouble())
-                Thread.sleep(400)
+            // 2026-12-23 S126：搜索框也走节点级 typeAt（S123 漏了这里，S125 实机就挂在这）：
+            // 不用先点它（点了也可能不聚焦），直接按坐标找到这个可输入节点 ACTION_SET_TEXT。
+            val sex = cx(ed)
+            val sey = cy(ed)
+            var whoRes = HandKit.typeAt(ctx, sex.toDouble(), sey.toDouble(), task.who)
+            if (!whoRes.startsWith("已写入")) {
+                for (dy in listOf(0, -25, 25)) {
+                    HandKit.tap(ctx, sex.toDouble(), (sey + dy).toDouble())
+                    Thread.sleep(400)
+                    var focused = false
+                    val tf = System.currentTimeMillis()
+                    while (System.currentTimeMillis() - tf < 800 && !focused) {
+                        focused = try { HandService.instance?.hasInputFocus() == true } catch (_: Throwable) { false }
+                        if (!focused) Thread.sleep(150)
+                    }
+                    whoRes = HandKit.type(ctx, task.who)
+                    if (whoRes.startsWith("已写入")) break
+                }
             }
             if (!whoRes.startsWith("已写入")) return "卡住：输入联系人失败（$whoRes）"
             var whoTyped = false

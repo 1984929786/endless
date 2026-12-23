@@ -87,7 +87,8 @@ class HandService : AccessibilityService() {
             }
             scan(root)
             val node = best ?: return false
-            if (node.isEditable) node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            // S126：可输入框不靠节点 ACTION_CLICK（QQ 等要真触摸才弹键盘/聚焦）→ 返回 false 让手势 tap 处理
+            if (node.isEditable) return false
             node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         } catch (_: Throwable) { false }
     }
