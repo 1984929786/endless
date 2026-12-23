@@ -29,7 +29,7 @@ object PhoneTask {
         return null
     }
 
-    private fun label(o: JSONObject): String = (o.optString("text") + " " + o.optString("desc")).trim()
+    private fun label(o: JSONObject): String = (o.optString("text") + " " + o.optString("desc") + " " + o.optString("st")).trim()
 
     private fun cx(o: JSONObject): Int {
         val b = o.optJSONArray("bounds") ?: return 0
@@ -79,8 +79,9 @@ object PhoneTask {
 
             // 1) 搜索入口：屏幕上带「搜索」字样的节点（有的在顶部，有的叫 搜索框）
             val search = waitNode(s, 1800, cancelled) { o ->
-                val l = label(o)
-                l.contains("搜索") && !o.optBoolean("editable")
+                val l = (o.optString("text") + " " + o.optString("desc")).trim()
+                val rid = o.optString("id").lowercase()
+                (l.contains("搜索") || rid.contains("search")) && !o.optBoolean("editable")
             }
             if (search != null) {
                 val x = cx(search); val y = cy(search)
@@ -98,49 +99,83 @@ object PhoneTask {
             Thread.sleep(1000)
             if (cancelled()) return "已停止"
 
-            // 3) 搜索结果：非输入框、文字含联系人名的节点（优先精确匹配）
-            var res: JSONObject? = null
+            // 3) 搜索结果：非输入框、文字含联系人名的节点。
+            // 2026-12-23 S114（实机截图：搜索页停着没进去）：QQ 搜索页里「搜索综合结果」下的联想词
+            // 「春浪」label 正好精确等于人名 → 以前按 exact 优先反而点了联想词，只在原地重搜。
+            // 现在打分：带「联系人」+6、可点 +2、搜索词 -5；先等联系人行出现（最多 3.2s），
+            // 点完没进聊天页就换下一个候选（最多 3 次）。
+            fun keyOf(o: JSONObject): String {
+                val b = o.optJSONArray("bounds")
+                return if (b == null) cx(o).toString() + "," + cy(o) else
+                    b.optInt(0).toString() + "," + b.optInt(1).toString() + "," + b.optInt(2).toString() + "," + b.optInt(3).toString()
+            }
+            fun contactScore(o: JSONObject): Int {
+                if (o.optBoolean("editable")) return -1
+                val l = label(o)
+                if (l.isBlank() || !l.contains(task.who)) return -1
+                val tx = o.optString("text").trim()
+                var s = 1
+                if (tx == task.who) s += 2
+                if (l.contains("联系人")) s += 6
+                if (o.optBoolean("clickable")) s += 2
+                if (l.contains("搜索")) s -= 5
+                val b = o.optJSONArray("bounds")
+                if (b != null && b.length() == 4) {
+                    val hh = b.optInt(3) - b.optInt(1)
+                    if (hh > 480) s -= 3
+                }
+                return s
+            }
+            fun candidates(): List<JSONObject> {
+                val arr = tree(s)
+                val list = ArrayList<JSONObject>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    if (contactScore(o) >= 0) list.add(o)
+                }
+                list.sortByDescending { contactScore(it) }
+                return list
+            }
+            var cands: List<JSONObject> = emptyList()
             val t0 = System.currentTimeMillis()
-            while (System.currentTimeMillis() - t0 < 3200 && res == null) {
+            while (System.currentTimeMillis() - t0 < 3200) {
                 if (cancelled()) return "已停止"
-                val arr = tree(s)
-                var exact: JSONObject? = null
-                var partial: JSONObject? = null
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    if (o.optBoolean("editable")) continue
-                    val l = label(o)
-                    if (l.isBlank()) continue
-                    if (l == task.who) { exact = o; break }
-                    if (l.contains(task.who)) partial = o
-                }
-                res = exact ?: partial
-                if (res == null) Thread.sleep(300)
+                cands = candidates()
+                if (cands.isNotEmpty() && contactScore(cands[0]) >= 8) break
+                Thread.sleep(300)
             }
-            if (res == null) return "卡住：搜索结果里没找到「${task.who}」"
-            HandKit.tap(ctx, cx(res!!).toDouble(), cy(res!!).toDouble())
-            step("点联系人 ${task.who}")
-            Thread.sleep(1300)
-            if (cancelled()) return "已停止"
+            if (cands.isEmpty()) return "卡住：搜索结果里没找到「${task.who}」"
 
-            // 4) 聊天页输入框：可输入且在下半屏（取最靠下那个，避开可能的搜索框）
-            var input: JSONObject? = null
+            // 4) 点候选，直到进聊天页（下半屏出现可输入框）；进去后取最靠下的那个
             val h = screenH(ctx)
-            val t1 = System.currentTimeMillis()
-            while (System.currentTimeMillis() - t1 < 3200 && input == null) {
+            val tried = HashSet<String>()
+            var input: JSONObject? = null
+            var tries = 0
+            while (tries < 3 && input == null) {
                 if (cancelled()) return "已停止"
-                val arr = tree(s)
-                var best: JSONObject? = null
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    if (!o.optBoolean("editable")) continue
-                    if (cy(o) < h / 2) continue
-                    if (best == null || cy(o) > cy(best!!)) best = o
+                val list = candidates().filter { !tried.contains(keyOf(it)) }
+                if (list.isEmpty()) break
+                val c = list[0]
+                tried.add(keyOf(c))
+                tries++
+                HandKit.tap(ctx, cx(c).toDouble(), cy(c).toDouble())
+                step("点联系人 ${task.who}")
+                val t1 = System.currentTimeMillis()
+                while (System.currentTimeMillis() - t1 < 2500 && input == null) {
+                    if (cancelled()) return "已停止"
+                    val arr = tree(s)
+                    var best: JSONObject? = null
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        if (!o.optBoolean("editable")) continue
+                        if (cy(o) < h / 2) continue
+                        if (best == null || cy(o) > cy(best!!)) best = o
+                    }
+                    input = best
+                    if (input == null) Thread.sleep(300)
                 }
-                input = best
-                if (input == null) Thread.sleep(300)
             }
-            if (input == null) return "卡住：进聊天页后找不到输入框"
+            if (input == null) return "卡住：点了「${task.who}」但没进到聊天页（找不到输入框）"
             HandKit.tap(ctx, cx(input!!).toDouble(), cy(input!!).toDouble())
             Thread.sleep(280)
             HandKit.type(ctx, task.msg)
@@ -148,22 +183,35 @@ object PhoneTask {
             Thread.sleep(600)
             if (cancelled()) return "已停止"
 
-            // 5) 发送按钮：文字/描述为「发送」的节点
+            // 5) 发送按钮：文字/描述为「发送」，必须在输入框附近偏右
+            // 2026-12-23 S114：键盘候选栏里也常出现「发送」二字（截图里就有），不能再只按文字选。
+            fun sendScore(o: JSONObject): Int {
+                if (o.optBoolean("editable")) return -1
+                val l = label(o)
+                val rid = o.optString("id").lowercase()
+                val byId = rid.contains("send") || rid.contains("submit")
+                if (!l.contains("发送") && !byId) return -1
+                val inp = input ?: return -1
+                var s = 1
+                if (l.trim() == "发送") s += 2
+                if (byId) s += 4
+                if (o.optBoolean("clickable")) s += 2
+                if (kotlin.math.abs(cy(o) - cy(inp)) < 180) s += 3
+                if (cx(o) > cx(inp)) s += 2 else s -= 3
+                if (cy(o) > cy(inp) + 260) s -= 3
+                return s
+            }
             var send: JSONObject? = null
+            var sendBest = -1
             val t2 = System.currentTimeMillis()
             while (System.currentTimeMillis() - t2 < 2200 && send == null) {
                 if (cancelled()) return "已停止"
                 val arr = tree(s)
-                var exact: JSONObject? = null
-                var partial: JSONObject? = null
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
-                    if (o.optBoolean("editable")) continue
-                    val l = label(o)
-                    if (l == "发送") { exact = o; break }
-                    if (l.contains("发送") && partial == null) partial = o
+                    val sc = sendScore(o)
+                    if (sc > sendBest) { sendBest = sc; send = o }
                 }
-                send = exact ?: partial
                 if (send == null) Thread.sleep(280)
             }
             if (send == null) return "卡住：找不到「发送」按钮"

@@ -212,13 +212,14 @@ description: 看手机当前屏幕并操作手机（点按、滑动、输入文�
 
 网关链路的 exec 跑这几个命令（在 workspace 目录下）：
 
-- `sh tools/phone.sh tree` —— 看当前屏幕：每行「[序号] 文字 (类) 中心=x,y 可点/可输入」
+- `sh tools/phone.sh tree` —— 看当前屏幕：每行「[序号] 文字 (类) 中心=x,y 可点/可输入」，无文字图标会带 `#资源id尾部`（如 `btn_send`、`iv_setting`、`search_box`）
 - `sh tools/phone.sh tap X Y` —— 点坐标（用 tree 里的 中心=x,y）
 - `sh tools/phone.sh swipe X1 Y1 X2 Y2` —— 滑动
 - `sh tools/phone.sh type 文字` —— 往焦点输入框写文字（先 tap 输入框）
 - `sh tools/phone.sh key back` —— 系统键：back / home / recents / notifications
 
 流程：先 tree → 按坐标 tap → 再 tree 核实；输入先 tap 输入框再 type。
+图标按钮：很多按钮只有图标没文字（三横杠=列表/菜单、齿轮=设置、回形针=附件、表情笑脸）。先看 `#id` 语义（menu/list/setting/search/send/emoji/plus），没 id 再按位置和形状判断；不要因为节点没文字就当它不存在。
 速度：能用一条 exec 串起来就别分成多条（少来回、更快），例如：`sh tools/phone.sh tap X Y && sleep 0.4 && sh tools/phone.sh tree`。
 聊天/发消息场景：输入框是 tree 里标了「可输入」的节点（通常就1个，在屏幕底部），先 tap 它中心再 type；发送按钮固定在输入框右侧（屏幕右下，文字「发送」，可点），**不需要滑动屏幕找**，直接 tree 里找「发送」节点点它的中心坐标；输入框里已经有字时就差这一步，点完就完成，不要再滑/乱点。
 报「手机控制没开」时：让用户到 设置→无障碍→已下载的服务→打开「永无止境」。

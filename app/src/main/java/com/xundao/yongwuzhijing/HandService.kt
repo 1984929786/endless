@@ -100,27 +100,46 @@ class HandService : AccessibilityService() {
         return out
     }
 
-    private fun walk(n: AccessibilityNodeInfo, out: JSONArray, depth: Int) {
+    private fun walk(n: AccessibilityNodeInfo, out: JSONArray, depth: Int): String {
         // 2026-12-22 S109：QQ 聊天页节点数很多，300 上限会先被消息列表吃满，底部输入框/发送按钮根本进不了树。
-        if (out.length() >= 1500 || depth > 24) return
+        if (out.length() >= 1500 || depth > 24) return ""
         val r = Rect()
         n.getBoundsInScreen(r)
         val t = n.text?.toString() ?: ""
         val d = n.contentDescription?.toString() ?: ""
+        // 2026-12-23 S114：可点的行容器往往自己没有文字（文字在子节点里）——
+        // 加个 st 字段放整棵子树拼起来的文字，选择「联系人行 / 发送按钮」时才能按行判断。
+        var slot = -1
+        var o: JSONObject? = null
         if (t.isNotBlank() || d.isNotBlank() || n.isClickable || n.isEditable) {
-            val o = JSONObject()
+            o = JSONObject()
             o.put("text", t.take(120))
             o.put("desc", d.take(120))
             o.put("cls", n.className?.toString()?.substringAfterLast('.') ?: "")
             o.put("bounds", JSONArray().put(r.left).put(r.top).put(r.right).put(r.bottom))
             o.put("clickable", n.isClickable)
             o.put("editable", n.isEditable)
+            // 2026-12-23 S115（道友：三横杠=列表、齿轮=设置这类图标没文字）：
+            // 图标按钮靠 viewIdResourceName 认出语义（btn_send / iv_setting / search_btn…）。
+            try { o.put("id", (n.viewIdResourceName ?: "").take(100)) } catch (_: Throwable) {}
+            slot = out.length()
             out.put(o)
         }
+        val sb = StringBuilder()
+        if (t.isNotBlank()) sb.append(t).append(' ')
+        if (d.isNotBlank()) sb.append(d).append(' ')
         for (i in 0 until n.childCount) {
             val c = n.getChild(i) ?: continue
-            walk(c, out, depth + 1)
+            val sub = walk(c, out, depth + 1)
+            if (sub.isNotEmpty() && sb.length < 160) sb.append(sub).append(' ')
         }
+        val subText = sb.toString().replace(Regex("\\s+"), " ").trim()
+        if (slot >= 0) {
+            val oo = o
+            if (oo != null) {
+                try { oo.put("st", subText.take(120)) } catch (_: Throwable) {}
+            }
+        }        return subText.take(160)
     }
 
     /** 点 (x,y) 处最内层节点的文本/描述，给安全闸判断「这是不是发送/删除按钮」用。 */

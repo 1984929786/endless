@@ -65,6 +65,10 @@ object HandKit {
                 row.append(t)
                 if (d.isNotBlank()) row.append(" / ").append(d)
             } else row.append(d)
+            // 2026-12-23 S115：无文字的图标按钮把资源 id 尾部（btn_send/iv_setting）显示出来
+            val vid = o.optString("id")
+            if (t.isBlank() && d.isBlank() && vid.isNotBlank()) row.append(vid.substringAfterLast('/'))
+            if (vid.isNotBlank() && (t.isNotBlank() || d.isNotBlank())) row.append(" #").append(vid.substringAfterLast('/').take(24))
             row.append(" (").append(o.optString("cls")).append(")")
             row.append(" 中心=").append(cx).append(",").append(cy)
             if (o.optBoolean("clickable")) row.append(" 可点")
