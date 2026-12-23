@@ -111,18 +111,38 @@ object PhoneTask {
             }
             if (search != null) {
                 val x = cx(search); val y = cy(search)
-                if (x > 0 && y > 0) { HandKit.tap(ctx, x.toDouble(), y.toDouble()); step("点搜索框"); Thread.sleep(700) }
+                if (x > 0 && y > 0) { HandKit.tap(ctx, x.toDouble(), y.toDouble()); Thread.sleep(700) }
             }
             if (cancelled()) return "已停止"
 
             // 2) 搜索框（可输入，必须在页面上半部——不能把聊天页底部的输入框当搜索框）
             val ed = waitNode(s, 2600, cancelled) { o -> o.optBoolean("editable") && cy(o) < h / 2 }
             if (ed == null) return "卡住：找不到顶部搜索输入框（可能没进搜索页）"
+            step("进搜索页")
             HandKit.tap(ctx, cx(ed).toDouble(), cy(ed).toDouble())
-            Thread.sleep(280)
-            HandKit.type(ctx, task.who)
+            Thread.sleep(400)
+            // 2026-12-23 S121b：输入联系人也要核对「写进去了」，不再不看返回值
+            var whoRes = ""
+            for (att in 1..2) {
+                whoRes = HandKit.type(ctx, task.who)
+                if (whoRes.startsWith("已写入")) break
+                HandKit.tap(ctx, cx(ed).toDouble(), cy(ed).toDouble())
+                Thread.sleep(400)
+            }
+            if (!whoRes.startsWith("已写入")) return "卡住：输入联系人失败（$whoRes）"
+            var whoTyped = false
+            val t0w = System.currentTimeMillis()
+            while (System.currentTimeMillis() - t0w < 1500 && !whoTyped) {
+                val arrW = tree(s)
+                for (i in 0 until arrW.length()) {
+                    val o = arrW.optJSONObject(i) ?: continue
+                    if (o.optBoolean("editable") && label(o).contains(task.who)) { whoTyped = true; break }
+                }
+                if (!whoTyped) Thread.sleep(200)
+            }
+            if (!whoTyped) return "卡住：搜索框里没看到「${task.who}」"
             step("输入联系人 ${task.who}")
-            Thread.sleep(1000)
+            Thread.sleep(600)
             if (cancelled()) return "已停止"
 
             // 3) 搜索结果：非输入框、文字含联系人名的节点。
@@ -184,9 +204,8 @@ object PhoneTask {
                 tried.add(keyOf(c))
                 tries++
                 HandKit.tap(ctx, cx(c).toDouble(), cy(c).toDouble())
-                step("点联系人 ${task.who}")
                 val t1 = System.currentTimeMillis()
-                while (System.currentTimeMillis() - t1 < 2500 && input == null) {
+                while (System.currentTimeMillis() - t1 < 3500 && input == null) {
                     if (cancelled()) return "已停止"
                     val arr = tree(s)
                     var best: JSONObject? = null
@@ -215,11 +234,34 @@ object PhoneTask {
                 }
             }
             if (!titleOk) return "卡住：进的不是和「${task.who}」的聊天页（顶栏是「$title」），没敢发"
+            step("进入和 ${task.who} 的聊天")
             HandKit.tap(ctx, cx(input!!).toDouble(), cy(input!!).toDouble())
-            Thread.sleep(280)
-            HandKit.type(ctx, task.msg)
+            Thread.sleep(450)
+            // 2026-12-23 S121（实机：进了聊天页却什么都没发出去，还报「已发送」）：
+            // 以前不看 HandKit.type 返回值、不校对输入框有没有字，静默失败也当成功。
+            var typeRes = ""
+            for (att in 1..2) {
+                typeRes = HandKit.type(ctx, task.msg)
+                if (typeRes.startsWith("已写入")) break
+                HandKit.tap(ctx, cx(input!!).toDouble(), cy(input!!).toDouble())
+                Thread.sleep(450)
+            }
+            if (!typeRes.startsWith("已写入")) return "卡住：输入消息失败（$typeRes）"
             step("输入消息")
             Thread.sleep(600)
+            // 确认输入框里真的有这段文字（ACTION_SET_TEXT 可能静默无效）
+            var hasText = false
+            val t0v = System.currentTimeMillis()
+            while (System.currentTimeMillis() - t0v < 1600 && !hasText) {
+                if (cancelled()) return "已停止"
+                val arrV = tree(s)
+                for (i in 0 until arrV.length()) {
+                    val o = arrV.optJSONObject(i) ?: continue
+                    if (o.optBoolean("editable") && label(o).contains(task.msg)) { hasText = true; break }
+                }
+                if (!hasText) Thread.sleep(200)
+            }
+            if (!hasText) return "卡住：输入框里没看到「${task.msg}」，没按发送"
             if (cancelled()) return "已停止"
 
             // 5) 发送按钮：文字/描述为「发送」，必须在输入框附近偏右
@@ -256,7 +298,22 @@ object PhoneTask {
             if (send == null) return "卡住：找不到「发送」按钮"
             HandKit.tap(ctx, cx(send!!).toDouble(), cy(send!!).toDouble())
             step("点发送")
-            Thread.sleep(500)
+            // 2026-12-23 S121：发完必须亲眼看到消息气泡（非输入框里出现这段文字），没看到就说失败
+            var sent = false
+            val t3 = System.currentTimeMillis()
+            while (System.currentTimeMillis() - t3 < 3200 && !sent) {
+                if (cancelled()) return "已停止"
+                Thread.sleep(300)
+                val arrS = tree(s)
+                var bubble = false
+                for (i in 0 until arrS.length()) {
+                    val o = arrS.optJSONObject(i) ?: continue
+                    if (o.optBoolean("editable")) continue
+                    if (label(o).contains(task.msg)) { bubble = true; break }
+                }
+                if (bubble) sent = true
+            }
+            if (!sent) return "卡住：点了发送但聊天里没看到「${task.msg}」（可能没发出去）"
             return "已发送给 ${task.who}：${task.msg}"
         } catch (t: Throwable) {
             return "操作失败：" + (t.message ?: t.javaClass.simpleName)

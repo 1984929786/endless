@@ -590,7 +590,10 @@ object GatewayClient {
  *     要做真正的命令执行，走 GitHub CI（源码推送 → 云端编译 → 拉回产物）。
  */
 object ToolLoop {
-    const val MAX_ROUNDS = 6
+    // 2026-12-23 S122：6 轮连「打开时钟建一个闹钟」这种都跑不完（开App/点新建/点时间/输数字/确定/返回确认）。
+    // 开源手机 Agent（Open-AutoGLM / Mobile-Agent）上限都在 20 轮上下；道友定：直接给 50 轮。
+    // 防无限循环靠：同签名重复即停 + 连续两次屏幕没变化警告 / 三次直接停手。
+    const val MAX_ROUNDS = 50
 
     /** 本地模型允许调的工具名（用于解析时过滤：模型在正文里写 JSON 不会被当成工具调用） */
     private val LOCAL_TOOL_NAMES: Set<String> by lazy {
