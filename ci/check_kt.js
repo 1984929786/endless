@@ -17,6 +17,18 @@ function scan(src, name) {
       issues.push('L' + ln + ' 非法标签 return@' + m[1] + '（try/if/for 等不是 lambda，不能用 return@）');
     }
   }
+  // 2026-12-23 S114：编辑时把换行吃掉了 → `}        return x` 同行，本地 check_kt 没抓到，CI kotlinc
+  // 报 Unexpected tokens。规则：块结束后同行直接跟新语句关键字（没分号）一律报。
+  {
+    const re2 = /\}\s+(return|val|var|fun|if|for|while|when|try)\b/g;
+    let m2;
+    while ((m2 = re2.exec(src)) !== null) {
+      const pre = src.slice(Math.max(0, m2.index - 2), m2.index + 1);
+      if (pre.includes(';')) continue;
+      const ln = src.slice(0, m2.index).split('\n').length;
+      issues.push('L' + ln + ' `}` 后同行直接接 ' + m2[1] + '（Kotlin 需换行或分号）');
+    }
+  }
   let i = 0, depth = 0, depthJs = 0;
   let line = 1;
   // 状态：0 普通, 1 字符串, 2 三引号, 3 行注释, 4 块注释(可嵌套)

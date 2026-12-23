@@ -139,7 +139,8 @@ class HandService : AccessibilityService() {
             if (oo != null) {
                 try { oo.put("st", subText.take(120)) } catch (_: Throwable) {}
             }
-        }        return subText.take(160)
+        }
+        return subText.take(160)
     }
 
     /** 点 (x,y) 处最内层节点的文本/描述，给安全闸判断「这是不是发送/删除按钮」用。 */
