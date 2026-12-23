@@ -30,21 +30,14 @@ object LocalModelStore {
     data class Entry(val id: String, val name: String, val note: String, val bytes: Long, val files: List<String>)
 
     val CATALOG: List<Entry> = listOf(
-        // 2026-12-23 S113（道友定：0.8B 不行就换更好的）：默认改用 Qwen3.5 2B。
-        // 同一系列同构（llm_config.json model_type=qwen3_5，is_visual=true），libllm.so 已支持 tokenizer_file。
-        // 实测仓库清单 8 个文件 / 1.27GB（权重 1.06GB + visual 0.20GB）。
+        // 2026-12-23 S125（道友定：内置模型只留最强的那个）：只留 Qwen3.5 2B。
+        // 0.8B（及更旧的全部）下架 → cleanupLegacy 会把旧目录删掉。
+        // 同一系列同构（model_type=qwen3_5，is_visual=true）；仓库清单 8 个文件 / 1.27GB。
         Entry(
-            id = "Qwen3.5-2B-MNN", name = "Qwen3.5 2B", note = "推荐 · 脑子够用 · 约 1.2GB",
+            id = "Qwen3.5-2B-MNN", name = "Qwen3.5 2B", note = "内置模型 · 约 1.2GB",
             bytes = 1_271_698_484L,
             files = listOf("config.json", "llm_config.json", "llm.mnn", "llm.mnn.json", "llm.mnn.weight",
                 "tokenizer.mtok", "visual.mnn", "visual.mnn.weight")
-        ),
-        // 2026-12-21 s66：轻量备选，保住；内存吃紧时可以退回去。
-        Entry(
-            id = "Qwen3.5-0.8B-MNN", name = "Qwen3.5 0.8B", note = "轻量备选 · 约 550MB",
-            bytes = 547_648_308L,
-            files = listOf("config.json", "llm_config.json", "llm.mnn", "llm.mnn.json", "llm.mnn.weight",
-                "tokenizer.txt", "visual.mnn", "visual.mnn.weight")
         )
     )
 

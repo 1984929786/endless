@@ -235,16 +235,24 @@ object PhoneTask {
             }
             if (!titleOk) return "卡住：进的不是和「${task.who}」的聊天页（顶栏是「$title」），没敢发"
             step("进入和 ${task.who} 的聊天")
-            HandKit.tap(ctx, cx(input!!).toDouble(), cy(input!!).toDouble())
-            Thread.sleep(450)
-            // 2026-12-23 S121（实机：进了聊天页却什么都没发出去，还报「已发送」）：
-            // 以前不看 HandKit.type 返回值、不校对输入框有没有字，静默失败也当成功。
-            var typeRes = ""
-            for (att in 1..2) {
-                typeRes = HandKit.type(ctx, task.msg)
-                if (typeRes.startsWith("已写入")) break
-                HandKit.tap(ctx, cx(input!!).toDouble(), cy(input!!).toDouble())
-                Thread.sleep(450)
+            val ix = cx(input!!)
+            val iy = cy(input!!)
+            // 2026-12-23 S123（实机：点了输入框但没焦点，报「没有焦点输入框」）：
+            // 先不靠焦点，按坐标找到可输入节点直接 ACTION_SET_TEXT；不行再点几处 + 等焦点再写。
+            var typeRes = HandKit.typeAt(ctx, ix.toDouble(), iy.toDouble(), task.msg)
+            if (!typeRes.startsWith("已写入")) {
+                for (dy in listOf(0, -25, 25)) {
+                    HandKit.tap(ctx, ix.toDouble(), (iy + dy).toDouble())
+                    Thread.sleep(450)
+                    var focused = false
+                    val tf = System.currentTimeMillis()
+                    while (System.currentTimeMillis() - tf < 900 && !focused) {
+                        focused = try { HandService.instance?.hasInputFocus() == true } catch (_: Throwable) { false }
+                        if (!focused) Thread.sleep(150)
+                    }
+                    typeRes = HandKit.type(ctx, task.msg)
+                    if (typeRes.startsWith("已写入")) break
+                }
             }
             if (!typeRes.startsWith("已写入")) return "卡住：输入消息失败（$typeRes）"
             step("输入消息")

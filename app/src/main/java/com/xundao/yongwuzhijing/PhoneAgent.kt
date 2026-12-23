@@ -212,6 +212,16 @@ object PhoneAgent {
         return r + "\n[屏幕已变化]"
     }
 
+    /** 按 #序号 找到可输入框直接写文字（S123，不靠焦点；界面变了就拒绝） */
+    fun typeAtNode(ctx: Context, index: Int, text: String): String {
+        val s = HandService.instance ?: return "手机控制没开：请到 设置→无障碍→已下载的服务 打开「永无止境」。"
+        val snap = last ?: return "还没看过屏幕：先 phone_tree 看当前屏幕。"
+        if (index !in snap.items.indices) return "序号 #$index 不存在（当前只有 0..${snap.items.size - 1}）。"
+        val target = snap.items[index]
+        if (!target.optBoolean("editable")) return "#" + index + " 不是可输入框（看 phone_tree 里标 [可输入] 的节点）"
+        return actWithNote(ctx) { HandKit.typeAt(ctx, cx(target).toDouble(), cy(target).toDouble(), text) }
+    }
+
     /** 打开 App（复用 InstantKit 的匹配） */
     fun openApp(ctx: Context, name: String): String =
         InstantKit.openApp(ctx, name) ?: "没找到应用：$name（先在桌面/应用列表里确认名字）"

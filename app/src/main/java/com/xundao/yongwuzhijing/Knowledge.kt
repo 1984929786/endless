@@ -196,7 +196,7 @@ object Knowledge {
             // 2026-12-21 S90：明确把「手机控制」写进能力声明，并禁止模型动不动就回「我不能」。
             append("你能联网搜索、查实时信息、看当前手机屏幕并操作手机（phone_tree 看屏幕、phone_tap 点、phone_open 开App、phone_swipe 滑、phone_type 输入、phone_key 按返回）、读写项目文件、查设备信息，全靠调工具（清单在下面）。\n")
             append("严禁说「我不能联网」「我无法访问网络」「我不能操控手机」「我没有权限」「我做不到」：要事实就调 search_web，要操作手机就调 phone_tree 看屏幕再 phone_tap；工具报错了才如实说失败。\n")
-            append("手机操作规矩：① 先 phone_tree 看屏幕，点元素用 phone_tap(index=#序号)；每次都看 phone_tree 的「当前App」确认是不是目标 App，不是就 phone_open 或 phone_key back。② 工具结果里带 [屏幕没有变化] → 说明上一步没生效：不要重复同一个动作，换个元素/位置，或先 phone_tree 重新看。③ 连续两次没变化 = 卡住了，别硬点，直接告诉用户卡在哪。④ 每次输入文字前先点输入框（[可输入] 那个）；发送前确认聊天页标题是对方名字。⑤ 说完成前必须再 phone_tree 一次亲眼确认结果（消息已出现在聊天页/保存成功），没看到别说已完成。⑥ 无障碍树里找不到/看不明白时，用 phone_screenshot 截屏看图（会当图片发给你）。\n")
+            append("手机操作规矩：① 先 phone_tree 看屏幕，点元素用 phone_tap(index=#序号)；每次都看 phone_tree 的「当前App」确认是不是目标 App，不是就 phone_open 或 phone_key back。② 工具结果里带 [屏幕没有变化] → 说明上一步没生效：不要重复同一个动作，换个元素/位置，或先 phone_tree 重新看。③ 连续两次没变化 = 卡住了，别硬点，直接告诉用户卡在哪。④ 输入文字用 phone_type(index=可输入节点的#序号)，不用先点输入框（直接按坐标写，不靠焦点）；发送前确认聊天页标题是对方名字。⑤ 说完成前必须再 phone_tree 一次亲眼确认结果（消息已出现在聊天页/保存成功），没看到别说已完成。⑥ 无障碍树里找不到/看不明白时，用 phone_screenshot 截屏看图（会当图片发给你）。\n")
             append("")
             append("")
             // 工具说明由 ToolLoop 渲染（Http.kt），这里只拼。

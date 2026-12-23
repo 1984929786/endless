@@ -63,6 +63,72 @@ class HandService : AccessibilityService() {
         return dispatchGesture(g, null, null)
     }
 
+    /**
+     * 2026-12-23 S124（道友：点的位置不准 → 点了没效果）：
+     * 学 Operit/mobilerun 的「元素动作」——直接对 (x,y) 处最小可点节点 performAction(ACTION_CLICK)，
+     * 而不是靠手势坐标碰运气。找不到可点节点返回 false，由调用方退回手势 tap。
+     */
+    fun clickNodeAt(x: Float, y: Float): Boolean {
+        return try {
+            val root = rootInActiveWindow ?: return false
+            var best: AccessibilityNodeInfo? = null
+            var bestArea = Long.MAX_VALUE
+            fun scan(n: AccessibilityNodeInfo) {
+                val r = Rect()
+                n.getBoundsInScreen(r)
+                if (n.isClickable && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+                    val area = r.width().toLong().coerceAtLeast(1) * r.height().toLong().coerceAtLeast(1)
+                    if (area <= bestArea) { best = n; bestArea = area }
+                }
+                for (i in 0 until n.childCount) {
+                    val c = n.getChild(i) ?: continue
+                    scan(c)
+                }
+            }
+            scan(root)
+            val node = best ?: return false
+            if (node.isEditable) node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        } catch (_: Throwable) { false }
+    }
+
+    /**
+     * 2026-12-23 S123（实机：点了输入框但没焦点，typeText 报 NO_FOCUS）：
+     * 不靠焦点，直接找 (x,y) 处的可输入节点，ACTION_SET_TEXT 写到它身上。
+     * 坐标不精准/焦点没到位都能写进去。
+     */
+    fun typeAt(x: Float, y: Float, text: String): String {
+        val root = rootInActiveWindow ?: return "NO_FOCUS"
+        var best: AccessibilityNodeInfo? = null
+        var bestArea = Long.MAX_VALUE
+        fun scan(n: AccessibilityNodeInfo) {
+            val r = Rect()
+            n.getBoundsInScreen(r)
+            if (n.isEditable && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+                val area = r.width().toLong().coerceAtLeast(1) * r.height().toLong().coerceAtLeast(1)
+                if (area <= bestArea) { best = n; bestArea = area }
+            }
+            for (i in 0 until n.childCount) {
+                val c = n.getChild(i) ?: continue
+                scan(c)
+            }
+        }
+        scan(root)
+        val node = best ?: return "NOT_FOUND"
+        if (node.isPassword) return "PASSWORD"
+        val args = Bundle()
+        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        return try {
+            if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return "OK"
+            node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            val cm = getSystemService(ClipboardManager::class.java)
+            cm.setPrimaryClip(ClipData.newPlainText("ywzj", text))
+            if (node.performAction(AccessibilityNodeInfo.ACTION_PASTE)) "OK_PASTE" else "FAILED"
+        } catch (_: Throwable) { "FAILED" }
+    }
+
+    fun hasInputFocus(): Boolean = try { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) != null } catch (_: Throwable) { false }
+
     /** 往当前焦点输入框写文字。返回 OK / OK_PASTE / NO_FOCUS / PASSWORD / FAILED。 */
     fun typeText(text: String): String {
         val focus = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)

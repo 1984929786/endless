@@ -692,8 +692,9 @@ object ToolLoop {
             JSONObject().put("x1", JSONObject().put("type", "number")).put("y1", JSONObject().put("type", "number"))
                 .put("x2", JSONObject().put("type", "number")).put("y2", JSONObject().put("type", "number")),
             JSONArray().put("x1").put("y1").put("x2").put("y2"))
-        add("phone_type", "往当前焦点输入框里写文字（先 phone_tap 输入框）。",
-            JSONObject().put("text", JSONObject().put("type", "string").put("description", "要写入的文字")),
+        add("phone_type", "往输入框写文字。优先 phone_type(index=phone_tree 里标 [可输入] 的#序号)：直接按坐标写入该框（不靠焦点）；也可不给 index 往当前焦点输入框写。",
+            JSONObject().put("index", JSONObject().put("type", "number").put("description", "可输入节点的 #序号"))
+                .put("text", JSONObject().put("type", "string").put("description", "要写入的文字")),
             JSONArray().put("text"))
         add("phone_key", "按系统键：back（返回）/ home（桌面）/ recents（多任务）/ notifications（通知栏）。",
             JSONObject().put("name", pArg), JSONArray().put("name"))
@@ -722,7 +723,7 @@ object ToolLoop {
         add("phone_open", "打开 App（名字：qq/微信/设置）", JSONObject().put("name", "App 名字"))
         add("phone_screenshot", "截当前屏幕存成图片并作为图片发给你看（自绘界面/小游戏/无障碍树看不清时用它）", JSONObject())
         add("phone_swipe", "滑动屏幕", JSONObject().put("x1", "起点x").put("y1", "起点y").put("x2", "终点x").put("y2", "终点y"))
-        add("phone_type", "往当前输入框写文字（先 tap 输入框）", JSONObject().put("text", "文字"))
+        add("phone_type", "往输入框写文字：优先 index=#可输入节点的序号（不靠焦点）；或不给 index 写焦点输入框", JSONObject().put("index", "#序号").put("text", "文字"))
         add("phone_key", "系统键 back/home/recents/notifications", JSONObject().put("name", "键名"))
         add("search_web", "联网搜索实时信息：新闻、天气、股价、今天发生了什么", JSONObject().put("q", "搜索词"))
         add("recall_memory", "在长期记忆里找相关内容（以前说过的事、偏好）", JSONObject().put("q", "关键词"))
@@ -988,7 +989,10 @@ object ToolLoop {
                     if (r.startsWith("SHOT:")) "已截图：" + r.removePrefix("SHOT:") else r
                 }
                 "phone_swipe" -> PhoneAgent.actWithNote(ctx) { HandKit.swipe(ctx, a.optDouble("x1", -1.0), a.optDouble("y1", -1.0), a.optDouble("x2", -1.0), a.optDouble("y2", -1.0)) }
-                "phone_type" -> PhoneAgent.actWithNote(ctx) { HandKit.type(ctx, a.optString("text")) }
+                "phone_type" -> {
+                    if (a.has("index") && !a.isNull("index")) PhoneAgent.typeAtNode(ctx, a.optInt("index", -1), a.optString("text"))
+                    else PhoneAgent.actWithNote(ctx) { HandKit.type(ctx, a.optString("text")) }
+                }
                 "phone_key" -> PhoneAgent.actWithNote(ctx) { HandKit.key(ctx, a.optString("name")) }
                 "run_shell" -> {
                     val r = ShellKit.request(ctx, a.optString("cmd"), a.optString("why"), "")
