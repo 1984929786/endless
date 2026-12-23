@@ -804,12 +804,18 @@ class NativeBridge(private val context: Context) {
             }
             var lastSig = ""
             var lastKick = 0L
+            // 2026-12-23 S118：连续两次「屏幕没变化」= 卡住 → 注入升级提示；三次直接停手
+            var phoneNoChange = 0
+            val pendingImgs = ArrayList<String>()
             while (round < ToolLoop.MAX_ROUNDS) {
                 val out = StringBuilder()
                 // pending 已经包含累积的工具结果（见循环尾部）；msgs 仍保留真实历史
                 val sentPrompt = pending
                 var looped = false
-                val gres = s.generateWithHistory(sentPrompt, msgs.toString()) { chunk ->
+                // 2026-12-23 S120：本地多模态 —— 上一轮 phone_screenshot 截了图就带图进这一轮
+                val useImgs = if (pendingImgs.isNotEmpty()) pendingImgs.toTypedArray() else null
+                pendingImgs.clear()
+                val onChunk: (String?) -> Boolean = onChunk@{ chunk ->
                     if (h.isCancelled()) {
                         true
                     } else {
@@ -818,11 +824,13 @@ class NativeBridge(private val context: Context) {
                             // 0.8B 本地推理慢：每秒喂一次心跳，别让看门狗（110s/300s）误杀正在干活的模型
                             val now = System.currentTimeMillis()
                             if (now - lastKick > 1000L) { lastKick = now; h.progress() }
-                            if (looksLooped(out.toString())) { looped = true; return@generateWithHistory true }
+                            if (looksLooped(out.toString())) { looped = true; return@onChunk true }
                         }
                         false
                     }
                 }
+                val gres = if (useImgs != null) s.generateWithImages(sentPrompt, msgs.toString(), useImgs) { chunk -> onChunk(chunk) }
+                    else s.generateWithHistory(sentPrompt, msgs.toString()) { chunk -> onChunk(chunk) }
                 // 2026-12-21 s65d：把引擎返回的 token 数记下来（界面可见）——
                 // 用来区分「模型没收到 prompt / 模板坏了」还是「模型本身不行」。
                 try {
@@ -856,6 +864,14 @@ class NativeBridge(private val context: Context) {
                     val outStr = try { ToolLoop.exec(name, args, context, projRoot) } catch (t: Throwable) { "工具出错：" + (t.message ?: t.javaClass.simpleName) }
                     h.progress()
                     h.upsertStep("完成：" + name + "（" + outStr.length + " 字）", done = true)
+                    if (name == "phone_tree") phoneNoChange = 0
+                    else if (name.startsWith("phone_")) {
+                        if (outStr.contains("[屏幕没有变化")) phoneNoChange++ else phoneNoChange = 0
+                    }
+                    if (outStr.startsWith("已截图：")) {
+                        val sp = outStr.removePrefix("已截图：").trim()
+                        if (sp.startsWith("/") && java.io.File(sp).exists()) pendingImgs.add(sp)
+                    }
                     // 与 API 路径一致：最多带 8000 字结果给模型（读文件/搜索摘要才够用）
                     results.append("上一轮你调用了 ").append(name).append(ToolLoop.shortArgs(args)).append("，结果：\n")
                     results.append("<tool_response name=\"").append(name).append("\">")
@@ -863,6 +879,13 @@ class NativeBridge(private val context: Context) {
                         .append("</tool_response>\n")
                 }
                 if (results.isEmpty()) { finalText = presentLocal(raw); break }
+                if (phoneNoChange >= 2) {
+                    results.append("\n🚨连续两次屏幕没有变化：你卡住了。不要再点同一个位置；先 phone_tree 看现在屏幕，或 phone_key back/home 重新进；还不行就停下如实告诉用户卡在哪（不要编已完成）。\n")
+                    if (phoneNoChange >= 3) {
+                        finalText = "卡住了：连续多次操作屏幕没有变化，已停手。"
+                        break
+                    }
+                }
                 toolTrace.append(results)
                 // 多轮工具累积，但别把上下文灌爆（保留最近 12000 字）
                 if (toolTrace.length > 12000) toolTrace.delete(0, toolTrace.length - 12000)
@@ -900,6 +923,7 @@ class NativeBridge(private val context: Context) {
         val msgs = JSONArray()
         for (i in 0 until history.length()) msgs.put(history.getJSONObject(i))
         try {
+            var phoneNoChange = 0
             for (round in 0 until ToolLoop.MAX_ROUNDS) {
                 val textBuf = StringBuilder()
                 val calls = ArrayList<JSONObject>()
@@ -925,8 +949,28 @@ class NativeBridge(private val context: Context) {
                     // 每个工具执行完都刷新一次，别把正常干活误判成卡死。
                     h.progress()
                     h.step("完成：" + name + "（" + out.length + " 字）", done = true)
+                    if (name == "phone_tree") phoneNoChange = 0
+                    else if (name.startsWith("phone_")) {
+                        if (out.contains("[屏幕没有变化")) phoneNoChange++ else phoneNoChange = 0
+                    }
                     msgs.put(JSONObject().put("role", "tool").put("tool_call_id", c.optString("id"))
                         .put("content", out.take(8000)))
+                    // 2026-12-23 S119：视觉兜底 —— screenshot 工具截完把图作为 user 消息补进对话
+                    if (out.startsWith("已截图：")) {
+                        val sp = out.removePrefix("已截图：").trim()
+                        if (sp.startsWith("/") && java.io.File(sp).exists()) {
+                            if (BrainStore.modelSeesImage(model)) {
+                                try { msgs.put(JSONObject().put("role", "user").put("content", gw.userContent("这是手机当前截图（结合无障碍树分析，自绘界面以图为准）：", listOf(sp), "image/jpeg"))) } catch (_: Throwable) {}
+                            } else {
+                                msgs.put(JSONObject().put("role", "user").put("content", "（截图已保存 " + sp + "，但当前模型 " + model + " 不支持看图；要视觉兜底请换成带视觉的模型，否则按无障碍树继续。）"))
+                            }
+                        }
+                    }
+                }
+                if (phoneNoChange >= 3) {
+                    h.step("连续多次屏幕没变化，停手", done = true)
+                    h.markDone()
+                    return
                 }
             }
             // 到上限还没收敛：说清楚，而不是无限循环
@@ -950,6 +994,7 @@ class NativeBridge(private val context: Context) {
         if (h.sysPrompt.isNotBlank()) msgs.put(JSONObject().put("role", "system").put("content", h.sysPrompt))
         for (i in 0 until history.length()) msgs.put(history.getJSONObject(i))
         try {
+            var phoneNoChange = 0
             for (round in 0 until ToolLoop.MAX_ROUNDS) {
                 val textBuf = StringBuilder()
                 val calls = ArrayList<JSONObject>()
@@ -973,7 +1018,26 @@ class NativeBridge(private val context: Context) {
                     // 这里再 step 一条同样的会重复。改成：如果最后一行就是这个工具，就把它标成完成。
                     val out = ToolLoop.exec(name, c.optString("args"), context, projRoot)
                     h.upsertStep("完成 " + name + "（返回 " + out.length + " 字）", done = true)
+                    if (name == "phone_tree") phoneNoChange = 0
+                    else if (name.startsWith("phone_")) {
+                        if (out.contains("[屏幕没有变化")) phoneNoChange++ else phoneNoChange = 0
+                    }
                     msgs.put(JSONObject().put("role", "tool").put("tool_call_id", c.optString("id")).put("content", out.take(8000)))
+                    if (out.startsWith("已截图：")) {
+                        val sp = out.removePrefix("已截图：").trim()
+                        if (sp.startsWith("/") && java.io.File(sp).exists()) {
+                            if (BrainStore.modelSeesImage(model)) {
+                                try { msgs.put(JSONObject().put("role", "user").put("content", gw.userContent("这是手机当前截图（结合无障碍树分析，自绘界面以图为准）：", listOf(sp), "image/jpeg"))) } catch (_: Throwable) {}
+                            } else {
+                                msgs.put(JSONObject().put("role", "user").put("content", "（截图已保存 " + sp + "，但当前模型 " + model + " 不支持看图；要视觉兜底请换成带视觉的模型，否则按无障碍树继续。）"))
+                            }
+                        }
+                    }
+                }
+                if (phoneNoChange >= 3) {
+                    h.step("连续多次屏幕没变化，停手", done = true)
+                    h.markDone()
+                    return
                 }
             }
             h.step("工具调用达到上限（" + ToolLoop.MAX_ROUNDS + " 轮）", done = true)

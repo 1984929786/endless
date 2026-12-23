@@ -10,6 +10,7 @@ import android.graphics.Rect
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -91,6 +92,24 @@ class HandService : AccessibilityService() {
         }
         return performGlobalAction(action)
     }
+
+    /** 当前前台 App 包名（2026-12-23 S117：给快照头/校验目标 App 用） */
+    fun currentPackage(): String = try { rootInActiveWindow?.packageName?.toString() ?: "" } catch (_: Throwable) { "" }
+
+    /** 输入法键盘是否显示（无障碍窗口里有 TYPE_INPUT_METHOD） */
+    fun keyboardVisible(): Boolean {
+        return try {
+            val ws = windows ?: return false
+            var found = false
+            for (w in ws) if (w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) { found = true; break }
+            found
+        } catch (_: Throwable) { false }
+    }
+
+    fun focusedInputText(): String = try {
+        val f = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        (f?.text?.toString() ?: "").replace("\n", " ").take(60)
+    } catch (_: Throwable) { "" }
 
     /** 当前窗口的无障碍树（最多 300 个节点）。 */
     fun tree(): JSONArray {

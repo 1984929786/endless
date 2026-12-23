@@ -68,6 +68,7 @@ object PhoneTask {
      */
     fun run(ctx: Context, task: MsgTask, cancelled: () -> Boolean = { false }, step: (String) -> Unit = {}): String {
         val s = HandService.instance ?: return "手机控制没开：到 设置→无障碍→已下载的服务 打开「永无止境」"
+        val h = screenH(ctx)
         try {
             if (task.app.isNotBlank()) {
                 val r = InstantKit.openApp(ctx, task.app)
@@ -75,6 +76,31 @@ object PhoneTask {
                 step("已打开 ${task.app}")
                 Thread.sleep(1300)
             }
+            if (cancelled()) return "已停止"
+
+            // 0) 2026-12-23 S116（实机：QQ 原本停在和「星语」的聊天页，它直接在对话框里打字发出去了）：
+            //    App 只是恢复现场，不一定在主页。先看是不是聊天页（下半屏有输入框）→ 按返回直到看到主页的「搜索」入口。
+            var mainOk = false
+            var backTries = 0
+            while (backTries < 4) {
+                if (cancelled()) return "已停止"
+                val arr = tree(s)
+                var hasChatInput = false
+                var hasSearchEntry = false
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val l = (o.optString("text") + " " + o.optString("desc")).trim()
+                    val rid = o.optString("id").lowercase()
+                    if (o.optBoolean("editable") && cy(o) > h / 2) hasChatInput = true
+                    if (!o.optBoolean("editable") && (l.contains("搜索") || rid.contains("search"))) hasSearchEntry = true
+                }
+                if (!hasChatInput && hasSearchEntry) { mainOk = true; break }
+                HandKit.key(ctx, "back")
+                step("先回主页")
+                backTries++
+                Thread.sleep(850)
+            }
+            if (!mainOk) return "卡住：QQ 打开后不在主页（停在其它页面，退不回去）"
             if (cancelled()) return "已停止"
 
             // 1) 搜索入口：屏幕上带「搜索」字样的节点（有的在顶部，有的叫 搜索框）
@@ -89,9 +115,9 @@ object PhoneTask {
             }
             if (cancelled()) return "已停止"
 
-            // 2) 搜索框（可输入）→ 输入联系人
-            val ed = waitNode(s, 2600, cancelled) { o -> o.optBoolean("editable") }
-            if (ed == null) return "卡住：屏幕上找不到可输入的搜索框"
+            // 2) 搜索框（可输入，必须在页面上半部——不能把聊天页底部的输入框当搜索框）
+            val ed = waitNode(s, 2600, cancelled) { o -> o.optBoolean("editable") && cy(o) < h / 2 }
+            if (ed == null) return "卡住：找不到顶部搜索输入框（可能没进搜索页）"
             HandKit.tap(ctx, cx(ed).toDouble(), cy(ed).toDouble())
             Thread.sleep(280)
             HandKit.type(ctx, task.who)
@@ -147,7 +173,6 @@ object PhoneTask {
             if (cands.isEmpty()) return "卡住：搜索结果里没找到「${task.who}」"
 
             // 4) 点候选，直到进聊天页（下半屏出现可输入框）；进去后取最靠下的那个
-            val h = screenH(ctx)
             val tried = HashSet<String>()
             var input: JSONObject? = null
             var tries = 0
@@ -176,6 +201,20 @@ object PhoneTask {
                 }
             }
             if (input == null) return "卡住：点了「${task.who}」但没进到聊天页（找不到输入框）"
+            // 4b) 2026-12-23 S116：发之前先认顶栏标题，不是这个人就绝不输入/发送
+            var title = ""
+            var titleOk = false
+            val arrT = tree(s)
+            for (i in 0 until arrT.length()) {
+                val o = arrT.optJSONObject(i) ?: continue
+                if (cy(o) > h * 18 / 100) continue
+                val tx = o.optString("text").trim()
+                if (tx.isNotBlank()) {
+                    if (title.isBlank()) title = tx.take(20)
+                    if (tx == task.who || tx.contains(task.who)) { titleOk = true; break }
+                }
+            }
+            if (!titleOk) return "卡住：进的不是和「${task.who}」的聊天页（顶栏是「$title」），没敢发"
             HandKit.tap(ctx, cx(input!!).toDouble(), cy(input!!).toDouble())
             Thread.sleep(280)
             HandKit.type(ctx, task.msg)

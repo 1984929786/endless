@@ -191,6 +191,41 @@ xundao_submitNative(JNIEnv* env, jobject thiz, jlong llmPtr, jstring inputStr,
     return map;
 }
 
+JNIEXPORT jobject JNICALL xundao_submitWithHistoryNative(JNIEnv* env, jobject thiz, jlong llmPtr,
+                                                         jstring inputStr, jstring messagesJson,
+                                                         jobject progressListener);
+
+JNIEXPORT jobject JNICALL
+xundao_submitWithImagesNative(JNIEnv* env, jobject thiz, jlong llmPtr, jstring inputStr,
+                              jstring messagesJson, jobjectArray images, jobject progressListener) {
+    // 2026-12-23 S120：本地多模态 —— 把图片路径包成 <img>path</img> 拼在当前 user prompt 前面，
+    // MNN Omni::tokenizer_encode 会按这个标签读文件 → vision.mnn 编码。
+    std::string prompt = jstr(env, inputStr);
+    std::string imgTags;
+    if (images) {
+        jsize n = env->GetArrayLength(images);
+        for (jsize i = 0; i < n; i++) {
+            jstring p = (jstring) env->GetObjectArrayElement(images, i);
+            std::string ps = jstr(env, p);
+            if (!ps.empty()) {
+                imgTags += "<img>";
+                imgTags += ps;
+                imgTags += "</img>";
+            }
+            if (p) env->DeleteLocalRef(p);
+        }
+    }
+    if (imgTags.empty()) {
+        return xundao_submitWithHistoryNative(env, thiz, llmPtr, inputStr, messagesJson, progressListener);
+    }
+    std::string full = imgTags + prompt;
+    XLOG("submitWithImages images=%zu prompt=%zuB", (size_t)(images ? env->GetArrayLength(images) : 0), full.size());
+    jstring jfull = env->NewStringUTF(full.c_str());
+    jobject r = xundao_submitWithHistoryNative(env, thiz, llmPtr, jfull, messagesJson, progressListener);
+    if (jfull) env->DeleteLocalRef(jfull);
+    return r;
+}
+
 JNIEXPORT jobject JNICALL
 xundao_submitWithHistoryNative(JNIEnv* env, jobject thiz, jlong llmPtr, jstring inputStr,
                                 jstring messagesJson, jobject progressListener) {
@@ -333,6 +368,9 @@ static const JNINativeMethod kXundaoMethods[] = {
     {"submitWithHistoryNative",
      "(JLjava/lang/String;Ljava/lang/String;Lcom/xundao/direct/GenerateProgressListener;)Ljava/util/HashMap;",
      (void*) xundao_submitWithHistoryNative},
+    {"submitWithImagesNative",
+     "(JLjava/lang/String;Ljava/lang/String;[Ljava/lang/String;Lcom/xundao/direct/GenerateProgressListener;)Ljava/util/HashMap;",
+     (void*) xundao_submitWithImagesNative},
 };
 
 JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* reserved) {

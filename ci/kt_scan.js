@@ -106,7 +106,7 @@ function checkExpressionBodyReturn(file, src) {
     while (i2 < flat.length) {
       const ch = flat[i2];
       if (ch === '<') angleD++;
-      else if (ch === '>') angleD--;
+      else if (ch === '>' && !(i2 > 0 && flat[i2 - 1] === '-')) angleD--; // `->` 是函数类型箭头，不是泛型闭角
       else if (ch === '(') { if (angleD <= 0) { parenD++; sawParams = true; } }
       else if (ch === ')') { if (angleD <= 0) parenD--; }
       else if (parenD === 0 && angleD === 0 && sawParams) {

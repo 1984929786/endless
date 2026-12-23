@@ -134,19 +134,25 @@ object PhoneBridge {
                 "/tree" -> HandKit.tree(ctx)
                 "/tap" -> {
                     val o = JSONObject(body)
-                    HandKit.tap(ctx, o.optDouble("x", -1.0), o.optDouble("y", -1.0))
+                    if (o.has("index")) PhoneAgent.actWithNote(ctx) { PhoneAgent.tapIndex(ctx, o.optInt("index", -1)) }
+                    else PhoneAgent.actWithNote(ctx) { HandKit.tap(ctx, o.optDouble("x", -1.0), o.optDouble("y", -1.0)) }
                 }
+                "/open" -> {
+                    val o = JSONObject(body)
+                    PhoneAgent.actWithNote(ctx) { PhoneAgent.openApp(ctx, o.optString("name")) }
+                }
+                "/shot" -> PhoneAgent.screenshot(ctx).removePrefix("SHOT:")
                 "/swipe" -> {
                     val o = JSONObject(body)
-                    HandKit.swipe(ctx, o.optDouble("x1", -1.0), o.optDouble("y1", -1.0), o.optDouble("x2", -1.0), o.optDouble("y2", -1.0))
+                    PhoneAgent.actWithNote(ctx) { HandKit.swipe(ctx, o.optDouble("x1", -1.0), o.optDouble("y1", -1.0), o.optDouble("x2", -1.0), o.optDouble("y2", -1.0)) }
                 }
                 "/type" -> {
                     val o = JSONObject(body)
-                    HandKit.type(ctx, o.optString("text"))
+                    PhoneAgent.actWithNote(ctx) { HandKit.type(ctx, o.optString("text")) }
                 }
                 "/key" -> {
                     val o = JSONObject(body)
-                    HandKit.key(ctx, o.optString("name"))
+                    PhoneAgent.actWithNote(ctx) { HandKit.key(ctx, o.optString("name")) }
                 }
                 else -> "未知路径：" + path
             }
@@ -188,11 +194,13 @@ function call(method, p, body) {
   try {
     let r;
     if (c === 'tree') r = await call('GET', '/tree');
-    else if (c === 'tap') r = await call('POST', '/tap', { x: Number(a[1]), y: Number(a[2]) });
+    else if (c === 'tap') r = (a.length === 2 && /^#?\d+$/.test(a[1])) ? await call('POST', '/tap', { index: Number(a[1].replace('#','')) }) : await call('POST', '/tap', { x: Number(a[1]), y: Number(a[2]) });
+    else if (c === 'open') r = await call('POST', '/open', { name: a.slice(1).join(' ') });
+    else if (c === 'screenshot') r = await call('GET', '/shot');
     else if (c === 'swipe') r = await call('POST', '/swipe', { x1: Number(a[1]), y1: Number(a[2]), x2: Number(a[3]), y2: Number(a[4]) });
     else if (c === 'type') r = await call('POST', '/type', { text: a.slice(1).join(' ') });
     else if (c === 'key') r = await call('POST', '/key', { name: a[1] || '' });
-    else { console.log('用法: phone.js tree | tap X Y | swipe X1 Y1 X2 Y2 | type 文字 | key back|home|recents'); process.exit(2); }
+    else { console.log('用法: phone.js tree | tap #序号 | tap X Y | open 名字 | swipe X1 Y1 X2 Y2 | type 文字 | key back|home|recents'); process.exit(2); }
     console.log(r.text || JSON.stringify(r));
     process.exit(r && r.ok ? 0 : 1);
   } catch (e) {
@@ -212,14 +220,18 @@ description: 看手机当前屏幕并操作手机（点按、滑动、输入文�
 
 网关链路的 exec 跑这几个命令（在 workspace 目录下）：
 
-- `sh tools/phone.sh tree` —— 看当前屏幕：每行「[序号] 文字 (类) 中心=x,y 可点/可输入」，无文字图标会带 `#资源id尾部`（如 `btn_send`、`iv_setting`、`search_box`）
-- `sh tools/phone.sh tap X Y` —— 点坐标（用 tree 里的 中心=x,y）
+- `sh tools/phone.sh tree` —— 看当前屏幕：头一行当前App/键盘/焦点，之后每行 `#序号 [可点/可输入] 类 文字 id=资源id 中心=x,y`
+- `sh tools/phone.sh tap #序号` —— 点 tree 里的序号（更安全：界面变了会拒绝）；`tap X Y` 点坐标也可以
+- `sh tools/phone.sh open 名字` —— 按名字打开 App（qq/微信/设置）
+- `sh tools/phone.sh screenshot` —— 截当前屏幕存成图片，打印路径（无障碍树看不到的自绘界面用；需模型能看图）
 - `sh tools/phone.sh swipe X1 Y1 X2 Y2` —— 滑动
 - `sh tools/phone.sh type 文字` —— 往焦点输入框写文字（先 tap 输入框）
 - `sh tools/phone.sh key back` —— 系统键：back / home / recents / notifications
 
-流程：先 tree → 按坐标 tap → 再 tree 核实；输入先 tap 输入框再 type。
-图标按钮：很多按钮只有图标没文字（三横杠=列表/菜单、齿轮=设置、回形针=附件、表情笑脸）。先看 `#id` 语义（menu/list/setting/search/send/emoji/plus），没 id 再按位置和形状判断；不要因为节点没文字就当它不存在。
+流程：先 tree → 按 #序号 tap → 再 tree 核实；输入先 tap 输入框再 type。
+反馈：每个动作结果后面带 `[屏幕已变化] 新出现：…` 或 `[屏幕没有变化]`。没变化 = 上一步没生效：不要重复同一个动作，换元素/位置，或先 tree 再看；连续两次没变化就停下来告诉用户卡在哪。
+报完成前必须再 tree 一次亲眼确认结果，没看到别说已完成。
+图标按钮：很多按钮只有图标没文字（三横杠=列表/菜单、齿轮=设置、回形针=附件、表情笑脸）。先看 `id=` 资源id 语义（menu/list/setting/search/send/emoji/plus），没 id 再按位置和形状判断；不要因为节点没文字就当它不存在。
 速度：能用一条 exec 串起来就别分成多条（少来回、更快），例如：`sh tools/phone.sh tap X Y && sleep 0.4 && sh tools/phone.sh tree`。
 聊天/发消息场景：输入框是 tree 里标了「可输入」的节点（通常就1个，在屏幕底部），先 tap 它中心再 type；发送按钮固定在输入框右侧（屏幕右下，文字「发送」，可点），**不需要滑动屏幕找**，直接 tree 里找「发送」节点点它的中心坐标；输入框里已经有字时就差这一步，点完就完成，不要再滑/乱点。
 报「手机控制没开」时：让用户到 设置→无障碍→已下载的服务→打开「永无止境」。

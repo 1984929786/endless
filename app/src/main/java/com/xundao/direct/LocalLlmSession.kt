@@ -75,6 +75,19 @@ class LocalLlmSession(private val modelId: String, private val configPath: Strin
         }
     }
 
+    /** 2026-12-23 S120：本地多模态 —— images 里的图片路径会包成 <img>path</img> 拼在本轮 user prompt 前。 */
+    fun generateWithImages(prompt: String, messagesJson: String, images: Array<String>, listener: GenerateProgressListener): HashMap<String, Any>? {
+        return lock.withLock {
+            if (ptr == 0L) { lastError = "not loaded"; return@withLock null }
+            try {
+                submitWithImagesNative(ptr, prompt, messagesJson, images, listener)
+            } catch (t: Throwable) {
+                lastError = "${t.javaClass.simpleName}: ${t.message}"
+                null
+            }
+        }
+    }
+
     fun generate(prompt: String, keepHistory: Boolean, listener: GenerateProgressListener): HashMap<String, Any>? {
         return lock.withLock {
             if (ptr == 0L) { lastError = "not loaded"; return@withLock null }
@@ -116,6 +129,7 @@ class LocalLlmSession(private val modelId: String, private val configPath: Strin
     private external fun updateSystemPromptNative(llmPtr: Long, systemPrompt: String)
     private external fun updateMaxNewTokensNative(llmPtr: Long, maxNewTokens: Int)
     private external fun submitWithHistoryNative(instanceId: Long, prompt: String, messagesJson: String, listener: GenerateProgressListener): HashMap<String, Any>
+    private external fun submitWithImagesNative(instanceId: Long, prompt: String, messagesJson: String, images: Array<String>, listener: GenerateProgressListener): HashMap<String, Any>
 
     companion object {
         private const val TAG = "LocalLlmSession"

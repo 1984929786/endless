@@ -676,11 +676,15 @@ object ToolLoop {
                 .put("why", JSONObject().put("type", "string").put("description", "为什么需要这条命令")),
             JSONArray().put("cmd").put("why"))
         // 2026-12-21 S89：手机控制（无障碍）。要操作手机上其它 App 时用这几条。
-        add("phone_tree", "看手机当前屏幕：返回无障碍树（序号、文字、类名、中心坐标 x,y、可点/可输入）。操作其它 App 前必须先调它。", JSONObject(), JSONArray())
-        add("phone_tap", "点屏幕上一个点（像素坐标，来自 phone_tree 里“中心=x,y”）。",
-            JSONObject().put("x", JSONObject().put("type", "number").put("description", "屏幕像素 x"))
+        add("phone_tree", "看手机当前屏幕：返回当前App/键盘/焦点 + 带 #序号 的元素列表（文字/资源id/中心坐标/可点可输入）。操作其它 App 前必须先调它；每次动作后界面可能变了，要再调一次。", JSONObject(), JSONArray())
+        add("phone_tap", "点屏幕。优先用 phone_tap(index=上一条 phone_tree 的#序号)：会校验界面没变才点，序号失效会让你重新看屏幕；也可传 x,y 像素坐标。",
+            JSONObject().put("index", JSONObject().put("type", "number").put("description", "phone_tree 里的 #序号"))
+                .put("x", JSONObject().put("type", "number").put("description", "屏幕像素 x"))
                 .put("y", JSONObject().put("type", "number").put("description", "屏幕像素 y")),
-            JSONArray().put("x").put("y"))
+            JSONArray())
+        add("phone_open", "按名字打开 App（如 qq / 微信 / 设置）。比在桌面找图标快。",
+            JSONObject().put("name", JSONObject().put("type", "string").put("description", "App 名字")), JSONArray().put("name"))
+        add("phone_screenshot", "截当前手机屏幕（图片）。无障碍树看不到的自绘界面（小游戏/画布/小程序）用它；截完自动作为图片发给你（需当前模型支持看图）。", JSONObject(), JSONArray())
         add("phone_swipe", "在屏幕上滑动（像素坐标）。",
             JSONObject().put("x1", JSONObject().put("type", "number")).put("y1", JSONObject().put("type", "number"))
                 .put("x2", JSONObject().put("type", "number")).put("y2", JSONObject().put("type", "number")),
@@ -710,8 +714,10 @@ object ToolLoop {
         // 工具集与 spec() 一致（除需审批的 run_shell 也保留，走同一审批队列）。
         add("current_time", "当前日期、时间、星期（手机时间）", JSONObject())
         // 2026-12-21 S90：手机控制排前面（0.8B 对前面的工具更敏感）
-        add("phone_tree", "看手机当前屏幕的无障碍树（文字+中心坐标）", JSONObject())
-        add("phone_tap", "点屏幕某个坐标（来自 phone_tree 的中心）", JSONObject().put("x", "像素x").put("y", "像素y"))
+        add("phone_tree", "看手机当前屏幕：App/键盘/焦点 + 带 #序号 的元素（文字/资源id/中心坐标/可点可输入）", JSONObject())
+        add("phone_tap", "点元素：优先 index=#序号（界面变了会拒绝，要重新 tree）；或 x、y 坐标", JSONObject().put("index", "序号").put("x", "像素x").put("y", "像素y"))
+        add("phone_open", "打开 App（名字：qq/微信/设置）", JSONObject().put("name", "App 名字"))
+        add("phone_screenshot", "截当前屏幕存成图片并作为图片发给你看（自绘界面/小游戏/无障碍树看不清时用它）", JSONObject())
         add("phone_swipe", "滑动屏幕", JSONObject().put("x1", "起点x").put("y1", "起点y").put("x2", "终点x").put("y2", "终点y"))
         add("phone_type", "往当前输入框写文字（先 tap 输入框）", JSONObject().put("text", "文字"))
         add("phone_key", "系统键 back/home/recents/notifications", JSONObject().put("name", "键名"))
@@ -969,10 +975,18 @@ object ToolLoop {
                 "file_delete" -> ProjectKit.delete(projRoot, a.optString("path"))
                 "code_check" -> ProjectKit.check(ctx, projRoot, a.optString("path"))
                 "phone_tree" -> HandKit.tree(ctx)
-                "phone_tap" -> HandKit.tap(ctx, a.optDouble("x", -1.0), a.optDouble("y", -1.0))
-                "phone_swipe" -> HandKit.swipe(ctx, a.optDouble("x1", -1.0), a.optDouble("y1", -1.0), a.optDouble("x2", -1.0), a.optDouble("y2", -1.0))
-                "phone_type" -> HandKit.type(ctx, a.optString("text"))
-                "phone_key" -> HandKit.key(ctx, a.optString("name"))
+                "phone_tap" -> {
+                    if (a.has("index") && !a.isNull("index")) PhoneAgent.actWithNote(ctx) { PhoneAgent.tapIndex(ctx, a.optInt("index", -1)) }
+                    else PhoneAgent.actWithNote(ctx) { HandKit.tap(ctx, a.optDouble("x", -1.0), a.optDouble("y", -1.0)) }
+                }
+                "phone_open" -> PhoneAgent.actWithNote(ctx) { PhoneAgent.openApp(ctx, a.optString("name")) }
+                "phone_screenshot" -> {
+                    val r = PhoneAgent.screenshot(ctx)
+                    if (r.startsWith("SHOT:")) "已截图：" + r.removePrefix("SHOT:") else r
+                }
+                "phone_swipe" -> PhoneAgent.actWithNote(ctx) { HandKit.swipe(ctx, a.optDouble("x1", -1.0), a.optDouble("y1", -1.0), a.optDouble("x2", -1.0), a.optDouble("y2", -1.0)) }
+                "phone_type" -> PhoneAgent.actWithNote(ctx) { HandKit.type(ctx, a.optString("text")) }
+                "phone_key" -> PhoneAgent.actWithNote(ctx) { HandKit.key(ctx, a.optString("name")) }
                 "run_shell" -> {
                     val r = ShellKit.request(ctx, a.optString("cmd"), a.optString("why"), "")
                     "已提交待批（编号 " + r.optString("id") + "）。用户同意后才会执行，请不要假设它已经跑过。"
