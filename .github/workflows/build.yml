@@ -570,9 +570,19 @@ jobs:
           echo "=== 1) sherpa-onnx AAR ==="
           OUT=voice-core/libs/sherpa-onnx-2.0.3.aar
           mkdir -p voice-core/libs
-          for i in 1 2 3; do
-            curl -fL --retry 2 --max-time 900 -o "$OUT" \
-              https://gh-proxy.com/https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar && break || sleep 5
+          # 2026-12-23：gh-proxy.com 开始返回 504（连挂 6 次、整个 step 挂掉）——
+          # 镜像不能只写一个，依次换 hk.gh-proxy / ghfast / 直连；每个镜像下完就验大小。
+          AAR_URL=https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar
+          for round in 1 2; do
+            for M in https://gh-proxy.com/ https://hk.gh-proxy.com/ https://ghfast.top/ direct; do
+              if [ "$M" = direct ]; then U="$AAR_URL"; else U="$M$AAR_URL"; fi
+              echo "try $M (round $round)"
+              curl -fL --retry 1 --connect-timeout 20 --max-time 900 -o "$OUT" "$U" || { echo "FAIL $M"; continue; }
+              SZ=$(stat -c%s "$OUT" 2>/dev/null || echo 0)
+              if [ "$SZ" -gt 40000000 ]; then echo "OK $M size=$SZ"; break 2; fi
+              echo "SIZE BAD $M size=$SZ"
+            done
+            sleep 5
           done
           SZ=$(stat -c%s "$OUT" || echo 0); echo "AAR 大小 $SZ"
           [ "$SZ" -gt 40000000 ] || { echo "FATAL: AAR 下载不完整"; exit 1; }

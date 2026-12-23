@@ -2,7 +2,19 @@
 const fs = require('fs');
 const path = require('path');
 const dir = process.argv[2];
-const files = fs.readdirSync(dir).filter(f => f.endsWith('.kt'));
+// 2026-12-23 S115c：以前只 readdirSync(dir) 不递归——传上层目录时一个 .kt 都扫不到，
+// 还打印 PASS。结果是「本地全过」其实什么都没查（CI 才报一堆 FAIL）。
+function walk(dir) {
+  const out = [];
+  for (const name of fs.readdirSync(dir)) {
+    const p = path.join(dir, name);
+    if (fs.statSync(p).isDirectory()) out.push(...walk(p));
+    else if (name.endsWith('.kt')) out.push(p);
+  }
+  return out;
+}
+const files = walk(dir).map(p => path.relative(dir, p));
+if (!files.length) { console.log('FAIL 目录里找不到任何 .kt：' + dir); process.exit(1); }
 let fail = 0;
 
 function scan(src, name) {
@@ -20,7 +32,7 @@ function scan(src, name) {
   // 2026-12-23 S114：编辑时把换行吃掉了 → `}        return x` 同行，本地 check_kt 没抓到，CI kotlinc
   // 报 Unexpected tokens。规则：块结束后同行直接跟新语句关键字（没分号）一律报。
   {
-    const re2 = /\}\s+(return|val|var|fun|if|for|while|when|try)\b/g;
+    const re2 = /\}[ \t]+(return|val|var|fun|if|for|while|when|try)\b/g;
     let m2;
     while ((m2 = re2.exec(src)) !== null) {
       const pre = src.slice(Math.max(0, m2.index - 2), m2.index + 1);
