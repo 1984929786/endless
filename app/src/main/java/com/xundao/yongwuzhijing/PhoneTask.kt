@@ -20,7 +20,7 @@ object PhoneTask {
         val t = text.trim().replace(Regex("^[请帮我]+\\s*"), "")
         RE_APP.matchEntire(t)?.let { m ->
             val msg = m.groupValues[3].trim().trim('“', '”', '"', '\'')
-            if (msg.isNotEmpty()) return MsgTask(m.groupValues[1].trim(), m.groupValues[2].trim(), msg)
+            if (msg.isNotEmpty()) return MsgTask(InstantKit.cleanAppName(m.groupValues[1]), m.groupValues[2].trim(), msg)
         }
         RE_NOAPP.matchEntire(t)?.let { m ->
             val msg = m.groupValues[2].trim().trim('“', '”', '"', '\'')

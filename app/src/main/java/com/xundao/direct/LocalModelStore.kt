@@ -30,12 +30,18 @@ object LocalModelStore {
     data class Entry(val id: String, val name: String, val note: String, val bytes: Long, val files: List<String>)
 
     val CATALOG: List<Entry> = listOf(
-        // 2026-12-21 s66（道友定）：内置模型只留一个 —— 最新最强的手机开源模型。
-        // 依据 MNN 官方模型市场 model_market.json（v22）的 recommended 列表头名系列：
-        // Qwen3.5（官方推荐、Think+Vision、0.55GB）。2B 要 1.3GB、内存吃紧不选。
-        // 原先的 MiniCPM5-1B / Qwen3-0.6B / MiniCPM4-0.5B / Gemma3 270M 全部下架。
+        // 2026-12-23 S113（道友定：0.8B 不行就换更好的）：默认改用 Qwen3.5 2B。
+        // 同一系列同构（llm_config.json model_type=qwen3_5，is_visual=true），libllm.so 已支持 tokenizer_file。
+        // 实测仓库清单 8 个文件 / 1.27GB（权重 1.06GB + visual 0.20GB）。
         Entry(
-            id = "Qwen3.5-0.8B-MNN", name = "Qwen3.5 0.8B", note = "最新推荐 · 中文强 · 约 550MB",
+            id = "Qwen3.5-2B-MNN", name = "Qwen3.5 2B", note = "推荐 · 脑子够用 · 约 1.2GB",
+            bytes = 1_271_698_484L,
+            files = listOf("config.json", "llm_config.json", "llm.mnn", "llm.mnn.json", "llm.mnn.weight",
+                "tokenizer.mtok", "visual.mnn", "visual.mnn.weight")
+        ),
+        // 2026-12-21 s66：轻量备选，保住；内存吃紧时可以退回去。
+        Entry(
+            id = "Qwen3.5-0.8B-MNN", name = "Qwen3.5 0.8B", note = "轻量备选 · 约 550MB",
             bytes = 547_648_308L,
             files = listOf("config.json", "llm_config.json", "llm.mnn", "llm.mnn.json", "llm.mnn.weight",
                 "tokenizer.txt", "visual.mnn", "visual.mnn.weight")

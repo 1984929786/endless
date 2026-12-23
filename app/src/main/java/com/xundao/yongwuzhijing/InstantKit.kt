@@ -44,10 +44,20 @@ object InstantKit {
 
         // 2) 打开 App：打开QQ / 打开 微信 / 启动设置
         Regex("^(?:打开|启动|开启|开)\\s*(.+)$").matchEntire(t)?.let { m ->
-            var name = m.groupValues[1].trim()
-            name = name.replace(Regex("\\s*(app|application|应用)$", RegexOption.IGNORE_CASE), "").trim()
+            val name = cleanAppName(m.groupValues[1])
             if (name.isEmpty() || name.length > 16 || APP_TASKY.containsMatchIn(name)) return null
             return openApp(ctx, name)
+        }
+
+        // 2b) 光说一个 App 名（"qq" / "微信" / "设置"）→ 精确匹配到就打开
+        // 2026-12-23 S112：道友实测先说「打开qqAPP…」失败后只补了句「qq」，
+        // 0.8B 模型直接开始编 device_info。单 token 精确命中安装列表就该当场开。
+        if (t.length <= 12 && !TASKY.containsMatchIn(t)) {
+            val name = cleanAppName(t)
+            if (name.isNotEmpty()) {
+                val hit = openApp(ctx, name, exactOnly = true)
+                if (hit != null) return hit
+            }
         }
 
         // 3) 系统键
@@ -94,7 +104,13 @@ object InstantKit {
         return HandKit.swipe(ctx, x.toDouble(), y1.toDouble(), x.toDouble(), y2.toDouble())
     }
 
-    fun openApp(ctx: Context, name: String): String? {
+    /** 去掉「APP / 应用 / 客户端」这类尾巴："qqAPP" → "qq"。S112：PhoneTask 之前直接把 qqAPP 丢给 openApp → 没找到应用。 */
+    fun cleanAppName(raw: String): String {
+        val t = raw.trim().replace(Regex("\\s*(app|application|应用|客户端|软件)\\s*$", RegexOption.IGNORE_CASE), "").trim()
+        return t.ifEmpty { raw.trim() }
+    }
+
+    fun openApp(ctx: Context, name: String, exactOnly: Boolean = false): String? {
         return try {
             val pm = ctx.packageManager
             val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -105,11 +121,11 @@ object InstantKit {
                 val label = ri.loadLabel(pm).toString()
                 val pkg = ri.activityInfo.packageName
                 if (label.equals(name, true) || pkg.equals(name, true)) { exact = pkg; break }
-                if (label.contains(name, true) || pkg.contains(name, true)) {
+                if (!exactOnly && (label.contains(name, true) || pkg.contains(name, true))) {
                     if (partial != pkg) { partial = pkg; partialCount++ }
                 }
             }
-            val pkg = exact ?: if (partialCount == 1) partial else null
+            val pkg = exact ?: if (!exactOnly && partialCount == 1) partial else null
             if (pkg == null) return null
             val li = pm.getLaunchIntentForPackage(pkg) ?: return null
             li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
