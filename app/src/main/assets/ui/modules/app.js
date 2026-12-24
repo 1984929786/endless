@@ -35,6 +35,20 @@
       setPill('pillModel', 'off');
       setPill('pillHttp', 'off');
     }
+    // 2026-12-24 S129：底部「网关未运行」条以前只在打开会话列表时重绘（renderGwBar），
+    // 网关后来起来了那条提醒还挂着 → 顶栏三盏绿灯和底部红字同时出现。每轮用同一份 status 同步。
+    try {
+      var gb = document.getElementById('gwbar');
+      if (gb) {
+        if (!r.ok || !r.running) {
+          gb.textContent = '网关未运行' + (r && r.err ? '：' + r.err : '');
+          gb.classList.add('on');
+        } else {
+          gb.textContent = '';
+          gb.classList.remove('on');
+        }
+      }
+    } catch (e) {}
     setTimeout(pollGw, (S.gw && S.gw.starting) ? 1200 : 3000);
   }
 

@@ -33,6 +33,16 @@ class VoiceFastLlm(
     @Volatile private var phoneRef: LlmStream? = null
     private val phoneLock = Any()
 
+    // ---- 2026-12-24 S129：语音手机任务的上下文 / 纠错 ----
+    // 手机任务不走 inner，模型那边没有这段记忆；ASR 又常把联系人名听错
+    // （布衣 → 布布一）。所以这里自己记住上一轮任务，用户纠错时直接重跑。
+    @Volatile private var lastTask: PhoneTask.MsgTask? = null
+    @Volatile private var lastTaskAt = 0L
+    @Volatile private var lastSay = ""
+    @Volatile private var lastResult = ""
+    @Volatile private var pendingWhoFix = false
+    private val NAME_CH = "[A-Za-z0-9\\u4e00-\\u9fa5]"
+
     private fun phone(): LlmStream? {
         phoneRef?.let { return it }
         synchronized(phoneLock) {
@@ -63,19 +73,31 @@ class VoiceFastLlm(
             return CancelHandle { }
         }
 
+        // 1b) 纠错重跑：ASR 把人名听错，用户说「是布衣不是布布宜」/「我说的是布衣」/
+        //     甚至只补一句「布衣」→ 用纠正后的名字重跑上一轮手机任务。
+        val lt = lastTask
+        if (lt != null && System.currentTimeMillis() - lastTaskAt < 180_000) {
+            val looksFix = pendingWhoFix || t.contains("不是") || t.contains("错了") || t.contains("才对")
+            if (looksFix) {
+                val fixed = correctedName(t)
+                if (fixed != null && fixed != lt.who) {
+                    VoiceController.learnName(app, fixed)
+                    return runTask(lt.copy(who = fixed), "好，是${fixed}。", onChunk, onDone, onError)
+                }
+            }
+            if (pendingWhoFix && looksLikeJustName(t)) {
+                val nm = cleanName(t)
+                if (nm != lt.who) {
+                    VoiceController.learnName(app, nm)
+                    return runTask(lt.copy(who = nm), "好，改成${nm}。", onChunk, onDone, onError)
+                }
+            }
+        }
+
         // 2) 常见聊天任务：本地确定性执行（打开X给Y发送信息：Z）
         val pt = try { PhoneTask.match(t) } catch (_: Throwable) { null }
         if (pt != null) {
-            val stopped = java.util.concurrent.atomic.AtomicBoolean(false)
-            Thread({
-                try {
-                    val res = PhoneTask.run(app, pt, { stopped.get() })
-                    if (!stopped.get()) { onChunk(spoken(res)); onDone() }
-                } catch (e: Throwable) {
-                    if (!stopped.get()) onError(e)
-                }
-            }, "voice-phone-task").start()
-            return CancelHandle { stopped.set(true) }
+            return runTask(pt, "", onChunk, onDone, onError)
         }
 
         // 2b) Freefall 式免模型快路径（单动作）
@@ -102,8 +124,70 @@ class VoiceFastLlm(
             }
         }
 
-        // 4) 闲聊走原链路
-        return inner.send(text, onChunk, onDone, onError)
+        // 4) 闲聊走原链路；本地模型 keepsOwnHistory=true 又没有手机任务的历史 →
+        //    把刚才那轮手机操作压成一句上下文带上，否则它「不记得」。
+        var outText = text
+        val lt2 = lastTask
+        if (inner.keepsOwnHistory && lt2 != null && System.currentTimeMillis() - lastTaskAt < 180_000) {
+            val note = "（刚才手机操作：用户说「" + lastSay.take(40) + "」，结果「" + spoken(lastResult).take(40) + "」。请记住这件事，接着聊。）\n"
+            outText = note + outText
+        }
+        return inner.send(outText, onChunk, onDone, onError)
+    }
+
+    /** 在后台线程跑 PhoneTask，并记住这一轮（供下一句纠错 / 闲聊带上下文）。 */
+    private fun runTask(
+        pt: PhoneTask.MsgTask,
+        prefix: String,
+        onChunk: (String) -> Unit,
+        onDone: () -> Unit,
+        onError: (Throwable) -> Unit
+    ): CancelHandle {
+        lastTask = pt
+        lastTaskAt = System.currentTimeMillis()
+        lastSay = "${pt.app}给${pt.who}发信息：${pt.msg}".trim()
+        lastResult = ""
+        pendingWhoFix = false
+        val stopped = java.util.concurrent.atomic.AtomicBoolean(false)
+        Thread({
+            try {
+                val res = PhoneTask.run(app, pt, { stopped.get() })
+                lastResult = res
+                if (res.contains("没找到「") || res.contains("没找到联系人")) pendingWhoFix = true
+                if (res.startsWith("已发送给")) VoiceController.learnName(app, pt.who)
+                if (!stopped.get()) { onChunk(prefix + spoken(res)); onDone() }
+            } catch (e: Throwable) {
+                if (!stopped.get()) onError(e)
+            }
+        }, "voice-phone-task").start()
+        return CancelHandle { stopped.set(true) }
+    }
+
+    /** 从纠正句里抽新名字：「是布衣不是布布宜」/「不是布布宜是布衣」/「我说的是布衣」。 */
+    private fun correctedName(t: String): String? {
+        val s = t.trim().trim('。', '！', '!', '？', '?', '，', ',')
+        val pats = listOf(
+            Regex("[不没]是${NAME_CH}{1,10}?[，,、\\s]*[是叫]\\s*(${NAME_CH}{1,10})"),
+            Regex("^是?\\s*(${NAME_CH}{1,10})\\s*[，,]?\\s*不是"),
+            Regex("(?:我说的是|说的是|名字是|名叫|他叫|她叫|叫)\\s*(${NAME_CH}{1,10})")
+        )
+        for (p in pats) {
+            val m = p.find(s) ?: continue
+            val v = m.groupValues[1].trim()
+            if (v.isEmpty() || v in setOf("不是", "什么", "我", "你", "他", "她", "它", "这", "那", "故意", "这样", "那个")) continue
+            return v
+        }
+        return null
+    }
+
+    private fun cleanName(t: String): String =
+        t.trim().trim('“', '”', '"', '。', '！', '!', '，', ',', '？', '?').removePrefix("是").trim()
+
+    private fun looksLikeJustName(t: String): Boolean {
+        if (t.contains('，') || t.contains(',') || t.contains('。')) return false
+        if (PHONE_TASK.containsMatchIn(t)) return false
+        val s = cleanName(t)
+        return s.isNotEmpty() && s.length <= 10
     }
 
     override fun resetConversation() {

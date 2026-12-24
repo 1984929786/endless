@@ -68,6 +68,7 @@ class MainActivity : Activity() {
                         "notif" -> if (Build.VERSION.SDK_INT >= 33)
                             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4301)
                         "mic" -> requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 4402)
+                        "contacts" -> requestPermissions(arrayOf(android.Manifest.permission.READ_CONTACTS), 4503)
                     }
                 } catch (_: Throwable) {}
             }

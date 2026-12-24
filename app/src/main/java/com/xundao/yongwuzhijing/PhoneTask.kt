@@ -23,14 +23,24 @@ object PhoneTask {
     fun match(text: String): MsgTask? {
         val t = text.trim().replace(Regex("^[请帮我]+\\s*"), "")
         for (re in listOf(RE_APP, RE_INAPP)) re.matchEntire(t)?.let { m ->
-            val msg = m.groupValues[3].trim().trim('“', '”', '"', '\'', '。', '！', '!', '？', '?', '.')
+            val msg = cleanMsg(m.groupValues[3])
             if (msg.isNotEmpty()) return MsgTask(InstantKit.cleanAppName(m.groupValues[1]), m.groupValues[2].trim(), msg)
         }
         RE_NOAPP.matchEntire(t)?.let { m ->
-            val msg = m.groupValues[2].trim().trim('“', '”', '"', '\'', '。', '！', '!', '？', '?', '.')
+            val msg = cleanMsg(m.groupValues[2])
             if (msg.isNotEmpty()) return MsgTask("", m.groupValues[1].trim(), msg)
         }
         return null
+    }
+
+    /** 2026-12-24 S129：把「发信息问他在干嘛」里的「问他」剥掉 → 消息正文「在干嘛」。 */
+    private fun cleanMsg(raw: String): String {
+        var s = raw.trim().trim('“', '”', '"', '\'', '。', '！', '!', '？', '?', '.')
+        val c = s.replace(Regex("^(?:问问?|告诉)(?:他|她|ta|对方|TA|我)(?:说)?\\s*[：:，,]?\\s*"), "")
+            .replace(Regex("^(?:跟|对)(?:他|她|ta|对方|TA|我)(?:说)\\s*[：:，,]?\\s*"), "")
+            .trim()
+        if (c.isNotEmpty()) s = c
+        return s.trim('“', '”', '"', '\'', '。', '！', '!', '？', '?', '.').trim()
     }
 
     private fun label(o: JSONObject): String = (o.optString("text") + " " + o.optString("desc") + " " + o.optString("st")).trim()

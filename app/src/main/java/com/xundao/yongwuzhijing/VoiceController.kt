@@ -171,6 +171,8 @@ object VoiceController {
                 }
                 Diag.step(ctx, "模型就位 → buildLlm")
                 val llm = buildLlm(app)
+                val hotwords = buildHotwords(app)
+                Diag.step(ctx, "热词：" + (if (hotwords.isBlank()) "无" else hotwords))
                 llmRef = llm
                 // 2026-12-17 s56：每次开新通话都把跨轮历史清回只有 system 一条，
                 // 否则上一次通话的对话会留本地 session 里（keep_history=true）→ 称呼错乱/记忆串台。
@@ -185,7 +187,8 @@ object VoiceController {
                         sampleRate = 16000,
                         // 2026-12-12：音色设置持久化（道友要带感情的语音，也要能挑声音）
                         emotionVoice = emotionVoice,
-                        fixedSpeaker = fixedSpeaker
+                        fixedSpeaker = fixedSpeaker,
+                        hotwordsFile = hotwords
                     ),
                     llm = llm
                 )
@@ -354,6 +357,57 @@ object VoiceController {
                 else -> m
             }
         } catch (_: Throwable) { "" }
+    }
+
+    /**
+     * 2026-12-24 S129：ASR 热词文件。抄 sherpa-onnx 的 hotwords + modified_beam_search：
+     * 把人名（通讯录 + 以前纠正过的名字）作为上下文偏置，源头上少听错。
+     * 文件格式：一行一个短语、按字拆 token 用空格隔开（中文 zipformer tokens 就是单字）。
+     */
+    private fun buildHotwords(ctx: Context): String {
+        return try {
+            val names = LinkedHashSet<String>()
+            names.addAll(listOf("微信", "支付宝", "抖音", "淘宝", "相机", "设置"))
+            try {
+                val f = File(ctx.filesDir, "voice/names.txt")
+                if (f.exists()) f.forEachLine { if (it.isNotBlank()) names.add(it.trim()) }
+            } catch (_: Throwable) {}
+            // 通讯录（需授权；没授权就只用已学名字，不报错）
+            if (ctx.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                try {
+                    val uri = android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+                    val cols = arrayOf(android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                    ctx.contentResolver.query(uri, cols, null, null, null)?.use { c ->
+                        while (c.moveToNext()) {
+                            val n = c.getString(0)?.trim() ?: continue
+                            if (n.length in 2..8) names.add(n)
+                        }
+                    }
+                } catch (_: Throwable) {}
+            }
+            val out = File(ctx.filesDir, "voice/hotwords.txt")
+            out.parentFile?.mkdirs()
+            val sb = StringBuilder()
+            for (n in names) {
+                val toks = n.filter { it.isLetterOrDigit() }.map { it.toString() }.take(12)
+                if (toks.size >= 2) sb.append(toks.joinToString(" ")).append('\n')
+            }
+            out.writeText(sb.toString())
+            if (sb.isEmpty()) "" else out.absolutePath
+        } catch (_: Throwable) { "" }
+    }
+
+    /** 学会一个新的正确名字（纠正时 / 发成功时），下次建引擎进热词。 */
+    fun learnName(ctx: Context, name: String) {
+        try {
+            val n = name.trim()
+            if (n.isEmpty() || n.length > 10) return
+            val f = File(ctx.filesDir, "voice/names.txt")
+            f.parentFile?.mkdirs()
+            val old = if (f.exists()) f.readText() else ""
+            if (old.lines().any { it.trim() == n }) return
+            f.appendText((if (old.isEmpty() || old.endsWith("\n")) "" else "\n") + n + "\n")
+        } catch (_: Throwable) {}
     }
 
     // ---------------- 模型释放 ----------------

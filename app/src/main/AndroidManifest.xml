@@ -14,6 +14,7 @@
 
     <!-- 桌宠语音（voice-core）：麦克风收音 + 前台 Service 持续听。运行时申请 RECORD_AUDIO。 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
 
     <!-- 系统 TTS 兜底：Android 11+ 必须声明 <queries> 才能查询到语音引擎。 -->

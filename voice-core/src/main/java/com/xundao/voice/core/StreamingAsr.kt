@@ -21,7 +21,7 @@ import java.io.File
  * 2026-12-06 教训：之前用 VAD.acceptWaveform 的返回值决定「喂不喂识别器」，
  * VAD 要 0.25s 才认账，于是每句话的前两个字都被丢掉。识别器的输入端必须是无损的。
  */
-class StreamingAsr(modelDir: String, sampleRate: Int = 16000) {
+class StreamingAsr(modelDir: String, sampleRate: Int = 16000, hotwordsFile: String = "") {
 
     private val recognizer: OnlineRecognizer
     private var stream: OnlineStream
@@ -64,7 +64,12 @@ class StreamingAsr(modelDir: String, sampleRate: Int = 16000) {
                 rule3 = EndpointRule(false, 2.4f, 0.0f)
             ),
             enableEndpoint = true,
-            decodingMethod = "greedy_search"
+            // 2026-12-24 S129：热词偏置（人名/App 名）。sherpa 只有 modified_beam_search 吃热词；
+            // 没热词时仍用 greedy_search，不增加延迟。
+            decodingMethod = if (hotwordsFile.isNotBlank()) "modified_beam_search" else "greedy_search",
+            maxActivePaths = 4,
+            hotwordsFile = hotwordsFile,
+            hotwordsScore = if (hotwordsFile.isNotBlank()) 2.0f else 1.5f
         )
         recognizer = OnlineRecognizer(config = cfg)
         stream = recognizer.createStream()
