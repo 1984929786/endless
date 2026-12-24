@@ -139,6 +139,16 @@ object VoiceController {
     fun start(ctx: Context): String {
         val e = engine
         if (e != null) {
+            // 2026-12-24 S132：挂断时 stop() 会释放 ASR/VAD（asr=null）并置 stopped=true，
+            // 第二次点球这里原来直接 listen() → asr==null → 麦克风开不启。
+            // 先重新生成热词（新学会的名字生效），再 start() 重建识别器，然后 listen()。
+            try { buildHotwords(ctx) } catch (_: Throwable) {}
+            try { e.start() } catch (t: Throwable) {
+                lastError = t.message ?: t.javaClass.simpleName
+                Diag.crash(ctx, t)
+                notifyState()
+                return "error"
+            }
             e.listen()
             return "listening"
         }
