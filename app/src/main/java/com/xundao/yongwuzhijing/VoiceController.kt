@@ -171,6 +171,8 @@ object VoiceController {
                 }
                 Diag.step(ctx, "模型就位 → buildLlm")
                 val llm = buildLlm(app)
+                val hotwords = buildHotwords(app)
+                Diag.step(ctx, "热词：" + (if (hotwords.isBlank()) "无" else "已生成"))
                 llmRef = llm
                 // 2026-12-17 s56：每次开新通话都把跨轮历史清回只有 system 一条，
                 // 否则上一次通话的对话会留本地 session 里（keep_history=true）→ 称呼错乱/记忆串台。
@@ -185,7 +187,8 @@ object VoiceController {
                         sampleRate = 16000,
                         // 2026-12-12：音色设置持久化（道友要带感情的语音，也要能挑声音）
                         emotionVoice = emotionVoice,
-                        fixedSpeaker = fixedSpeaker
+                        fixedSpeaker = fixedSpeaker,
+                        hotwordsFile = hotwords
                     ),
                     llm = llm
                 )
@@ -294,20 +297,24 @@ object VoiceController {
      */
     private fun buildLlm(app: Context): com.xundao.voice.core.LlmStream {
         // 2026-12-22 S108b：外套 VoiceFastLlm —— 语音里也能走 Freefall 式快命令 + 手机操作。
-        val base: com.xundao.voice.core.LlmStream = if (BrainStore.get(app).isLocalActive()) {
-            val mid = BrainStore.get(app).activeModel()
-            if (com.xundao.direct.LocalModelStore.isReady(app, mid)) {
-                Diag.step(app, "语音 LLM：本地模型 $mid")
-                com.xundao.direct.LocalLlmStream(app, mid)
-            } else {
-                Diag.step(app, "本地模型 $mid 未就绪，回退网关")
-                buildGatewayVoice(app, null, "voice-pet")
-            }
-        } else buildGatewayVoice(app, null, "voice-pet")
-        Diag.step(app, "语音 LLM：已接快路径（InstantKit）+ 手机任务路由，工具已开放")
-        return VoiceFastLlm(app, base) {
-            buildGatewayVoice(app, VOICE_PHONE_PROMPT, VoiceFastLlm.PHONE_SESSION)
+        val bs = BrainStore.get(app)
+        val localMid = if (bs.isLocalActive()) bs.activeModel() else ""
+        val localReady = localMid.isNotEmpty() && com.xundao.direct.LocalModelStore.isReady(app, localMid)
+        val base: com.xundao.voice.core.LlmStream = if (localReady) {
+            Diag.step(app, "语音 LLM：本地模型 $localMid")
+            com.xundao.direct.LocalLlmStream(app, localMid)
+        } else {
+            if (localMid.isNotEmpty()) Diag.step(app, "本地模型 $localMid 未就绪，回退网关")
+            buildGatewayVoice(app, null, "voice-pet")
         }
+        Diag.step(app, "语音 LLM：已接快路径（InstantKit）+ 手机任务路由，工具已开放")
+        // 2026-12-24 S131：本地模型也上完整工具循环（和文字聊天一致）
+        val agentFactory: (() -> com.xundao.voice.core.LlmStream)? = if (localReady) {
+            { com.xundao.direct.LocalAgentStream(app, localMid) }
+        } else null
+        return VoiceFastLlm(app, base, phoneFactory = {
+            buildGatewayVoice(app, VOICE_PHONE_PROMPT, VoiceFastLlm.PHONE_SESSION)
+        }, localAgentFactory = agentFactory)
     }
 
     private fun buildGatewayVoice(app: Context, prompt: String?, sessionKey: String): com.xundao.voice.core.LlmStream {
@@ -356,6 +363,31 @@ object VoiceController {
         } catch (_: Throwable) { "" }
     }
 
+    /**
+     * 2026-12-24 S131：ASR 热词文件。只放「已学过的联系人名」（ContactMatch.learn 写的
+     * filesDir/voice/names.txt）+ 常用 App 名；不用通讯录权限。
+     * 格式：一行一个原始短语（cjkchar+bpe 模型 + bpe.vocab，sherpa 自己编码）。
+     */
+    private fun buildHotwords(ctx: Context): String {
+        return try {
+            val names = LinkedHashSet<String>()
+            names.addAll(listOf("微信", "支付宝", "抖音", "淘宝", "相机", "设置"))
+            try {
+                val f = File(ctx.filesDir, "voice/names.txt")
+                if (f.exists()) f.forEachLine { if (it.isNotBlank()) names.add(it.trim()) }
+            } catch (_: Throwable) {}
+            val out = File(ctx.filesDir, "voice/hotwords.txt")
+            out.parentFile?.mkdirs()
+            val sb = StringBuilder()
+            for (n in names) {
+                val s = n.filter { it.isLetterOrDigit() }
+                if (s.length in 2..12) sb.append(s).append('\n')
+            }
+            out.writeText(sb.toString())
+            if (sb.isEmpty()) "" else out.absolutePath
+        } catch (_: Throwable) { "" }
+    }
+
     // ---------------- 模型释放 ----------------
 
     private fun voiceRoot(ctx: Context) = File(ctx.filesDir, "voice")
@@ -369,12 +401,20 @@ object VoiceController {
             Log.w(TAG, "assets/$assetDir 为空")
             return ""
         }
+        val names = ctx.assets.list(assetDir) ?: emptyArray()
         if (marker.exists() && marker.length() == assetSize) {
-            Log.i(TAG, "$assetDir 已是最新，跳过拷贝")
+            // 2026-12-24 S131：新版本可能给同一目录加了小文件（如 bpe.vocab）→ 哨兵对得上
+            // 也要把缺的/大小不对的补上，否则热词永远缺 bpe.vocab。
+            var copied = 0
+            for (n in names) {
+                val out = File(dest, n)
+                // 只补缺失的（不比较大小：assetSize 对压缩资源可能不准，比大小会每次重拷大模型）
+                if (!out.exists()) { copyAsset(ctx, "$assetDir/$n", out); copied++ }
+            }
+            Log.i(TAG, "$assetDir 已是最新（补拷贝 $copied 个）")
             return dest.absolutePath
         }
         dest.mkdirs()
-        val names = ctx.assets.list(assetDir) ?: emptyArray()
         Log.i(TAG, "拷贝 $assetDir（${names.size} 个文件）→ $dest")
         for (n in names) {
             copyAsset(ctx, "$assetDir/$n", File(dest, n))

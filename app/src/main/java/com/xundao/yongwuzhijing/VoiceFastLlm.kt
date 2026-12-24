@@ -19,7 +19,9 @@ import com.xundao.voice.core.LlmStream
 class VoiceFastLlm(
     private val app: Context,
     private val inner: LlmStream,
-    private val phoneFactory: () -> LlmStream?
+    private val phoneFactory: () -> LlmStream?,
+    /** 2026-12-24 S131：本地模型工具版（和文字聊天同一套工具循环）；仅本地模型活跃时传入 */
+    private val localAgentFactory: (() -> LlmStream)? = null
 ) : LlmStream {
 
     companion object {
@@ -28,10 +30,26 @@ class VoiceFastLlm(
         private val PHONE_TASK = Regex(
             "(打开|启动|点击|点一下|滑动|滑一下|上滑|下滑|输入|打字|看屏幕|看下屏幕|看当前屏幕|操作手机|发送|发给|删除|返回|主页|桌面|通知栏|QQ|微信|支付宝|淘宝|抖音|相机|设置里|给我)"
         )
+        // 2026-12-24 S131：本地模型活跃时，这些「要工具」的话也走完整工具循环（和文字聊天对齐）
+        private val TOOLISH = Regex(
+            "(搜索|查一下|查查|帮我查|天气|新闻|几点|时间|几号|星期几|翻译|记住|记一下|提醒我|闹钟|文件|写一个|读一下|读读|音量|亮度|帮我|开个|关个)"
+        )
     }
 
     @Volatile private var phoneRef: LlmStream? = null
     private val phoneLock = Any()
+    @Volatile private var localAgentRef: LlmStream? = null
+
+    private fun localAgent(): LlmStream? {
+        val f = localAgentFactory ?: return null
+        localAgentRef?.let { return it }
+        synchronized(phoneLock) {
+            localAgentRef?.let { return it }
+            val a = try { f() } catch (_: Throwable) { null }
+            localAgentRef = a
+            return a
+        }
+    }
 
     // ---- 2026-12-24 S129：语音手机任务的上下文 / 纠错 ----
     // 手机任务不走 inner，模型那边没有这段记忆；ASR 又常把联系人名听错
@@ -108,13 +126,26 @@ class VoiceFastLlm(
             return CancelHandle { }
         }
 
-        // 3) 复杂手机任务 → 带工具的网关 agent（只给本轮原话，不把闲聊历史塞进去）
+        // 3) 复杂任务：本地模型活跃 → 跑和文字聊天同一套工具循环（手机/搜索/记忆/文件）；
+        //    否则走网关 agent（exec phone.sh）或 inner（API 的 inner 自带工具）。
+        if (PHONE_TASK.containsMatchIn(t) || TOOLISH.containsMatchIn(t)) {
+            val la = localAgent()
+            if (la != null) {
+                val h = la.send(t, onChunk, onDone) { e ->
+                    val why = (e.message ?: "").replace(Regex("\\s+"), " ").trim().take(30)
+                    try { onChunk(if (why.isEmpty()) "操作出错了。" else "操作出错了：$why") } catch (_: Throwable) {}
+                    try { onDone() } catch (_: Throwable) {}
+                }
+                return h
+            }
+        }
         if (PHONE_TASK.containsMatchIn(t)) {
             val p = phone()
             if (p != null) {
                 // 出错时要让用户听见，否则 VoiceEngineListen 只记日志、一声不吭 → 像「没反应」
-                val h = p.send(t, onChunk, onDone) {
-                    try { onChunk("手机操作出错了。") } catch (_: Throwable) {}
+                val h = p.send(t, onChunk, onDone) { e ->
+                    val why = (e.message ?: "").replace(Regex("\\s+"), " ").trim().take(30)
+                    try { onChunk(if (why.isEmpty()) "手机操作出错了。" else "手机操作出错了：$why") } catch (_: Throwable) {}
                     try { onDone() } catch (_: Throwable) {}
                 }
                 return CancelHandle {
@@ -192,6 +223,10 @@ class VoiceFastLlm(
 
     override fun resetConversation() {
         try { inner.resetConversation() } catch (_: Throwable) {}
+        try { localAgentRef?.resetConversation() } catch (_: Throwable) {}
+        lastTask = null
+        lastTaskAt = 0L
+        pendingWhoFix = false
     }
 
     private fun rawUserText(t: String): String {

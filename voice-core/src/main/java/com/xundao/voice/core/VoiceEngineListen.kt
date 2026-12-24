@@ -168,7 +168,7 @@ class VoiceEngineListen(
             }
         }
         if (config.asrModelDir.isNotBlank()) {
-            asr = StreamingAsr(config.asrModelDir, config.sampleRate)
+            asr = StreamingAsr(config.asrModelDir, config.sampleRate, config.hotwordsFile)
         }
         if (asr == null) throw IllegalStateException("ASR 模型未配置，无法收音")
     }
@@ -504,7 +504,7 @@ class VoiceEngineListen(
                 log("回答收到，${reply.length} 字")
                 if (reply.isNotBlank()) {
                     recentTurns.addLast(userText to reply)
-                    while (recentTurns.size > 2) recentTurns.removeFirst()
+                    while (recentTurns.size > 60) recentTurns.removeFirst()
                     speakingText = reply
                 } else log("模型回了空内容")                // 所有句子已入队；speakQ 播完最后一 句后自己 finishSpeaking（见 enqueueSpeak）
                 markSpeakEnd(myTurn)

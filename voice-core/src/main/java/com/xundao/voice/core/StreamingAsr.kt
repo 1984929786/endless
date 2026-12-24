@@ -21,7 +21,7 @@ import java.io.File
  * 2026-12-06 教训：之前用 VAD.acceptWaveform 的返回值决定「喂不喂识别器」，
  * VAD 要 0.25s 才认账，于是每句话的前两个字都被丢掉。识别器的输入端必须是无损的。
  */
-class StreamingAsr(modelDir: String, sampleRate: Int = 16000) {
+class StreamingAsr(modelDir: String, sampleRate: Int = 16000, hotwordsFile: String = "") {
 
     private val recognizer: OnlineRecognizer
     private var stream: OnlineStream
@@ -39,6 +39,11 @@ class StreamingAsr(modelDir: String, sampleRate: Int = 16000) {
         val tok = File(dir, "tokens.txt")
         for (f in listOf(enc, dec, joi, tok)) require(f.isFile) { "缺 ASR 文件：${f.absolutePath}" }
 
+        val bpe = File(dir, "bpe.vocab")
+        // 2026-12-24 S131：bilingual-zh-en 模型是 cjkchar+bpe，热词必须配套 bpe.vocab 且
+        // modelingUnit 不能空（空 → EncodeHotwords 直接 SHERPA_ONNX_EXIT(-1)，S129 点球即闪退的根因）。
+        // 缺 bpe.vocab 时仍走 greedy，绝不传 hotwords。
+        val useHw = hotwordsFile.isNotBlank() && bpe.isFile
         val cfg = OnlineRecognizerConfig(
             featConfig = FeatureConfig(sampleRate = sampleRate, featureDim = 80, dither = 0.0f),
             modelConfig = OnlineModelConfig(
@@ -52,7 +57,9 @@ class StreamingAsr(modelDir: String, sampleRate: Int = 16000) {
                 // 聊久了撞手机可用内存上限(LMK 杀)。numThreads 会按线程数成倍分配 onnx 推理 arena，
                 // 降 1 线程能省一块常驻内存；代价是识别稍慢(Mate40 性能够，实测影响小)。
                 numThreads = 1,
-                modelType = "zipformer"
+                modelType = "zipformer",
+                modelingUnit = if (bpe.isFile) "cjkchar+bpe" else "",
+                bpeVocab = if (bpe.isFile) bpe.absolutePath else ""
             ),
             // 三条端点规则（各条独立生效，命中即判句尾）：
             //  rule1: 已识别出字 + 静音 2.4s  → 说完了（慢一点，防打断思考）
@@ -64,7 +71,10 @@ class StreamingAsr(modelDir: String, sampleRate: Int = 16000) {
                 rule3 = EndpointRule(false, 2.4f, 0.0f)
             ),
             enableEndpoint = true,
-            decodingMethod = "greedy_search"
+            decodingMethod = if (useHw) "modified_beam_search" else "greedy_search",
+            maxActivePaths = 4,
+            hotwordsFile = if (useHw) hotwordsFile else "",
+            hotwordsScore = if (useHw) 2.0f else 1.5f
         )
         recognizer = OnlineRecognizer(config = cfg)
         stream = recognizer.createStream()

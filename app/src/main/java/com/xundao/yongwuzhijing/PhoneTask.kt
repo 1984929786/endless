@@ -346,6 +346,7 @@ object PhoneTask {
                 if (bubble) sent = true
             }
             if (!sent) return "卡住：点了发送但聊天里没看到「${task.msg}」（可能没发出去）"
+            ContactMatch.learn(ctx, who)
             return "已发送给 ${who}：${task.msg}"
         } catch (t: Throwable) {
             return "操作失败：" + (t.message ?: t.javaClass.simpleName)

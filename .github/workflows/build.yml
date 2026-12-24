@@ -613,7 +613,7 @@ jobs:
           # 2026-12-12：14M 小模型识别不准 → 换 bilingual-zh-en-2023-02-20 int8（中英混说，精度高一档）
           # 文件名结构与 14M 完全一致，StreamingAsr.kt 零改动
           R=https://hf-mirror.com/csukuangfj/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20/resolve/main
-          for f in encoder-epoch-99-avg-1.int8.onnx decoder-epoch-99-avg-1.int8.onnx joiner-epoch-99-avg-1.int8.onnx tokens.txt; do
+          for f in encoder-epoch-99-avg-1.int8.onnx decoder-epoch-99-avg-1.int8.onnx joiner-epoch-99-avg-1.int8.onnx tokens.txt bpe.vocab; do
             curl -fL --retry 5 --retry-delay 3 --max-time 1800 -o "$A/$f" "$R/$f"
           done
           curl -fL --retry 5 --retry-delay 3 --max-time 300 -o "$V/silero_vad.onnx" \
