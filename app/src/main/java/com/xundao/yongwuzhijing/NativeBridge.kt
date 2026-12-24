@@ -1176,8 +1176,7 @@ class NativeBridge(private val context: Context) {
             .put("overlay", android.provider.Settings.canDrawOverlays(context))
             .put("hand", HandKit.enabled(context))
             .put("battery", batteryIgnoring())
-            .put("mic", context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
-            .put("contacts", context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == android.content.pm.PackageManager.PERMISSION_GRANTED))
+            .put("mic", context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED))
         "permToggle" -> permToggle(a.optString("name"))
         "permDone" -> {
             try {
@@ -1271,14 +1270,6 @@ class NativeBridge(private val context: Context) {
                 else {
                     val r = PermAsk.request
                     if (r != null) r.invoke("mic") else openAppDetails()
-                }
-            }
-            "contacts" -> {
-                val on = context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                if (on) openAppDetails()
-                else {
-                    val r = PermAsk.request
-                    if (r != null) r.invoke("contacts") else openAppDetails()
                 }
             }
             else -> return err("未知权限: " + name)

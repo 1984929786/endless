@@ -21,7 +21,5 @@ data class VoiceConfig(
      */
     val emotionVoice: Boolean = true,
     /** emotionVoice=false 时锁定的音色（-1 = 模型默认） */
-    val fixedSpeaker: Int = -1,
-    /** 2026-12-24 S129：ASR 热词文件（人名等），空 = 不用热词偏置 */
-    val hotwordsFile: String = ""
+    val fixedSpeaker: Int = -1
 )

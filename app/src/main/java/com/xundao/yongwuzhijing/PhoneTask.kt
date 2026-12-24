@@ -33,7 +33,7 @@ object PhoneTask {
         return null
     }
 
-    /** 2026-12-24 S129：把「发信息问他在干嘛」里的「问他」剥掉 → 消息正文「在干嘛」。 */
+    /** 2026-12-24 S130：「发信息问他在干嘛」→ 消息正文「在干嘛」。 */
     private fun cleanMsg(raw: String): String {
         var s = raw.trim().trim('“', '”', '"', '\'', '。', '！', '!', '？', '?', '.')
         val c = s.replace(Regex("^(?:问问?|告诉)(?:他|她|ta|对方|TA|我)(?:说)?\\s*[：:，,]?\\s*"), "")
@@ -83,6 +83,7 @@ object PhoneTask {
     fun run(ctx: Context, task: MsgTask, cancelled: () -> Boolean = { false }, step: (String) -> Unit = {}): String {
         val s = HandService.instance ?: return "手机控制没开：到 设置→无障碍→已下载的服务 打开「永无止境」"
         val h = screenH(ctx)
+        val who = ContactMatch.resolve(ctx, task.who)
         try {
             if (task.app.isNotBlank()) {
                 val r = InstantKit.openApp(ctx, task.app)
@@ -137,7 +138,7 @@ object PhoneTask {
             // 不用先点它（点了也可能不聚焦），直接按坐标找到这个可输入节点 ACTION_SET_TEXT。
             val sex = cx(ed)
             val sey = cy(ed)
-            var whoRes = HandKit.typeAt(ctx, sex.toDouble(), sey.toDouble(), task.who)
+            var whoRes = HandKit.typeAt(ctx, sex.toDouble(), sey.toDouble(), who)
             if (!whoRes.startsWith("已写入")) {
                 for (dy in listOf(0, -25, 25)) {
                     HandKit.tap(ctx, sex.toDouble(), (sey + dy).toDouble())
@@ -148,7 +149,7 @@ object PhoneTask {
                         focused = try { HandService.instance?.hasInputFocus() == true } catch (_: Throwable) { false }
                         if (!focused) Thread.sleep(150)
                     }
-                    whoRes = HandKit.type(ctx, task.who)
+                    whoRes = HandKit.type(ctx, who)
                     if (whoRes.startsWith("已写入")) break
                 }
             }
@@ -159,12 +160,12 @@ object PhoneTask {
                 val arrW = tree(s)
                 for (i in 0 until arrW.length()) {
                     val o = arrW.optJSONObject(i) ?: continue
-                    if (o.optBoolean("editable") && label(o).contains(task.who)) { whoTyped = true; break }
+                    if (o.optBoolean("editable") && label(o).contains(who)) { whoTyped = true; break }
                 }
                 if (!whoTyped) Thread.sleep(200)
             }
-            if (!whoTyped) return "卡住：搜索框里没看到「${task.who}」"
-            step("输入联系人 ${task.who}")
+            if (!whoTyped) return "卡住：搜索框里没看到「${who}」"
+            step("输入联系人 ${who}")
             Thread.sleep(600)
             if (cancelled()) return "已停止"
 
@@ -181,10 +182,10 @@ object PhoneTask {
             fun contactScore(o: JSONObject): Int {
                 if (o.optBoolean("editable")) return -1
                 val l = label(o)
-                if (l.isBlank() || !l.contains(task.who)) return -1
+                if (l.isBlank() || !l.contains(who)) return -1
                 val tx = o.optString("text").trim()
                 var s = 1
-                if (tx == task.who) s += 2
+                if (tx == who) s += 2
                 if (l.contains("联系人")) s += 6
                 if (o.optBoolean("clickable")) s += 2
                 if (l.contains("搜索")) s -= 5
@@ -213,7 +214,7 @@ object PhoneTask {
                 if (cands.isNotEmpty() && contactScore(cands[0]) >= 8) break
                 Thread.sleep(300)
             }
-            if (cands.isEmpty()) return "卡住：搜索结果里没找到「${task.who}」"
+            if (cands.isEmpty()) return "卡住：搜索结果里没找到「${who}」"
 
             // 4) 点候选，直到进聊天页（下半屏出现可输入框）；进去后取最靠下的那个
             val tried = HashSet<String>()
@@ -242,7 +243,7 @@ object PhoneTask {
                     if (input == null) Thread.sleep(300)
                 }
             }
-            if (input == null) return "卡住：点了「${task.who}」但没进到聊天页（找不到输入框）"
+            if (input == null) return "卡住：点了「${who}」但没进到聊天页（找不到输入框）"
             // 4b) 2026-12-23 S116：发之前先认顶栏标题，不是这个人就绝不输入/发送
             var title = ""
             var titleOk = false
@@ -253,11 +254,11 @@ object PhoneTask {
                 val tx = o.optString("text").trim()
                 if (tx.isNotBlank()) {
                     if (title.isBlank()) title = tx.take(20)
-                    if (tx == task.who || tx.contains(task.who)) { titleOk = true; break }
+                    if (tx == who || tx.contains(who)) { titleOk = true; break }
                 }
             }
-            if (!titleOk) return "卡住：进的不是和「${task.who}」的聊天页（顶栏是「$title」），没敢发"
-            step("进入和 ${task.who} 的聊天")
+            if (!titleOk) return "卡住：进的不是和「${who}」的聊天页（顶栏是「$title」），没敢发"
+            step("进入和 ${who} 的聊天")
             val ix = cx(input!!)
             val iy = cy(input!!)
             // 2026-12-23 S123（实机：点了输入框但没焦点，报「没有焦点输入框」）：
@@ -345,7 +346,7 @@ object PhoneTask {
                 if (bubble) sent = true
             }
             if (!sent) return "卡住：点了发送但聊天里没看到「${task.msg}」（可能没发出去）"
-            return "已发送给 ${task.who}：${task.msg}"
+            return "已发送给 ${who}：${task.msg}"
         } catch (t: Throwable) {
             return "操作失败：" + (t.message ?: t.javaClass.simpleName)
         }

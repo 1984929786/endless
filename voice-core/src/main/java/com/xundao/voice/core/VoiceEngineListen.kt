@@ -168,7 +168,7 @@ class VoiceEngineListen(
             }
         }
         if (config.asrModelDir.isNotBlank()) {
-            asr = StreamingAsr(config.asrModelDir, config.sampleRate, config.hotwordsFile)
+            asr = StreamingAsr(config.asrModelDir, config.sampleRate)
         }
         if (asr == null) throw IllegalStateException("ASR 模型未配置，无法收音")
     }

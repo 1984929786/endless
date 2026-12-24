@@ -81,14 +81,14 @@ class VoiceFastLlm(
             if (looksFix) {
                 val fixed = correctedName(t)
                 if (fixed != null && fixed != lt.who) {
-                    VoiceController.learnName(app, fixed)
+                    ContactMatch.learn(app, fixed)
                     return runTask(lt.copy(who = fixed), "好，是${fixed}。", onChunk, onDone, onError)
                 }
             }
             if (pendingWhoFix && looksLikeJustName(t)) {
                 val nm = cleanName(t)
                 if (nm != lt.who) {
-                    VoiceController.learnName(app, nm)
+                    ContactMatch.learn(app, nm)
                     return runTask(lt.copy(who = nm), "好，改成${nm}。", onChunk, onDone, onError)
                 }
             }
@@ -154,7 +154,7 @@ class VoiceFastLlm(
                 val res = PhoneTask.run(app, pt, { stopped.get() })
                 lastResult = res
                 if (res.contains("没找到「") || res.contains("没找到联系人")) pendingWhoFix = true
-                if (res.startsWith("已发送给")) VoiceController.learnName(app, pt.who)
+                if (res.startsWith("已发送给")) ContactMatch.learn(app, pt.who)
                 if (!stopped.get()) { onChunk(prefix + spoken(res)); onDone() }
             } catch (e: Throwable) {
                 if (!stopped.get()) onError(e)
