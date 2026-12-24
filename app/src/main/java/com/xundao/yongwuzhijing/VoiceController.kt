@@ -333,11 +333,28 @@ object VoiceController {
     }
 
     /** 从 BrainStore 取当前主模型的完整 id（provider/model 形式，与网关 x-openclaw-model 头一致）。 */
-    private fun currentModelName(app: Context): String = try {
-        val act = BrainStore.get(app).active()
-        val m = act.optString("model").trim()
-        if (m.isNotEmpty()) m else DEFAULT_MODEL
-    } catch (_: Throwable) { DEFAULT_MODEL }
+    /**
+     * 网关的 x-openclaw-model 头要的是「provider/model」（如 stepfun/step-3.7-flash），
+     * 而 BrainStore 里 activeModel 只是裸模型 id（如 step-3.7-flash）→ 原来直接传裸名
+     * 被网关 parseModelRef 当成 deepseek/step-3.7-flash → 400 not allowed → 语音的网关
+     * 链路（复杂手机任务 / API 闲聊）全部静默失败。这里补上 provider 前缀。
+     * 本地模型（mnn-local）不是网关口，返回空串让网关照它的默认 API 模型走。
+     */
+    private fun currentModelName(app: Context): String {
+        return try {
+            val bs = BrainStore.get(app)
+            if (bs.isLocalActive()) return ""
+            val act = bs.active()
+            val id = act.optString("id").trim()
+            val m = act.optString("model").trim()
+            when {
+                m.isEmpty() -> ""
+                m.contains("/") -> m
+                id.isNotEmpty() -> "$id/$m"
+                else -> m
+            }
+        } catch (_: Throwable) { "" }
+    }
 
     // ---------------- 模型释放 ----------------
 

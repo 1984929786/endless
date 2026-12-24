@@ -13,17 +13,21 @@ import org.json.JSONObject
 object PhoneTask {
     data class MsgTask(val app: String, val who: String, val msg: String)
 
-    private val RE_APP = Regex("^(?:打开|启动|开)\\s*([A-Za-z0-9\\u4e00-\\u9fa5_.]+?)\\s*给\\s*([^：:，,]{1,20}?)\\s*(?:发送|发)\\s*(?:信息|消息|短信)?\\s*[：:，,]?\\s*(.+)$")
-    private val RE_NOAPP = Regex("^给\\s*([^：:，,]{1,20}?)\\s*(?:发送|发)\\s*(?:信息|消息|短信)?\\s*[：:，,]?\\s*(.+)$")
+    // 2026-12-24 S128：语音 ASR 会带逗号/顿号（「打开QQ，给春浪发消息，超级想你」），
+    // 旧正则要求 App 名后紧接着「给」→ 语音输入全部匹配不上，掉进网关/模型瞎答。
+    // 现在松散处分隔标点，并把口语里的「说/讲/内容是」从消息正文剥掉。
+    private val RE_APP = Regex("^(?:打开|启动|开)\\s*([A-Za-z0-9\\u4e00-\\u9fa5_.]+?)\\s*[，,、]?\\s*给\\s*([^：:，,]{1,20}?)\\s*[，,、]?\\s*(?:发送|发)\\s*(?:信息|消息|短信)?\\s*(?:说|讲|内容是|内容为)?\\s*[：:，,]?\\s*(.+)$")
+    private val RE_NOAPP = Regex("^给\\s*([^：:，,]{1,20}?)\\s*[，,、]?\\s*(?:发送|发)\\s*(?:信息|消息|短信)?\\s*(?:说|讲|内容是|内容为)?\\s*[：:，,]?\\s*(.+)$")
+    private val RE_INAPP = Regex("^(?:在|用)\\s*([A-Za-z0-9\\u4e00-\\u9fa5_.]+?)\\s*(?:上|里|里面)?\\s*[，,、]?\\s*给\\s*([^：:，,]{1,20}?)\\s*[，,、]?\\s*(?:发送|发)\\s*(?:信息|消息|短信)?\\s*(?:说|讲|内容是|内容为)?\\s*[：:，,]?\\s*(.+)$")
 
     fun match(text: String): MsgTask? {
         val t = text.trim().replace(Regex("^[请帮我]+\\s*"), "")
-        RE_APP.matchEntire(t)?.let { m ->
-            val msg = m.groupValues[3].trim().trim('“', '”', '"', '\'')
+        for (re in listOf(RE_APP, RE_INAPP)) re.matchEntire(t)?.let { m ->
+            val msg = m.groupValues[3].trim().trim('“', '”', '"', '\'', '。', '！', '!', '？', '?', '.')
             if (msg.isNotEmpty()) return MsgTask(InstantKit.cleanAppName(m.groupValues[1]), m.groupValues[2].trim(), msg)
         }
         RE_NOAPP.matchEntire(t)?.let { m ->
-            val msg = m.groupValues[2].trim().trim('“', '”', '"', '\'')
+            val msg = m.groupValues[2].trim().trim('“', '”', '"', '\'', '。', '！', '!', '？', '?', '.')
             if (msg.isNotEmpty()) return MsgTask("", m.groupValues[1].trim(), msg)
         }
         return null

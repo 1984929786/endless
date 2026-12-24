@@ -90,7 +90,11 @@ class VoiceFastLlm(
         if (PHONE_TASK.containsMatchIn(t)) {
             val p = phone()
             if (p != null) {
-                val h = p.send(t, onChunk, onDone, onError)
+                // 出错时要让用户听见，否则 VoiceEngineListen 只记日志、一声不吭 → 像「没反应」
+                val h = p.send(t, onChunk, onDone) {
+                    try { onChunk("手机操作出错了。") } catch (_: Throwable) {}
+                    try { onDone() } catch (_: Throwable) {}
+                }
                 return CancelHandle {
                     try { h.cancel() } catch (_: Throwable) {}
                     try { GatewayLauncher.get(app).abortSession(PHONE_SESSION) } catch (_: Throwable) {}
