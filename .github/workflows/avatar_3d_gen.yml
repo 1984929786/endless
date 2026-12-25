@@ -68,11 +68,10 @@ jobs:
         run: |
           set -euo pipefail
           TAG="avatar3d-$(date +%Y%m%d-%H%M)"
-          gh release create "$TAG" out/avatar-real.vrm out/preview_page.png \
-            --title "真人 3D $TAG" \
-            --notes "VRM Avatar Maker 生成 · commit ${{ github.sha }}" \
-            --repo "${{ github.repository }}" || \
           gh release create "$TAG" out/avatar-real.vrm \
             --title "真人 3D $TAG" \
             --notes "VRM Avatar Maker 生成 · commit ${{ github.sha }}" \
             --repo "${{ github.repository }}"
+          for f in out/preview_page.png out/preview_face.png out/recipe_after_photo.json; do
+            [ -f "$f" ] && gh release upload "$TAG" "$f" --repo "${{ github.repository }}" --clobber | tail -1 || true
+          done

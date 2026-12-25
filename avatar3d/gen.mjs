@@ -60,16 +60,16 @@ try {
 
   if (photoPath) {
     try {
-      await page.click('#photo');
+      await page.evaluate(() => document.getElementById('photo').click());
       await page.setInputFiles('#photo-file', photoPath);
-      await page.waitForFunction(() => { const b = document.getElementById('photo-done'); return b && !b.disabled; }, null, { timeout: 180000 });
+      await page.waitForFunction(() => /Done \(this is a beta\)/.test(document.body.innerText), null, { timeout: 180000 });
       const msg = await page.evaluate(() => document.body.innerText.match(/Done \(this is a beta\)[^\n]*/)?.[0] || '');
       console.log('photo-fit:', msg);
-      await page.click('#photo-done');
       const r2 = await page.evaluate(() => window.avatarEditor.recipe);
       fs.writeFileSync(path.join(outDir, 'recipe_after_photo.json'), JSON.stringify(r2, null, 1));
+      await page.evaluate(() => document.getElementById('photo-done').click());
     } catch (e) {
-      console.log('photo-fit failed:', String(e).slice(0, 200));
+      console.log('photo-fit failed:', String(e).slice(0, 300));
     }
   }
 
@@ -85,11 +85,20 @@ try {
 
   // 用编辑器自带的预览（three-vrm 渲染导出的 VRM）截一张
   try {
-    await page.click('#preview');
-    await page.waitForTimeout(5000);
-    await page.screenshot({ path: path.join(outDir, 'preview_page.png') });
+    await page.evaluate(() => document.getElementById('preview').click());
+    await page.waitForFunction(() => document.getElementById('preview').classList.contains('active'), null, { timeout: 180000 });
+    await page.evaluate(() => document.querySelector('#poses button[data-pose="standing"]').click());
+    await page.waitForTimeout(4000);
+    const view = await page.locator('#view').boundingBox();
+    await page.screenshot({ path: path.join(outDir, 'preview_page.png'), clip: view || undefined });
+    // 脸部特写
+    try {
+      await page.evaluate(() => document.querySelector('#camera button[data-cam="face"]').click());
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: path.join(outDir, 'preview_face.png'), clip: view || undefined });
+    } catch (e2) { console.log('face shot failed:', String(e2).slice(0, 200)); }
     console.log('screenshot saved');
-  } catch (e) { console.log('preview screenshot failed:', String(e).slice(0, 200)); }
+  } catch (e) { console.log('preview screenshot failed:', String(e).slice(0, 300)); }
 } finally {
   await browser.close();
   server.close();
