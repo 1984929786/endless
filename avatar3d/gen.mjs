@@ -67,6 +67,16 @@ try {
       console.log('photo-fit:', msg);
       const r2 = await page.evaluate(() => window.avatarEditor.recipe);
       fs.writeFileSync(path.join(outDir, 'recipe_after_photo.json'), JSON.stringify(r2, null, 1));
+      await page.evaluate(async () => {
+        const r = window.avatarEditor.recipe;
+        r.skin.tone = 0.12;                       // 照片测得偏黄，改回白暂
+        r.hair.color = '#0d0b0a';                 // 近黑
+        r.eyes = 'brown';
+        r.makeup = { eyeshadow: { amount: 0.18, color: '#8a6a72' }, lips: { amount: 0.5, color: '#b03048' }, nails: { amount: 0, color: '#b0283a' } };
+        await window.avatarEditor.applyRecipe(r);
+      });
+      const r3 = await page.evaluate(() => window.avatarEditor.recipe);
+      fs.writeFileSync(path.join(outDir, 'recipe_final.json'), JSON.stringify(r3, null, 1));
       await page.evaluate(() => document.getElementById('photo-done').click());
     } catch (e) {
       console.log('photo-fit failed:', String(e).slice(0, 300));
@@ -86,9 +96,14 @@ try {
   // 用编辑器自带的预览（three-vrm 渲染导出的 VRM）截一张
   try {
     await page.evaluate(() => document.getElementById('preview').click());
-    await page.waitForFunction(() => document.getElementById('preview').classList.contains('active'), null, { timeout: 180000 });
+    await page.waitForFunction(() => document.getElementById('preview').classList.contains('active'), null, { timeout: 240000 });
+    await page.waitForTimeout(800);
     await page.evaluate(() => document.querySelector('#poses button[data-pose="standing"]').click());
-    await page.waitForTimeout(4000);
+    await page.waitForTimeout(800);
+    await page.waitForFunction(() => document.getElementById('preview').classList.contains('active') && document.getElementById('preview').textContent.trim() !== 'Building…', null, { timeout: 240000 });
+    await page.waitForTimeout(2500);
+    await page.evaluate(() => document.querySelector('#camera button[data-cam="body"]').click());
+    await page.waitForTimeout(1500);
     const view = await page.locator('#view').boundingBox();
     await page.screenshot({ path: path.join(outDir, 'preview_page.png'), clip: view || undefined });
     // 脸部特写
