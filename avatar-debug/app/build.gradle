@@ -1,0 +1,35 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+android {
+    namespace 'com.xundao.avatar'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.xundao.avatar"
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName "0.1"
+    }
+
+    buildTypes {
+        debug { minifyEnabled false }
+        release { minifyEnabled false }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+
+    sourceSets {
+        main {
+            // 复用主 App 的 UI 资源（three.js / three-vrm / avA.vrm / pet3d.js），不复制
+            assets.srcDirs = ['src/main/assets', file('../../app/src/main/assets/ui')]
+        }
+    }
+}

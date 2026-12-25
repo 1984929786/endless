@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>形象调试</title>
+<style>
+  html,body{margin:0;height:100%;background:radial-gradient(circle at 50% 28%,#1a2336,#07090f 72%);overflow:hidden;color:#e8ecf4;
+    font-family:system-ui,-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;-webkit-user-select:none;user-select:none}
+  #stage{position:absolute;left:0;right:0;top:46px;bottom:118px}
+  canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block}
+  #cv3d{display:none}
+  .seg{position:absolute;top:10px;left:50%;transform:translateX(-50%);display:flex;background:rgba(255,255,255,.08);border-radius:22px;padding:3px;z-index:5}
+  .seg button{border:0;background:transparent;color:#aab4c8;padding:8px 24px;border-radius:19px;font-size:15px}
+  .seg button.on{background:#4f7cff;color:#fff}
+  #bar{position:absolute;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;gap:6px;justify-content:center;padding:10px 8px 20px;z-index:5}
+  #bar button{border:0;background:rgba(255,255,255,.10);color:#dfe6f3;padding:10px 14px;border-radius:12px;font-size:14px}
+  #bar button.on{background:#4f7cff;color:#fff}
+  #hud{position:absolute;right:10px;top:16px;font-size:11px;opacity:.5;z-index:6;text-align:right;white-space:pre-line}
+  #err{position:absolute;left:0;right:0;top:0;z-index:99;display:none;background:#a11414;color:#fff;font-size:12px;padding:6px 10px;white-space:pre-wrap;max-height:40vh;overflow:auto}
+</style>
+</head>
+<body>
+<div id="err"></div>
+<div class="seg">
+  <button id="mReal" class="on">真人</button>
+  <button id="mCartoon">卡通</button>
+</div>
+<div id="stage">
+  <canvas id="cv2d"></canvas>
+  <canvas id="cv3d"></canvas>
+</div>
+<div id="bar"></div>
+<div id="hud"></div>
+
+<script type="importmap">
+{ "imports": {
+    "three": "./lib/three.module.min.js",
+    "three/addons/loaders/GLTFLoader.js": "./lib/GLTFLoader.js",
+    "three-vrm": "./lib/three-vrm.module.min.js",
+    "three-vrm-animation": "./lib/three-vrm-animation.module.min.js"
+} }
+</script>
+<script type="module">
+import { createRealPet } from './real/petreal.js';
+import { createPet } from './modules/pet3d.js';
+
+const errEl = document.getElementById('err');
+function showErr(m){ errEl.style.display='block'; errEl.textContent += m + '\n'; }
+window.addEventListener('error', e => showErr('ERR: ' + (e.message||e.error)));
+window.addEventListener('unhandledrejection', e => showErr('PROMISE: ' + (e.reason&&e.reason.message||e.reason)));
+
+const cv2d = document.getElementById('cv2d');
+const cv3d = document.getElementById('cv3d');
+const bar = document.getElementById('bar');
+const hud = document.getElementById('hud');
+const btnReal = document.getElementById('mReal');
+const btnCartoon = document.getElementById('mCartoon');
+
+let mode = 'real';
+let realPet = null, cardPet = null;
+let talking = false;
+let cardLoading = false;
+
+// ---------- 真人 ----------
+async function ensureReal(){
+  if (realPet) return realPet;
+  realPet = createRealPet({ canvas: cv2d, basePath: './real/' });
+  await realPet.load();
+  realPet.start();
+  realPet.setTalking(talking);
+  return realPet;
+}
+
+// ---------- 卡通 ----------
+async function ensureCartoon(){
+  if (cardPet || cardLoading) return;
+  cardLoading = true;
+  hud.textContent = '卡通加载中…';
+  try {
+    cardPet = createPet({ canvas: cv3d, basePath: './' });
+    cardPet.onError((m)=>{ showErr('3D: ' + m); });
+    await cardPet.load();
+    cardPet.play('idle');
+    cardPet.start();
+    cardPet.setLipAuto(talking ? 1 : 0);
+    hud.textContent = '';
+  } catch (e) {
+    showErr('3D load: ' + (e && e.message || e));
+  }
+  cardLoading = false;
+}
+
+// ---------- 切模式 ----------
+function setMode(m){
+  mode = m;
+  btnReal.classList.toggle('on', m === 'real');
+  btnCartoon.classList.toggle('on', m === 'cartoon');
+  cv2d.style.display = m === 'real' ? 'block' : 'none';
+  cv3d.style.display = m === 'cartoon' ? 'block' : 'none';
+  if (m === 'real') {
+    ensureReal().then(()=>realPet && realPet.resize());
+    if (cardPet) cardPet.stop();
+  } else {
+    ensureCartoon();
+    if (realPet) realPet.stop();
+  }
+  renderBar();
+}
+btnReal.onclick = ()=>setMode('real');
+btnCartoon.onclick = ()=>setMode('cartoon');
+
+// ---------- 底部按钮 ----------
+function mkBtn(label, fn, on){
+  const b = document.createElement('button');
+  b.textContent = label;
+  if (on) b.classList.add('on');
+  b.onclick = fn;
+  return b;
+}
+function renderBar(){
+  bar.innerHTML = '';
+  if (mode === 'real') {
+    bar.appendChild(mkBtn('眨眼', ()=>{ ensureReal().then(p=>p.blink()); }));
+    bar.appendChild(mkBtn(talking ? '停止说话' : '说话测试', ()=>{
+      talking = !talking;
+      if (realPet) realPet.setTalking(talking);
+      renderBar();
+    }, talking));
+    bar.appendChild(mkBtn('重置', ()=>{ if (realPet) realPet.resize(); }));
+  } else {
+    const acts = [['待机','idle'],['挥手','wave'],['点头','nod'],['转圈','spin'],['害羞','bashful'],['鞠躬','thanks'],['伸展','shift']];
+    for (const [label, name] of acts) {
+      bar.appendChild(mkBtn(label, ()=>{
+        if (!cardPet) return;
+        if (name === 'idle') cardPet.play('idle');
+        else cardPet.play(name, { once: true, then: ()=>cardPet.play('idle') });
+      }));
+    }
+    bar.appendChild(mkBtn(talking ? '停止说话' : '说话测试', ()=>{
+      talking = !talking;
+      if (cardPet) cardPet.setLipAuto(talking ? 1 : 0);
+      if (realPet) realPet.setTalking(talking);
+      renderBar();
+    }, talking));
+  }
+}
+
+window.addEventListener('resize', ()=>{
+  if (realPet) realPet.resize();
+  if (cardPet) cardPet.resize();
+});
+
+// 启动
+(async ()=>{
+  try {
+    await ensureReal();
+    renderBar();
+  } catch (e) { showErr('real: ' + (e && e.message || e)); }
+  // 有空时预热卡通（切过去不等待）
+  setTimeout(()=>{ ensureCartoon(); }, 700);
+})();
+</script>
+</body>
+</html>
