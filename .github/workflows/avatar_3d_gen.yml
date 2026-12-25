@@ -1,0 +1,78 @@
+name: 真人 3D 生成
+
+# 用开源 VRM Avatar Maker（MakeHuman CC0 素材，无头 Chromium）生成真人风格 VRM 1.0。
+# 产物：avatar-real.vrm + 预览截图，发到 Release。手动触发。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  gen:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 下载 VRM Avatar Maker
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --retry-delay 3 --max-time 600 \
+            https://codeload.github.com/ffunch/vrm-avatar-maker/tar.gz/refs/heads/main -o /tmp/vam.tgz
+          mkdir -p /tmp/vam
+          tar -xzf /tmp/vam.tgz -C /tmp/vam --strip-components=1
+          ls /tmp/vam/web/editor/editor.js
+
+      - name: 安装依赖（playwright + sharp）
+        run: |
+          set -euo pipefail
+          cd avatar3d
+          npm init -y > /dev/null 2>&1 || true
+          npm i playwright sharp --no-fund --no-audit
+          npx playwright install --with-deps chromium
+
+      - name: 白裙贴图
+        run: node avatar3d/whiten_tex.mjs /tmp/vam/web/assets/textures/toigo_bodice_dress_with_lace_ruffle_skirt.jpg
+
+      - name: 生成 VRM
+        run: node avatar3d/gen.mjs /tmp/vam/web out avatar3d/face_photo.jpg
+        timeout-minutes: 15
+
+      - name: 检查产物
+        run: |
+          set -euo pipefail
+          ls -la out/
+          test -s out/avatar-real.vrm || { echo "FATAL: avatar-real.vrm 缺失或为空"; exit 1; }
+          head -c 4 out/avatar-real.vrm | od -c | head -1
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: avatar3d-${{ github.run_number }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: 发布到 Release
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="avatar3d-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" out/avatar-real.vrm out/preview_page.png \
+            --title "真人 3D $TAG" \
+            --notes "VRM Avatar Maker 生成 · commit ${{ github.sha }}" \
+            --repo "${{ github.repository }}" || \
+          gh release create "$TAG" out/avatar-real.vrm \
+            --title "真人 3D $TAG" \
+            --notes "VRM Avatar Maker 生成 · commit ${{ github.sha }}" \
+            --repo "${{ github.repository }}"

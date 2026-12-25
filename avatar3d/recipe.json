@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "editor": "AvatarEditor",
+  "name": "real-girl",
+  "body": {
+    "gender": 0,
+    "age": 0.33,
+    "muscle": 0.44,
+    "weight": 0.42,
+    "race": { "african": 0.04, "asian": 0.74, "caucasian": 0.22 }
+  },
+  "skin": { "tone": 0.12, "color": null },
+  "eyes": "brown",
+  "face": {},
+  "hair": { "style": "long01", "color": "#14100e" },
+  "eyebrows": "eyebrow001",
+  "eyebrowHeight": 0.8,
+  "moustache": null,
+  "beard": null,
+  "glasses": null,
+  "hat": null,
+  "outfit": "toigo_bodice_dress_with_lace_ruffle_skirt",
+  "top": null,
+  "bottom": null,
+  "shoes": "toigo_ankle_boots_female",
+  "makeup": {
+    "eyeshadow": { "amount": 0.22, "color": "#8a6a72" },
+    "lips": { "amount": 0.55, "color": "#b03048" },
+    "nails": { "amount": 0, "color": "#b0283a" }
+  }
+}
