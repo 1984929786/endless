@@ -53,6 +53,22 @@ jobs:
             --bake-texture --texture-resolution 1024 --mc-resolution 256 --chunk-size 16384
           ls -l "$GITHUB_WORKSPACE/out/0/"
 
+      - name: 整理产物
+        run: |
+          cp out/0/mesh.glb out/triposr.glb
+          ls -l out/triposr.glb out/0/texture.png
+
+      - name: 上传 artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: triposr-out
+          path: |
+            out/triposr.glb
+            out/0/texture.png
+            out/gray_in.png
+          if-no-files-found: warn
+
       - name: 发布到 Release
         if: success()
         env:
@@ -60,8 +76,7 @@ jobs:
         run: |
           set -euo pipefail
           TAG="triposr-$(date +%Y%m%d-%H%M)"
-          cp out/0/mesh.glb out/triposr.glb
-          gh release create "$TAG" out/triposr.glb out/0/texture.png out/0/input.png \
+          gh release create "$TAG" out/triposr.glb out/0/texture.png out/gray_in.png \
             --title "TripoSR $TAG" \
             --notes "TripoSR CPU 生成 · commit ${{ github.sha }}" \
             --repo "${{ github.repository }}"
