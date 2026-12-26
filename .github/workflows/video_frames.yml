@@ -1,0 +1,49 @@
+name: 视频抽帧
+
+# 用 ffmpeg 把仓库里的转身视频抽成图片帧（发到 Release）。
+on:
+  workflow_dispatch:
+    inputs:
+      video:
+        description: '仓库内视频路径'
+        required: false
+        default: 'avatar3d/turn.mp4'
+      fps:
+        description: '每秒抽几帧'
+        required: false
+        default: '2'
+
+permissions:
+  contents: write
+
+jobs:
+  frames:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: 抽帧
+        env:
+          VIDEO: ${{ inputs.video }}
+          FPS: ${{ inputs.fps }}
+        run: |
+          set -euo pipefail
+          mkdir -p out/frames
+          ffprobe -v error -show_entries format=duration -of csv=p=0 "$VIDEO" || true
+          ffmpeg -y -i "$VIDEO" -vf "fps=${FPS},scale=768:-1" -q:v 2 out/frames/f_%03d.jpg
+          ls -l out/frames | head -30
+
+      - name: 发布到 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="frames-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" out/frames/*.jpg \
+            --title "视频抽帧 $TAG" \
+            --notes "commit ${{ github.sha }}" \
+            --repo "${{ github.repository }}"
+          echo "TAG=$TAG"
