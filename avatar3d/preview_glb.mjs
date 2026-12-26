@@ -37,8 +37,11 @@ const loader = new GLTFLoader();
 const glb = new URLSearchParams(location.search).get('glb');
 loader.load(glb, (g) => {
   root.add(g.scene);
-  const bb = new THREE.Box3().setFromObject(root);
-  const size = bb.getSize(new THREE.Vector3()); const c = bb.getCenter(new THREE.Vector3());
+  let bb = new THREE.Box3().setFromObject(root);
+  let size = bb.getSize(new THREE.Vector3());
+  // 自动摆正：最高轴在 Z 就绕 X 转 -90°（Z-up → Y-up）
+  if (size.z > size.y * 1.2) { root.rotation.x = -Math.PI / 2; root.updateMatrixWorld(true); bb = new THREE.Box3().setFromObject(root); size = bb.getSize(new THREE.Vector3()); }
+  const c = bb.getCenter(new THREE.Vector3());
   const Hh = size.y || 1.5;
   const dist = (Hh / 0.9) / (2 * Math.tan(camera.fov * Math.PI / 360));
   camera.position.set(c.x, c.y, c.z + dist);

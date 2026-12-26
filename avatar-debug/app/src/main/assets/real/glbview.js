@@ -71,14 +71,24 @@ export function createGlbView(opt) {
     setup();
     return new Promise((resolve, reject) => {
       new GLTFLoader().load(url, (g) => {
-        root.add(g.scene);
+        const m = g.scene;
+        root.add(m);
         try {
-          const bb = new THREE.Box3().setFromObject(root);
-          modelH = bb.getSize(new THREE.Vector3()).y || 1.5;
+          root.updateMatrixWorld(true);
+          let bb = new THREE.Box3().setFromObject(root);
+          let size = bb.getSize(new THREE.Vector3());
+          // 自动摆正：最高轴在 Z 就绕 X 转 -90°（Z-up → Y-up）
+          if (size.z > size.y * 1.2) {
+            m.rotation.x = -Math.PI / 2;
+            root.updateMatrixWorld(true);
+            bb = new THREE.Box3().setFromObject(root);
+            size = bb.getSize(new THREE.Vector3());
+          }
+          modelH = size.y || 1.5;
           const c = bb.getCenter(new THREE.Vector3());
-          g.scene.position.y -= c.y - modelH * 0.5;
-          g.scene.position.x -= c.x;
-          g.scene.position.z -= c.z;
+          m.position.x -= c.x;
+          m.position.y -= c.y - modelH * 0.5;
+          m.position.z -= c.z;
         } catch (_) {}
         setSize();
         resolve();
