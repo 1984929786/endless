@@ -11,7 +11,7 @@ const OUT = process.argv[3] || 'out';
 fs.mkdirSync(OUT, { recursive: true });
 
 const HTML = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;background:#e9edf3;overflow:hidden}canvas{display:block}</style>
-<script type="importmap">{"imports":{"three":"/endless/app/src/main/assets/ui/lib/three.module.min.js","three/addons/loaders/GLTFLoader.js":"/endless/app/src/main/assets/ui/lib/GLTFLoader.js"}}</script>
+<script type="importmap">{"imports":{"three":"/app/src/main/assets/ui/lib/three.module.min.js","three/addons/loaders/GLTFLoader.js":"/app/src/main/assets/ui/lib/GLTFLoader.js"}}</script>
 </head><body>
 <script type="module">
 import * as THREE from 'three';
