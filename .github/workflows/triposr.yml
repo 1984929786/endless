@@ -30,7 +30,9 @@ jobs:
           pip install "numpy==1.26.4" "omegaconf==2.3.0" "Pillow==10.1.0" "einops==0.7.0" \
             "transformers==4.35.0" "trimesh==4.0.5" imageio \
             "xatlas==0.0.9" "moderngl==5.10.0" rembg
-          pip install --no-build-isolation git+https://github.com/tatsy/torchmcubes.git
+          pip install scikit-build-core pybind11
+          # 强制 CPU 版：把 nvcc 指到不存在的路径，CMake 的 check_language(CUDA) 就会失败
+          CUDACXX=/nonexistent/nvcc pip install --no-build-isolation git+https://github.com/tatsy/torchmcubes.git
 
       - name: 克隆 TripoSR
         run: git clone --depth 1 https://github.com/VAST-AI-Research/TripoSR.git /tmp/TripoSR
