@@ -1,0 +1,63 @@
+name: TripoSR 生成（CPU）
+
+# 免费 CPU 通道：开源 TripoSR 单图生成带贴图 GLB。
+# （Hunyuan3D 的 HF 免费额度耗尽了，这是备胎；慢、质量也低一点。）
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  gen:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: 安装依赖
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          pip install torch==2.1.2 torchvision==0.16.2 --index-url https://download.pytorch.org/whl/cpu
+          pip install "numpy==1.26.4" "omegaconf==2.3.0" "Pillow==10.1.0" "einops==0.7.0" \
+            "huggingface-hub==0.20.3" "transformers==4.35.0" "trimesh==4.0.5" imageio \
+            "xatlas==0.0.9" "moderngl==5.10.0" rembg
+          pip install git+https://github.com/tatsy/torchmcubes.git
+
+      - name: 克隆 TripoSR
+        run: git clone --depth 1 https://github.com/VAST-AI-Research/TripoSR.git /tmp/TripoSR
+
+      - name: 准备灰底输入图
+        run: |
+          mkdir -p out
+          python avatar3d/gray_bg.py avatar-debug/app/src/main/assets/real/real_stand.webp out/gray_in.png
+
+      - name: 生成 3D
+        run: |
+          set -euo pipefail
+          cd /tmp/TripoSR
+          python run.py "$GITHUB_WORKSPACE/out/gray_in.png" --device cpu --no-remove-bg \
+            --output-dir "$GITHUB_WORKSPACE/out" --model-save-format glb \
+            --bake-texture --texture-resolution 1024 --mc-resolution 256 --chunk-size 16384
+          ls -l "$GITHUB_WORKSPACE/out/0/"
+
+      - name: 发布到 Release
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="triposr-$(date +%Y%m%d-%H%M)"
+          cp out/0/mesh.glb out/triposr.glb
+          gh release create "$TAG" out/triposr.glb out/0/texture.png out/0/input.png \
+            --title "TripoSR $TAG" \
+            --notes "TripoSR CPU 生成 · commit ${{ github.sha }}" \
+            --repo "${{ github.repository }}"
