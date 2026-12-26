@@ -45,8 +45,9 @@ jobs:
       - name: 生成 3D
         run: |
           set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb
           cd /tmp/TripoSR
-          python run.py "$GITHUB_WORKSPACE/out/gray_in.png" --device cpu --no-remove-bg \
+          xvfb-run -a python run.py "$GITHUB_WORKSPACE/out/gray_in.png" --device cpu --no-remove-bg \
             --output-dir "$GITHUB_WORKSPACE/out" --model-save-format glb \
             --bake-texture --texture-resolution 1024 --mc-resolution 256 --chunk-size 16384
           ls -l "$GITHUB_WORKSPACE/out/0/"
