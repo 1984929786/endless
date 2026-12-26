@@ -1,0 +1,55 @@
+name: GLB 预览截图
+
+# 用 playwright + three.js 渲染仓库里的 GLB，出三张图（正/侧/背）发 Release。
+# 手动触发。
+on:
+  workflow_dispatch:
+    inputs:
+      glb:
+        description: '仓库内 GLB 路径'
+        required: false
+        default: 'avatar-debug/app/src/main/assets/real/gen.glb'
+
+permissions:
+  contents: write
+
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 安装 playwright
+        run: |
+          set -euo pipefail
+          cd avatar3d
+          npm init -y > /dev/null 2>&1 || true
+          npm i playwright --no-fund --no-audit
+          npx playwright install --with-deps chromium
+
+      - name: 渲染 GLB
+        env:
+          GLB: ${{ inputs.glb }}
+        run: |
+          set -euo pipefail
+          node avatar3d/preview_glb.mjs "$GLB" out
+          ls -l out/glb_*.png
+
+      - name: 发布到 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="glbprev-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" out/glb_front.png out/glb_side.png out/glb_back.png \
+            --title "GLB 预览 $TAG" \
+            --notes "GLB 渲染预览 · commit ${{ github.sha }}" \
+            --repo "${{ github.repository }}"
