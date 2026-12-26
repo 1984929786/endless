@@ -10,6 +10,7 @@
   #stage{position:absolute;left:0;right:0;top:46px;bottom:118px}
   canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block}
   #cv3d{display:none}
+  #cv3dr{display:none}
   .seg{position:absolute;top:10px;left:50%;transform:translateX(-50%);display:flex;background:rgba(255,255,255,.08);border-radius:22px;padding:3px;z-index:5}
   .seg button{border:0;background:transparent;color:#aab4c8;padding:8px 24px;border-radius:19px;font-size:15px}
   .seg button.on{background:#4f7cff;color:#fff}
@@ -23,11 +24,13 @@
 <body>
 <div id="err"></div>
 <div class="seg">
-  <button id="mReal" class="on">真人</button>
+  <button id="mReal3d" class="on">真人3D</button>
+  <button id="mReal">照片</button>
   <button id="mCartoon">卡通</button>
 </div>
 <div id="stage">
   <canvas id="cv2d"></canvas>
+  <canvas id="cv3dr"></canvas>
   <canvas id="cv3d"></canvas>
 </div>
 <div id="bar"></div>
@@ -52,15 +55,17 @@ window.addEventListener('unhandledrejection', e => showErr('PROMISE: ' + (e.reas
 
 const cv2d = document.getElementById('cv2d');
 const cv3d = document.getElementById('cv3d');
+const cv3dr = document.getElementById('cv3dr');
 const bar = document.getElementById('bar');
 const hud = document.getElementById('hud');
+const btnReal3d = document.getElementById('mReal3d');
 const btnReal = document.getElementById('mReal');
 const btnCartoon = document.getElementById('mCartoon');
 
-let mode = 'real';
-let realPet = null, cardPet = null;
+let mode = 'real3d';
+let realPet = null, real3dPet = null, cardPet = null;
 let talking = false;
-let cardLoading = false;
+let cardLoading = false, real3dLoading = false;
 
 // ---------- 真人 ----------
 async function ensureReal(){
@@ -70,6 +75,26 @@ async function ensureReal(){
   realPet.start();
   realPet.setTalking(talking);
   return realPet;
+}
+
+// ---------- 真人 3D（VRM，可跑 VRMA 动作） ----------
+async function ensureReal3d(){
+  if (real3dPet || real3dLoading) return real3dPet;
+  real3dLoading = true;
+  hud.textContent = '真人3D加载中…';
+  try {
+    real3dPet = createPet({ canvas: cv3dr, basePath: './', modelUrl: './real/avatar-real.vrm' });
+    real3dPet.onError((m)=>{ showErr('3D真人: ' + m); });
+    await real3dPet.load();
+    real3dPet.play('idle');
+    real3dPet.start();
+    real3dPet.setLipAuto(talking ? 1 : 0);
+    hud.textContent = '';
+  } catch (e) {
+    showErr('3D真人 load: ' + (e && e.message || e));
+  }
+  real3dLoading = false;
+  return real3dPet;
 }
 
 // ---------- 卡通 ----------
@@ -94,19 +119,28 @@ async function ensureCartoon(){
 // ---------- 切模式 ----------
 function setMode(m){
   mode = m;
+  btnReal3d.classList.toggle('on', m === 'real3d');
   btnReal.classList.toggle('on', m === 'real');
   btnCartoon.classList.toggle('on', m === 'cartoon');
+  cv3dr.style.display = m === 'real3d' ? 'block' : 'none';
   cv2d.style.display = m === 'real' ? 'block' : 'none';
   cv3d.style.display = m === 'cartoon' ? 'block' : 'none';
-  if (m === 'real') {
+  if (m === 'real3d') {
+    ensureReal3d().then(()=>real3dPet && real3dPet.resize());
+    if (realPet) realPet.stop();
+    if (cardPet) cardPet.stop();
+  } else if (m === 'real') {
     ensureReal().then(()=>realPet && realPet.resize());
+    if (real3dPet) real3dPet.stop();
     if (cardPet) cardPet.stop();
   } else {
     ensureCartoon();
     if (realPet) realPet.stop();
+    if (real3dPet) real3dPet.stop();
   }
   renderBar();
 }
+btnReal3d.onclick = ()=>setMode('real3d');
 btnReal.onclick = ()=>setMode('real');
 btnCartoon.onclick = ()=>setMode('cartoon');
 
@@ -129,17 +163,30 @@ function renderBar(){
     }, talking));
     bar.appendChild(mkBtn('重置', ()=>{ if (realPet) realPet.resize(); }));
   } else {
-    const acts = [['待机','idle'],['挥手','wave'],['点头','nod'],['转圈','spin'],['害羞','bashful'],['鞠躬','thanks'],['伸展','shift']];
+    const pet = mode === 'real3d' ? real3dPet : cardPet;
+    const acts = [['待机','idle'],['挥手','wave'],['点头','nod'],['转圈','spin'],['害羞','bashful'],['鞠躬','thanks'],['伸展','shift'],['张嘴','ah'],['笑','happy'],['惊讶','surprised']];
     for (const [label, name] of acts) {
+      if (mode === 'real3d' && (name === 'ah' || name === 'happy' || name === 'surprised')) {
+        bar.appendChild(mkBtn(label, ()=>{
+          if (mode === 'real3d' && real3dPet) {
+            if (name === 'ah') real3dPet.setLip({ aa: 1, oh: 0.35 });
+            else real3dPet.setEmotion(name);
+            setTimeout(()=>{ if (real3dPet) { real3dPet.setLip({}); real3dPet.setEmotion('relaxed'); } }, 1200);
+          }
+        }));
+        continue;
+      }
       bar.appendChild(mkBtn(label, ()=>{
-        if (!cardPet) return;
-        if (name === 'idle') cardPet.play('idle');
-        else cardPet.play(name, { once: true, then: ()=>cardPet.play('idle') });
+        const p = mode === 'real3d' ? real3dPet : cardPet;
+        if (!p) return;
+        if (name === 'idle') p.play('idle');
+        else p.play(name, { once: true, then: ()=>p.play('idle') });
       }));
     }
     bar.appendChild(mkBtn(talking ? '停止说话' : '说话测试', ()=>{
       talking = !talking;
       if (cardPet) cardPet.setLipAuto(talking ? 1 : 0);
+      if (real3dPet) real3dPet.setLipAuto(talking ? 1 : 0);
       if (realPet) realPet.setTalking(talking);
       renderBar();
     }, talking));
@@ -148,15 +195,16 @@ function renderBar(){
 
 window.addEventListener('resize', ()=>{
   if (realPet) realPet.resize();
+  if (real3dPet) real3dPet.resize();
   if (cardPet) cardPet.resize();
 });
 
 // 启动
 (async ()=>{
   try {
-    await ensureReal();
+    await ensureReal3d();
     renderBar();
-  } catch (e) { showErr('real: ' + (e && e.message || e)); }
+  } catch (e) { showErr('real3d: ' + (e && e.message || e)); }
   // 有空时预热卡通（切过去不等待）
   setTimeout(()=>{ ensureCartoon(); }, 700);
 })();

@@ -56,8 +56,8 @@ export function createPet(opt) {
   opt = opt || {};
   const canvas = opt.canvas;
   const basePath = opt.basePath || './';
-  const modelUrl = basePath + 'model/' + MODEL_FILE;
-  const animBase = basePath + 'model/';
+  const modelUrl = opt.modelUrl || (basePath + 'model/' + MODEL_FILE);
+  const animBase = opt.animBase || (basePath + 'model/');
 
   let renderer, scene, camera;
   let vrm = null, em = null, mixer = null, currentAction = null;
