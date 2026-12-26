@@ -53,9 +53,9 @@ jobs:
             --bake-texture --texture-resolution 1024 --mc-resolution 256 --chunk-size 16384
           ls -l "$GITHUB_WORKSPACE/out/0/"
 
-      - name: 整理产物
+      - name: 整理产物（OBJ+贴图 → GLB）
         run: |
-          cp out/0/mesh.glb out/triposr.glb
+          python avatar3d/obj2glb.py out/0/mesh.glb out/0/texture.png out/triposr.glb
           ls -l out/triposr.glb out/0/texture.png
 
       - name: 上传 artifact
