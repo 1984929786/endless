@@ -10,9 +10,9 @@
   #stage{position:absolute;left:0;right:0;top:46px;bottom:118px}
   canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block}
   #cv3d{display:none}
-  #cv3dr{display:none}
+  #cv2d{display:none}
   .seg{position:absolute;top:10px;left:50%;transform:translateX(-50%);display:flex;background:rgba(255,255,255,.08);border-radius:22px;padding:3px;z-index:5}
-  .seg button{border:0;background:transparent;color:#aab4c8;padding:8px 24px;border-radius:19px;font-size:15px}
+  .seg button{border:0;background:transparent;color:#aab4c8;padding:8px 14px;border-radius:19px;font-size:14px;white-space:nowrap}
   .seg button.on{background:#4f7cff;color:#fff}
   #bar{position:absolute;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;gap:6px;justify-content:center;padding:10px 8px 20px;z-index:5}
   #bar button{border:0;background:rgba(255,255,255,.10);color:#dfe6f3;padding:10px 14px;border-radius:12px;font-size:14px}
@@ -201,6 +201,7 @@ window.addEventListener('resize', ()=>{
 
 // 启动
 (async ()=>{
+  setMode('real3d');
   try {
     await ensureReal3d();
     renderBar();
