@@ -29,7 +29,7 @@ jobs:
           pip install torch==2.1.2 torchvision==0.16.2 --index-url https://download.pytorch.org/whl/cpu
           pip install "numpy==1.26.4" "omegaconf==2.3.0" "Pillow==10.1.0" "einops==0.7.0" \
             "transformers==4.35.0" "trimesh==4.0.5" imageio \
-            "xatlas==0.0.9" "moderngl==5.10.0" rembg
+            "xatlas==0.0.9" "moderngl==5.10.0" rembg onnxruntime
           pip install scikit-build-core pybind11
           # 强制 CPU 版：把 nvcc 指到不存在的路径，CMake 的 check_language(CUDA) 就会失败
           CUDACXX=/nonexistent/nvcc pip install --no-build-isolation git+https://github.com/tatsy/torchmcubes.git
