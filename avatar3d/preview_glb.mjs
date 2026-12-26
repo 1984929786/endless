@@ -42,8 +42,8 @@ loader.load(glb, (g) => {
   // 自动摆正：最高轴在 Z 就绕 X 转 -90°（Z-up → Y-up）
   if (size.z > size.y * 1.2) {
     const qx = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
-    const qy = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
-    g.scene.quaternion.copy(qy.multiply(qx));  // Z-up → Y-up，再把正面从 -X 转到 +Z
+    const qy = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -Math.PI / 2);
+    g.scene.quaternion.copy(qy.multiply(qx));  // Z-up → Y-up，正面朝 +Z
     root.updateMatrixWorld(true);
     bb = new THREE.Box3().setFromObject(root); size = bb.getSize(new THREE.Vector3());
   }
