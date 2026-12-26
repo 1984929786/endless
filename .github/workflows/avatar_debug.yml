@@ -52,8 +52,8 @@ jobs:
           jar tf "$APK" | grep -E '^assets/(debug\.html|real/|model/avA\.vrm|lib/three\.module\.min\.js|modules/pet3d\.js)' | sort
           for f in assets/debug.html assets/real/real_stand.webp assets/real/real_stand_blink.webp \
                    assets/real/real_stand_talk1.webp assets/real/real_stand_talk2.webp \
-                   assets/real/petreal.js assets/real/avatar-real.vrm assets/model/avA.vrm assets/modules/pet3d.js \
-                   assets/lib/three.module.min.js; do
+                   assets/real/petreal.js assets/real/glbview.js assets/real/gen.glb assets/real/avatar-real.vrm \
+                   assets/model/avA.vrm assets/modules/pet3d.js assets/lib/three.module.min.js; do
             jar tf "$APK" | grep -qx "$f" || { echo "FATAL: APK 缺 $f"; exit 1; }
           done
           echo "APK 内容校验通过"

@@ -11,6 +11,7 @@
   canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block}
   #cv3d{display:none}
   #cv2d{display:none}
+  #cvglb{display:none}
   .seg{position:absolute;top:10px;left:50%;transform:translateX(-50%);display:flex;background:rgba(255,255,255,.08);border-radius:22px;padding:3px;z-index:5}
   .seg button{border:0;background:transparent;color:#aab4c8;padding:8px 14px;border-radius:19px;font-size:14px;white-space:nowrap}
   .seg button.on{background:#4f7cff;color:#fff}
@@ -27,10 +28,12 @@
   <button id="mReal3d" class="on">真人3D</button>
   <button id="mReal">照片</button>
   <button id="mCartoon">卡通</button>
+  <button id="mGlb">生成3D</button>
 </div>
 <div id="stage">
   <canvas id="cv2d"></canvas>
   <canvas id="cv3dr"></canvas>
+  <canvas id="cvglb"></canvas>
   <canvas id="cv3d"></canvas>
 </div>
 <div id="bar"></div>
@@ -46,6 +49,7 @@
 </script>
 <script type="module">
 import { createRealPet } from './real/petreal.js';
+import { createGlbView } from './real/glbview.js';
 import { createPet } from './modules/pet3d.js';
 
 const errEl = document.getElementById('err');
@@ -56,16 +60,18 @@ window.addEventListener('unhandledrejection', e => showErr('PROMISE: ' + (e.reas
 const cv2d = document.getElementById('cv2d');
 const cv3d = document.getElementById('cv3d');
 const cv3dr = document.getElementById('cv3dr');
+const cvglb = document.getElementById('cvglb');
 const bar = document.getElementById('bar');
 const hud = document.getElementById('hud');
 const btnReal3d = document.getElementById('mReal3d');
 const btnReal = document.getElementById('mReal');
 const btnCartoon = document.getElementById('mCartoon');
+const btnGlb = document.getElementById('mGlb');
 
 let mode = 'real3d';
-let realPet = null, real3dPet = null, cardPet = null;
+let realPet = null, real3dPet = null, cardPet = null, glbPet = null;
 let talking = false;
-let cardLoading = false, real3dLoading = false;
+let cardLoading = false, real3dLoading = false, glbLoading = false;
 
 // ---------- 真人 ----------
 async function ensureReal(){
@@ -97,6 +103,23 @@ async function ensureReal3d(){
   return real3dPet;
 }
 
+// ---------- 生成 3D（Hunyuan3D 单图生成，无骨骼，仅供看模型） ----------
+async function ensureGlb(){
+  if (glbPet || glbLoading) return glbPet;
+  glbLoading = true;
+  hud.textContent = '生成3D加载中…';
+  try {
+    glbPet = createGlbView({ canvas: cvglb, url: './real/gen.glb' });
+    await glbPet.load();
+    glbPet.start();
+    hud.textContent = '';
+  } catch (e) {
+    showErr('生成3D load: ' + (e && e.message || e));
+  }
+  glbLoading = false;
+  return glbPet;
+}
+
 // ---------- 卡通 ----------
 async function ensureCartoon(){
   if (cardPet || cardLoading) return;
@@ -122,27 +145,38 @@ function setMode(m){
   btnReal3d.classList.toggle('on', m === 'real3d');
   btnReal.classList.toggle('on', m === 'real');
   btnCartoon.classList.toggle('on', m === 'cartoon');
+  btnGlb.classList.toggle('on', m === 'glb');
   cv3dr.style.display = m === 'real3d' ? 'block' : 'none';
   cv2d.style.display = m === 'real' ? 'block' : 'none';
   cv3d.style.display = m === 'cartoon' ? 'block' : 'none';
+  cvglb.style.display = m === 'glb' ? 'block' : 'none';
   if (m === 'real3d') {
     ensureReal3d().then(()=>real3dPet && real3dPet.resize());
     if (realPet) realPet.stop();
     if (cardPet) cardPet.stop();
+    if (glbPet) glbPet.stop();
   } else if (m === 'real') {
     ensureReal().then(()=>realPet && realPet.resize());
+    if (real3dPet) real3dPet.stop();
+    if (cardPet) cardPet.stop();
+    if (glbPet) glbPet.stop();
+  } else if (m === 'glb') {
+    ensureGlb().then(()=>glbPet && glbPet.resize());
+    if (realPet) realPet.stop();
     if (real3dPet) real3dPet.stop();
     if (cardPet) cardPet.stop();
   } else {
     ensureCartoon();
     if (realPet) realPet.stop();
     if (real3dPet) real3dPet.stop();
+    if (glbPet) glbPet.stop();
   }
   renderBar();
 }
 btnReal3d.onclick = ()=>setMode('real3d');
 btnReal.onclick = ()=>setMode('real');
 btnCartoon.onclick = ()=>setMode('cartoon');
+btnGlb.onclick = ()=>setMode('glb');
 
 // ---------- 底部按钮 ----------
 function mkBtn(label, fn, on){
@@ -154,6 +188,11 @@ function mkBtn(label, fn, on){
 }
 function renderBar(){
   bar.innerHTML = '';
+  if (mode === 'glb') {
+    bar.appendChild(mkBtn('正对', ()=>{ if (glbPet) glbPet.setYaw(0); }));
+    bar.appendChild(mkBtn('重置', ()=>{ if (glbPet) glbPet.resize(); }));
+    return;
+  }
   if (mode === 'real') {
     bar.appendChild(mkBtn('眨眼', ()=>{ ensureReal().then(p=>p.blink()); }));
     bar.appendChild(mkBtn(talking ? '停止说话' : '说话测试', ()=>{
@@ -197,6 +236,7 @@ window.addEventListener('resize', ()=>{
   if (realPet) realPet.resize();
   if (real3dPet) real3dPet.resize();
   if (cardPet) cardPet.resize();
+  if (glbPet) glbPet.resize();
 });
 
 // 启动
