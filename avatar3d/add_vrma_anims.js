@@ -59,7 +59,7 @@ const ARM_FIX = {
 };
 
 const MAP = {
-  'hips': 'Hips', 'spine': 'Spine', 'chest': 'Chest', 'neck': 'Neck', 'head': 'Head',
+  'hips': 'Hips', 'spine': 'Spine', 'chest': 'Chest', 'upperChest': 'UpperChest', 'neck': 'Neck', 'head': 'Head',
   'leftShoulder': 'Shoulder.L', 'leftUpperArm': 'UpperArm.L', 'leftLowerArm': 'LowerArm.L', 'leftHand': 'Hand.L',
   'rightShoulder': 'Shoulder.R', 'rightUpperArm': 'UpperArm.R', 'rightLowerArm': 'LowerArm.R', 'rightHand': 'Hand.R',
   'leftUpperLeg': 'UpperLeg.L', 'leftLowerLeg': 'LowerLeg.L', 'leftFoot': 'Foot.L',

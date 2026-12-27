@@ -10,7 +10,7 @@ const bin = b.slice(20 + jl); // 含 8 字节头 + bin
 const byName = {};
 j.nodes.forEach((n, i) => { if (n.name) byName[n.name] = i; });
 const HB = {
-  hips: 'Hips', spine: 'Spine', chest: 'Chest', neck: 'Neck', head: 'Head',
+  hips: 'Hips', spine: 'Spine', chest: 'Chest', upperChest: 'UpperChest', neck: 'Neck', head: 'Head',
   leftShoulder: 'Shoulder.L', leftUpperArm: 'UpperArm.L', leftLowerArm: 'LowerArm.L', leftHand: 'Hand.L',
   rightShoulder: 'Shoulder.R', rightUpperArm: 'UpperArm.R', rightLowerArm: 'LowerArm.R', rightHand: 'Hand.R',
   leftUpperLeg: 'UpperLeg.L', leftLowerLeg: 'LowerLeg.L', leftFoot: 'Foot.L', leftToes: 'Toe.L',

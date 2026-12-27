@@ -8,7 +8,7 @@ FULL, RIGD, OUT = argv[0], argv[1], argv[2]
 
 # 本次 UniRig 输出(28 骨) → 我们的命名（与 add_vrma_anims.js 的 MAP 对应）
 RENAME = {
-    'bone_0': 'Hips', 'bone_1': 'Spine', 'bone_2': 'Chest', 'bone_3': 'Neck', 'bone_4': 'Head',
+    'bone_0': 'Hips', 'bone_1': 'Spine', 'bone_2': 'Chest', 'bone_3': 'UpperChest', 'bone_4': 'Neck', 'bone_5': 'Head',
     'bone_6': 'Shoulder.L', 'bone_7': 'UpperArm.L', 'bone_8': 'LowerArm.L', 'bone_9': 'Hand.L',
     'bone_13': 'Shoulder.R', 'bone_14': 'UpperArm.R', 'bone_15': 'LowerArm.R', 'bone_16': 'Hand.R',
     'bone_20': 'UpperLeg.L', 'bone_21': 'LowerLeg.L', 'bone_22': 'Foot.L', 'bone_23': 'Toe.L',
