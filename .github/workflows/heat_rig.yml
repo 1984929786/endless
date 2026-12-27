@@ -1,0 +1,60 @@
+name: 自动权重(bone heat) 全模绑骨 + T-pose
+
+on:
+  workflow_dispatch:
+    inputs:
+      full_tag:
+        description: '全模 tag'
+        required: true
+        default: 'userprev-20261227-1301'
+      rig_tag:
+        description: 'A-pose UniRig 骨 tag'
+        required: true
+        default: 'urig-20261227-1508'
+
+permissions:
+  contents: write
+
+jobs:
+  heat:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+      - name: 装 Blender
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq blender python3-numpy
+      - name: 下载
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p in out
+          gh release download "${{ inputs.full_tag }}" -R "${{ github.repository }}" -p model.glb -D in/full
+          gh release download "${{ inputs.rig_tag }}" -R "${{ github.repository }}" -p rigged.glb -D in/rig --clobber || \
+          gh release download "${{ inputs.rig_tag }}" -R "${{ github.repository }}" -p model.glb -D in/rig --clobber
+          ls -l in/full in/rig
+      - name: 自动权重 + T-pose
+        run: |
+          set -euo pipefail
+          RIGFILE=$(ls in/rig/*.glb | head -1)
+          blender -b -P avatar3d/rig_heat.py -- in/full/model.glb "$RIGFILE" out/rigged.glb
+          blender -b -P avatar3d/to_tpose.py -- out/rigged.glb out/rigged_tp.glb
+          mv out/rigged_tp.glb out/rigged.glb
+          ls -l out
+      - name: 发布
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          FILES=(out/*)
+          if [ ${#FILES[@]} -eq 0 ]; then echo 'no files'; exit 1; fi
+          TAG="heat-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" "${FILES[@]}" --title "heat 绑骨 $TAG" --notes "full=${{ inputs.full_tag }} rig=${{ inputs.rig_tag }}" --repo "${{ github.repository }}"
+          echo "TAG=$TAG"
