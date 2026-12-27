@@ -143,7 +143,7 @@ if not auto_ok:
         for nm, a, b, r in bones:
             d = seg_dist(p, a, b)
             # 限制手臂/腿对远处衣物（裙子、头发）的拉扯
-            if nm.startswith(('Shoulder', 'UpperArm', 'LowerArm', 'Hand')) and d > 0.062 * H:
+            if nm.startswith(('Shoulder', 'UpperArm', 'LowerArm')) and d > 0.08 * H:
                 continue
             if nm.startswith(('UpperLeg', 'LowerLeg', 'Foot')) and d > 0.17 * H:
                 continue
