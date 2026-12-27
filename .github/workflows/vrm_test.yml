@@ -1,0 +1,70 @@
+name: VRM 重定向测试（主 APP 同款管线）
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '包含 rigged.glb 的 Release tag'
+        required: true
+        default: 'urig-20261227-1418'
+
+permissions:
+  contents: write
+
+jobs:
+  vrmtest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: 下载 rigged.glb
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p in out
+          gh release download "$TAG" -R "${{ github.repository }}" -p rigged.glb -D in
+          ls -l in
+
+      - name: 生成 VRM
+        run: |
+          set -euo pipefail
+          node avatar3d/make_vrm.js in/rigged.glb out/real.vrm
+          ls -l out
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 安装 playwright
+        run: |
+          set -euo pipefail
+          cd avatar3d
+          npm init -y > /dev/null 2>&1 || true
+          npm i playwright --no-fund --no-audit
+          npx playwright install --with-deps chromium
+
+      - name: 用 three-vrm 渲染 VRMA 动作
+        run: |
+          set -euo pipefail
+          node avatar3d/vrm_preview.mjs out/real.vrm out \
+            anim_bashful.vrma,anim_waving.vrma,anim_clapping.vrma,anim_weight_shift.vrma,anim_excited.vrma,anim_hand_raise.vrma
+          ls -l out
+
+      - name: 发布
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          FILES=(out/*)
+          if [ ${#FILES[@]} -eq 0 ]; then echo 'no files'; exit 1; fi
+          TAG="vrmtest-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" "${FILES[@]}" --title "VRM 测试 $TAG" --notes "from ${{ inputs.tag }}" --repo "${{ github.repository }}"
+          echo "TAG=$TAG"

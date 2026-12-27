@@ -1,0 +1,52 @@
+// 给已绑骨 GLB 加 VRMC_vrm 1.0 扩展 → 变成 VRM，让 three-vrm(-animation) 的原生重定向可用。
+// 用法: node make_vrm.js in_rigged.glb out.vrm
+const fs = require('fs');
+const [, , IN, OUT] = process.argv;
+const b = fs.readFileSync(IN);
+const jl = b.readUInt32LE(12);
+const j = JSON.parse(b.slice(20, 20 + jl).toString('utf8'));
+const bin = b.slice(20 + jl); // 含 8 字节头 + bin
+
+const byName = {};
+j.nodes.forEach((n, i) => { if (n.name) byName[n.name] = i; });
+const HB = {
+  hips: 'Hips', spine: 'Spine', chest: 'Chest', neck: 'Neck', head: 'Head',
+  leftShoulder: 'Shoulder.L', leftUpperArm: 'UpperArm.L', leftLowerArm: 'LowerArm.L', leftHand: 'Hand.L',
+  rightShoulder: 'Shoulder.R', rightUpperArm: 'UpperArm.R', rightLowerArm: 'LowerArm.R', rightHand: 'Hand.R',
+  leftUpperLeg: 'UpperLeg.L', leftLowerLeg: 'LowerLeg.L', leftFoot: 'Foot.L', leftToes: 'Toe.L',
+  rightUpperLeg: 'UpperLeg.R', rightLowerLeg: 'LowerLeg.R', rightFoot: 'Foot.R', rightToes: 'Toe.R',
+};
+const humanBones = {};
+for (const [k, nm] of Object.entries(HB)) {
+  if (byName[nm] === undefined) { console.error('MISSING bone', nm); process.exit(1); }
+  humanBones[k] = { node: byName[nm] };
+}
+j.extensionsUsed = Array.from(new Set([...(j.extensionsUsed || []), 'VRMC_vrm']));
+j.extensions = j.extensions || {};
+j.extensions.VRMC_vrm = {
+  specVersion: '1.0',
+  meta: {
+    name: 'xundao-real',
+    version: '1.0',
+    authors: ['xundao'],
+    licenseUrl: '',
+    avatarPermission: 'onlyAuthor',
+    allowExcessivelyViolentUsage: false,
+    allowExcessivelySexualUsage: false,
+    commercialUsage: 'personalNonProfit',
+    allowPoliticalOrReligiousUsage: false,
+    allowAntisocialOrHateUsage: false,
+    creditNotation: 'required',
+    allowRedistribution: false,
+    modification: 'prohibited',
+  },
+  humanoid: { humanBones },
+};
+let js = Buffer.from(JSON.stringify(j), 'utf8');
+if (js.length % 4) js = Buffer.concat([js, Buffer.alloc(4 - (js.length % 4), 0x20)]);
+const header = Buffer.alloc(20);
+header.write('glTF', 0, 'ascii'); header.writeUInt32LE(2, 4);
+header.writeUInt32LE(20 + js.length + bin.length, 8);
+header.writeUInt32LE(js.length, 12); header.write('JSON', 16, 'ascii');
+fs.writeFileSync(OUT, Buffer.concat([header, js, bin]));
+console.log('wrote', OUT, fs.statSync(OUT).size, 'bones', Object.keys(humanBones).length);
