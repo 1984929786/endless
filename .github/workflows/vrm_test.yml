@@ -7,6 +7,14 @@ on:
         description: '包含 rigged.glb 的 Release tag'
         required: true
         default: 'urig-20261227-1418'
+      model_path:
+        description: 'VRM 路径（默认 out/real.vrm）'
+        required: true
+        default: 'out/real.vrm'
+      anims:
+        description: '逗号分隔的 vrma 名'
+        required: true
+        default: 'anim_bashful.vrma,anim_waving.vrma,anim_clapping.vrma,anim_weight_shift.vrma,anim_excited.vrma,anim_hand_raise.vrma'
 
 permissions:
   contents: write
@@ -52,8 +60,7 @@ jobs:
       - name: 用 three-vrm 渲染 VRMA 动作
         run: |
           set -euo pipefail
-          node avatar3d/vrm_preview.mjs out/real.vrm out \
-            anim_bashful.vrma,anim_waving.vrma,anim_clapping.vrma,anim_weight_shift.vrma,anim_excited.vrma,anim_hand_raise.vrma
+          node avatar3d/vrm_preview.mjs ${{ inputs.model_path }} out ${{ inputs.anims }}
           ls -l out
 
       - name: 发布
