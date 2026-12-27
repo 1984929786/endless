@@ -53,7 +53,8 @@ if MASK2:
     for e in bm2.edges:
         if e.is_boundary:
             m = (e.verts[0].co + e.verts[1].co) * 0.5
-            if m.y > 0.05 and (m.z - zlo) / HH > 0.40:
+            zf = (m.z - zlo) / HH
+            if m.y > 0.05 and 0.40 < zf < 0.80 and abs(m.x) < 0.26 * HH:
                 pts.append(m)
     if pts:
         HOLE = (min(p.x for p in pts) - 0.08 * HH, max(p.x for p in pts) + 0.08 * HH,
