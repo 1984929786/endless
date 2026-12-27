@@ -8,35 +8,46 @@ const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 420, height: 900 }, acceptDownloads: true, userAgent: 'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36' });
 const page = await ctx.newPage();
 page.on('console', m => console.log('PAGE', m.text().slice(0, 200)));
-await page.goto(url, { waitUntil: 'networkidle', timeout: 60000 }).catch(e => console.log('goto err', e.message));
-await page.waitForTimeout(3000);
+await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(e => console.log('goto err', e.message));
+await page.waitForTimeout(6000);
 await page.screenshot({ path: 'out/page.png' }).catch(() => {});
-const dlPromise = page.waitForEvent('download', { timeout: 90000 }).catch(e => null);
-// try several selectors / texts
-const cands = [
-  '.download-entry',
-  '.download-bar-btn',
-  '.file-item-dl-btn',
-  'text=下载',
-  'text=下载文件',
-  'button:has-text("下载")',
-];
-for (const sel of cands) {
-  const loc = page.locator(sel).first();
-  if (await loc.count() > 0) {
-    console.log('click', sel);
-    await loc.click({ timeout: 5000 }).catch(e => console.log('click err', e.message));
-    await page.waitForTimeout(1500);
-    break;
+const info = await page.evaluate(() => {
+  const out = [];
+  for (const el of document.querySelectorAll('*')) {
+    const t = (el.innerText || '').trim();
+    if (t && t.length < 12 && /下载|保存|安装/.test(t)) {
+      const r = el.getBoundingClientRect();
+      const st = getComputedStyle(el);
+      if (r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none') {
+        out.push({ tag: el.tagName, cls: el.className && el.className.toString().slice(0, 60), t, x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) });
+      }
+    }
   }
+  return out;
+});
+console.log('CANDIDATES', JSON.stringify(info));
+let got = null;
+const tryClick = async (x, y) => {
+  const p = page.waitForEvent('download', { timeout: 25000 }).catch(() => null);
+  await page.mouse.click(x, y);
+  return await p;
+};
+for (const c of info) {
+  console.log('try', c.t, c.cls, c.x, c.y);
+  got = await tryClick(c.x, c.y);
+  if (got) break;
+  await page.waitForTimeout(800);
+  // maybe a dialog opened? take screenshot
+  await page.screenshot({ path: 'out/page_after.png' }).catch(() => {});
 }
-const dl = await dlPromise;
-if (dl) {
-  const p = await dl.path();
+if (got) {
+  const p = await got.path();
   fs.copyFileSync(p, out);
-  console.log('DOWNLOAD', dl.suggestedFilename(), out, fs.statSync(out).size);
+  console.log('DOWNLOAD', got.suggestedFilename(), out, fs.statSync(out).size);
 } else {
-  console.log('NO DOWNLOAD; html len', (await page.content()).length);
+  console.log('NO DOWNLOAD');
   await page.screenshot({ path: 'out/page2.png' }).catch(() => {});
+  const html = await page.content();
+  console.log('HTML_LEN', html.length);
 }
 await browser.close();
