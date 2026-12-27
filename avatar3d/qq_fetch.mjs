@@ -1,4 +1,4 @@
-// 用 playwright 打开 QQ 闪传页面并下载文件
+// 用 playwright 打开 QQ 闪传页面并下载文件：点「下载全部」→ 弹层里点「下载」
 import { chromium } from 'playwright';
 import fs from 'fs';
 
@@ -6,51 +6,46 @@ const url = process.argv[2];
 const out = process.argv[3] || 'out/model.fbx';
 const outDir = out.replace(/[^/]+$/, '') || '.';
 fs.mkdirSync(outDir, { recursive: true });
+
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 420, height: 900 }, acceptDownloads: true, userAgent: 'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36' });
 const page = await ctx.newPage();
 ctx.on('page', p => console.log('NEWPAGE', p.url()));
-page.on('console', m => console.log('PAGE', m.text().slice(0, 200)));
 await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(e => console.log('goto err', e.message));
 await page.waitForTimeout(6000);
 await page.screenshot({ path: outDir + 'page.png' }).catch(() => {});
-const info = await page.evaluate(() => {
-  const out = [];
-  for (const el of document.querySelectorAll('*')) {
-    const t = (el.innerText || '').trim();
-    if (t && t.length < 12 && /下载|保存|安装/.test(t)) {
-      const r = el.getBoundingClientRect();
-      const st = getComputedStyle(el);
-      if (r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none') {
-        out.push({ tag: el.tagName, cls: el.className && el.className.toString().slice(0, 60), t, x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) });
-      }
+
+async function clickText(text) {
+  const handle = await page.evaluateHandle((t) => {
+    const els = [...document.querySelectorAll('button,div,span,a')].filter(e => (e.innerText || '').trim() === t);
+    for (const e of els) {
+      const r = e.getBoundingClientRect(); const st = getComputedStyle(e);
+      if (r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none') return e;
     }
-  }
-  return out;
-});
-console.log('CANDIDATES', JSON.stringify(info));
-let got = null;
-const tryClick = async (x, y) => {
-  const p = page.waitForEvent('download', { timeout: 25000 }).catch(() => null);
-  await page.mouse.click(x, y);
-  return await p;
-};
-for (const c of info) {
-  console.log('try', c.t, c.cls, c.x, c.y);
-  got = await tryClick(c.x, c.y);
-  if (got) break;
-  await page.waitForTimeout(800);
-  // maybe a dialog opened? take screenshot
-  await page.screenshot({ path: outDir + 'page_after.png' }).catch(() => {});
+    return null;
+  }, text);
+  const el = handle.asElement();
+  if (!el) { console.log('no element for', text); return false; }
+  const box = await el.boundingBox();
+  if (!box) return false;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  console.log('clicked', text, Math.round(box.x + box.width / 2), Math.round(box.y + box.height / 2));
+  return true;
 }
-if (got) {
-  const p = await got.path();
+
+const dlPromise = page.waitForEvent('download', { timeout: 120000 }).catch(() => null);
+await clickText('下载全部');
+await page.waitForTimeout(2500);
+await page.screenshot({ path: outDir + 'page_after.png' }).catch(() => {});
+await clickText('下载');
+const dl = await dlPromise;
+if (dl) {
+  const p = await dl.path();
   fs.copyFileSync(p, out);
-  console.log('DOWNLOAD', got.suggestedFilename(), out, fs.statSync(out).size);
+  console.log('DOWNLOAD', dl.suggestedFilename(), out, fs.statSync(out).size);
 } else {
   console.log('NO DOWNLOAD');
   await page.screenshot({ path: outDir + 'page2.png' }).catch(() => {});
-  const html = await page.content();
-  console.log('HTML_LEN', html.length, 'URL', page.url());
+  console.log('URL', page.url());
 }
 await browser.close();
