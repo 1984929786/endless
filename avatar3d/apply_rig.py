@@ -1,0 +1,77 @@
+"""Blender: 把 UniRig 在减面模型上算出的骨架 + 权重，转移到全分辨率模型上。
+用法: blender -b -P apply_rig.py -- full.glb rigged_decim.glb out.glb
+"""
+import bpy, sys
+
+argv = sys.argv[sys.argv.index('--') + 1:]
+FULL, RIGD, OUT = argv[0], argv[1], argv[2]
+
+# 本次 UniRig 输出(28 骨) → 我们的命名（与 add_vrma_anims.js 的 MAP 对应）
+RENAME = {
+    'bone_0': 'Hips', 'bone_1': 'Spine', 'bone_2': 'Chest', 'bone_3': 'Neck', 'bone_4': 'Head',
+    'bone_6': 'Shoulder.L', 'bone_7': 'UpperArm.L', 'bone_8': 'LowerArm.L', 'bone_9': 'Hand.L',
+    'bone_13': 'Shoulder.R', 'bone_14': 'UpperArm.R', 'bone_15': 'LowerArm.R', 'bone_16': 'Hand.R',
+    'bone_20': 'UpperLeg.L', 'bone_21': 'LowerLeg.L', 'bone_22': 'Foot.L', 'bone_23': 'Toe.L',
+    'bone_24': 'UpperLeg.R', 'bone_25': 'LowerLeg.R', 'bone_26': 'Foot.R', 'bone_27': 'Toe.R',
+}
+
+# 1) 导入全分辨率模型
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.import_scene.gltf(filepath=FULL)
+bpy.context.view_layer.update()
+old_objs = set(bpy.context.scene.objects)
+full_meshes = [o for o in old_objs if o.type == 'MESH']
+print('full meshes', [(o.name, len(o.data.vertices)) for o in full_meshes])
+
+# 2) 导入 UniRig 绑好的减面模型
+bpy.ops.import_scene.gltf(filepath=RIGD)
+bpy.context.view_layer.update()
+new_objs = set(bpy.context.scene.objects) - old_objs
+arms = [o for o in new_objs if o.type == 'ARMATURE']
+deci = [o for o in new_objs if o.type == 'MESH']
+print('new', [(o.name, o.type) for o in new_objs])
+if len(arms) != 1 or len(deci) != 1:
+    raise SystemExit('expected 1 armature + 1 mesh from rigged file')
+arm, dm = arms[0], deci[0]
+
+# 3) 重命名骨头
+bpy.context.view_layer.objects.active = arm
+bpy.ops.object.mode_set(mode='EDIT')
+for eb in arm.data.edit_bones:
+    if eb.name in RENAME:
+        eb.name = RENAME[eb.name]
+bpy.ops.object.mode_set(mode='OBJECT')
+print('bones', [b.name for b in arm.data.bones])
+
+# 4) 每个全分辨率 mesh：建组 → Data Transfer 权重 → Armature
+for m in full_meshes:
+    for b in arm.data.bones:
+        if b.name not in m.vertex_groups:
+            m.vertex_groups.new(name=b.name)
+    bpy.ops.object.select_all(action='DESELECT')
+    m.select_set(True)
+    bpy.context.view_layer.objects.active = m
+    mod = m.modifiers.new('dt', 'DATA_TRANSFER')
+    mod.object = dm
+    mod.use_vert_data = True
+    mod.data_types_verts = {'VGROUP_WEIGHTS'}
+    mod.vert_mapping = 'POLYINTERP_NEAREST'
+    mod.layers_vgroup_select_src = 'ALL'
+    mod.layers_vgroup_select_dst = 'NAME'
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+    covered = sum(1 for v in m.data.vertices if len(v.groups) > 0)
+    print('transfer', m.name, covered, '/', len(m.data.vertices))
+    am = m.modifiers.new('Armature', 'ARMATURE')
+    am.object = arm
+    m.parent = arm
+
+# 5) 删掉减面 mesh，导出
+bpy.data.objects.remove(dm, do_unlink=True)
+bpy.ops.object.select_all(action='DESELECT')
+arm.select_set(True)
+for m in full_meshes:
+    m.select_set(True)
+bpy.context.view_layer.objects.active = arm
+bpy.ops.export_scene.gltf(filepath=OUT, export_format='GLB', use_selection=True,
+                          export_animations=False, export_skins=True, export_yup=True)
+print('exported', OUT)
