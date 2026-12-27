@@ -15,6 +15,7 @@ export function createGlbView(opt) {
   let yaw = 0.15, pitch = 0;
   let drag = false, lastX = 0, lastY = 0;
   let lastRender = 0;
+  let mixer = null, clipMap = {}, curAction = null;
   const MIN_FRAME = 1000 / 30;
 
   function setSize() {
@@ -74,9 +75,14 @@ export function createGlbView(opt) {
         const m = g.scene;
         root.add(m);
         m.traverse((o) => { if (o.material && o.material.color) o.material.color.setRGB(1.06, 0.985, 0.88); if (o.material && o.material.map) { o.material.map.anisotropy = 8; o.material.map.needsUpdate = true; } });
+        if (g.animations && g.animations.length) {
+          mixer = new THREE.AnimationMixer(m);
+          for (const c of g.animations) clipMap[c.name] = c;
+        }
         try {
           root.updateMatrixWorld(true);
-          let bb = new THREE.Box3().setFromObject(root);
+          const geomBB = (o) => { const box = new THREE.Box3(); o.traverse(x => { if (x.isMesh && x.geometry) { x.geometry.computeBoundingBox(); box.union(x.geometry.boundingBox.clone().applyMatrix4(x.matrixWorld)); } }); return box; };
+          let bb = geomBB(root);
           let size = bb.getSize(new THREE.Vector3());
           // 自动摆正：最高轴在 Z 就绕 X 转 -90°（Z-up → Y-up）
           if (size.z > size.y * 1.2) {
@@ -84,7 +90,7 @@ export function createGlbView(opt) {
             const qy = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -Math.PI / 2);
             m.quaternion.copy(qy.multiply(qx));  // Z-up → Y-up，正面朝 +Z
             root.updateMatrixWorld(true);
-            bb = new THREE.Box3().setFromObject(root);
+            bb = geomBB(root);
             size = bb.getSize(new THREE.Vector3());
           }
           modelH = size.y || 1.5;
@@ -109,6 +115,7 @@ export function createGlbView(opt) {
     if (!drag) yaw += dt * 0.35;                 // 自动慢转
     root.rotation.y = yaw;
     root.rotation.x = pitch;
+    if (mixer) mixer.update(dt);
     renderer.render(scene, camera);
   }
 
@@ -117,5 +124,18 @@ export function createGlbView(opt) {
   function resize() { if (renderer) setSize(); }
   function setYaw(deg) { yaw = deg * Math.PI / 180; }
 
-  return { load, start, stop, resize, setYaw };
+  function playClip(name) {
+    if (!mixer) return false;
+    const clip = clipMap[name];
+    if (!clip) return false;
+    if (curAction) curAction.stop();
+    curAction = mixer.clipAction(clip);
+    curAction.reset();
+    curAction.setLoop(THREE.LoopRepeat, Infinity);
+    curAction.play();
+    return true;
+  }
+  function listClips() { return Object.keys(clipMap); }
+
+  return { load, start, stop, resize, setYaw, playClip, listClips };
 }

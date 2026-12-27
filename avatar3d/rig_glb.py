@@ -192,11 +192,11 @@ bpy.ops.object.select_all(action='DESELECT')
 bpy.ops.export_scene.gltf(filepath=OUT_RIG, export_format='GLB', export_animations=False, export_rest_position_armature=False)
 print('exported', OUT_RIG)
 
-# 测试姿态：抬双臂 + 歪头
+# 测试姿态：歪头 + 轻微扭身（不抬臂，避开裙子权重难点）
 if OUT_POSE:
     bpy.context.view_layer.objects.active = arm
     bpy.ops.object.mode_set(mode='POSE')
-    apply_pose([('UpperArm.L', 'Y', -45), ('UpperArm.R', 'Y', 45), ('Head', 'Z', 15)])
+    apply_pose([('Head', 'Z', 15), ('Spine', 'Y', 3)])
     bpy.context.view_layer.update()
     bpy.ops.object.mode_set(mode='OBJECT')
     bpy.ops.export_scene.gltf(filepath=OUT_POSE, export_format='GLB', export_animations=False, export_rest_position_armature=False)
@@ -235,15 +235,13 @@ acts.append(make_action('idle', 90, [
     (45, [('Spine', 'X', -1.5), ('Chest', 'X', -1.0), ('Head', 'Z', 2.0), ('UpperArm.L', 'Y', -2.0), ('UpperArm.R', 'Y', 2.0)]),
     (90, []),
 ]))
-# wave: 右手挥手
-acts.append(make_action('wave', 60, [
+# sway: 左右摇摆（扭骰）
+acts.append(make_action('sway', 90, [
     (1, []),
-    (10, [('UpperArm.R', 'Y', 105), ('LowerArm.R', 'Y', 25)]),
-    (20, [('UpperArm.R', 'Y', 105), ('LowerArm.R', 'Y', -25)]),
-    (30, [('UpperArm.R', 'Y', 105), ('LowerArm.R', 'Y', 25)]),
-    (40, [('UpperArm.R', 'Y', 105), ('LowerArm.R', 'Y', -25)]),
-    (50, [('UpperArm.R', 'Y', 105), ('LowerArm.R', 'Y', 10)]),
-    (60, []),
+    (22, [('Hips', 'Z', 4), ('Spine', 'Z', 2), ('Chest', 'Z', 1)]),
+    (45, []),
+    (67, [('Hips', 'Z', -4), ('Spine', 'Z', -2), ('Chest', 'Z', -1)]),
+    (90, []),
 ]))
 # nod: 点头
 acts.append(make_action('nod', 45, [
@@ -255,8 +253,8 @@ acts.append(make_action('nod', 45, [
 # bow: 鞠躬
 acts.append(make_action('bow', 75, [
     (1, []),
-    (30, [('Hips', 'X', 20), ('Spine', 'X', 12), ('Chest', 'X', 8), ('Head', 'X', 8), ('UpperArm.L', 'X', 10), ('UpperArm.R', 'X', 10)]),
-    (50, [('Hips', 'X', 20), ('Spine', 'X', 12), ('Chest', 'X', 8), ('Head', 'X', 8), ('UpperArm.L', 'X', 10), ('UpperArm.R', 'X', 10)]),
+    (30, [('Hips', 'X', 14), ('Spine', 'X', 8), ('Chest', 'X', 6), ('Head', 'X', 6)]),
+    (50, [('Hips', 'X', 14), ('Spine', 'X', 8), ('Chest', 'X', 6), ('Head', 'X', 6)]),
     (75, []),
 ]))
 print('actions', [a.name for a in acts])

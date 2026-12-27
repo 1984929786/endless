@@ -52,6 +52,7 @@ async function ensureGlb(){
     glbPet = createGlbView({ canvas: cvglb, url: './real/gen.glb' });
     await glbPet.load();
     glbPet.start();
+    if (glbPet.playClip) glbPet.playClip('idle');
     hud.textContent = '';
   } catch (e) {
     showErr('生成3D load: ' + (e && e.message || e));
@@ -66,6 +67,10 @@ function mkBtn(label, fn){
   b.onclick = fn;
   return b;
 }
+bar.appendChild(mkBtn('待机', ()=>{ if (glbPet) glbPet.playClip('idle'); }));
+bar.appendChild(mkBtn('点头', ()=>{ if (glbPet) glbPet.playClip('nod'); }));
+bar.appendChild(mkBtn('鞠躬', ()=>{ if (glbPet) glbPet.playClip('bow'); }));
+bar.appendChild(mkBtn('摇摆', ()=>{ if (glbPet) glbPet.playClip('sway'); }));
 bar.appendChild(mkBtn('正对', ()=>{ if (glbPet) glbPet.setYaw(0); }));
 bar.appendChild(mkBtn('重置', ()=>{ if (glbPet) glbPet.resize(); }));
 
