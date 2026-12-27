@@ -143,7 +143,17 @@ if not auto_ok:
         ws = []
         for nm, a, b, r in bones:
             d = seg_dist(p, a, b)
+            # 限制手臂/腿对远处衣物（裙子、头发）的拉扯
+            if nm.startswith(('Shoulder', 'UpperArm', 'LowerArm', 'Hand')) and d > 0.062 * H:
+                continue
+            if nm.startswith(('UpperLeg', 'LowerLeg', 'Foot')) and d > 0.17 * H:
+                continue
             ws.append(((r / (d + 0.01 * H)) ** 4, nm))
+        if not ws:
+            # 兜底：给躯干骨
+            for nm, a, b, r in bones:
+                if nm in ('Hips', 'Spine', 'Chest'):
+                    ws.append((1.0 / ((seg_dist(p, a, b) + 0.05 * H) ** 2), nm))
         ws.sort(reverse=True)
         top = ws[:3]
         ssum = sum(w for w, _ in top)
