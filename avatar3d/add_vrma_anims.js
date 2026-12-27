@@ -42,6 +42,13 @@ const qmul = (a, b) => [
 const qinv = (q) => [-q[0], -q[1], -q[2], q[3]];
 const qnorm = (q) => { const l = Math.hypot(q[0], q[1], q[2], q[3]) || 1; return q.map(v => v / l); };
 const qid = [0, 0, 0, 1];
+// 模型 rest 是 A-pose 分腿（大腿外展 ~8°、小腿外展 ~15°）。VRMA 的站姿是双腿并拢，
+// 只算旋转增量会把分腿原样保留 → 看起来一直劈腿。给大小腿加一个常值内收（绕前向轴=z），
+// 脚保持原世界朝向（不内收），这样脚底仍然水平贴地。
+const LEG_IN = 11 * Math.PI / 180;
+const HIP_UP = 0.07; // 腿收直后竖直投影变长，髋部抬高同等量避免脚陷地
+const qz = a => [0, 0, Math.sin(a / 2), Math.cos(a / 2)];
+const LEG_FIX = { 'UpperLeg.L': qz(-LEG_IN), 'LowerLeg.L': qz(-LEG_IN), 'UpperLeg.R': qz(LEG_IN), 'LowerLeg.R': qz(LEG_IN) };
 
 const MAP = {
   'hips': 'Hips', 'spine': 'Spine', 'chest': 'Chest', 'neck': 'Neck', 'head': 'Head',
@@ -135,7 +142,9 @@ for (const f of fs.readdirSync(vrmaDir).filter(x => x.endsWith('.vrma')).sort())
       if (oi === undefined) continue;
       const vi = vName.indexOf(hb);
       if (vi < 0) continue;
-      newGlobal[oi] = qnorm(qmul(vGlobal(vi, k, gCache), restGlobal(oi)));
+      let gq = qnorm(qmul(vGlobal(vi, k, gCache), restGlobal(oi)));
+      if (LEG_FIX[ourBoneName]) gq = qnorm(qmul(LEG_FIX[ourBoneName], gq));
+      newGlobal[oi] = gq;
       if (!outByNode[oi]) outByNode[oi] = [];
     }
     for (const [oiStr, gq] of Object.entries(newGlobal)) {
@@ -156,6 +165,16 @@ for (const f of fs.readdirSync(vrmaDir).filter(x => x.endsWith('.vrma')).sort())
     channels.push({ sampler: samplers.length - 1, target: { node: oi, path: 'rotation' } });
   }
   if (channels.length) {
+    // 髋部固定抬高（腿收直的补偿）
+    const hipsOi = ourName['Hips'];
+    if (hipsOi !== undefined) {
+      const t = base.j.nodes[hipsOi].translation || [0, 0, 0];
+      const arr = [];
+      for (let k = 0; k < count; k++) arr.push(t[0], t[1] + HIP_UP, t[2]);
+      const outAcc = addAccessor(arr, 'VEC3', 3, false);
+      samplers.push({ input: timeAcc, output: outAcc, interpolation: 'LINEAR' });
+      channels.push({ sampler: samplers.length - 1, target: { node: hipsOi, path: 'translation' } });
+    }
     animations.push({ name: NAMES[stem], channels, samplers });
     console.log('added', NAMES[stem], 'channels', channels.length, 'keys', count);
   }
