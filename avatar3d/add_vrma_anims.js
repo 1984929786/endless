@@ -49,6 +49,14 @@ const LEG_IN = 11 * Math.PI / 180;
 const HIP_UP = 0.07; // 腿收直后竖直投影变长，髋部抬高同等量避免脚陷地
 const qz = a => [0, 0, Math.sin(a / 2), Math.cos(a / 2)];
 const LEG_FIX = { 'UpperLeg.L': qz(-LEG_IN), 'LowerLeg.L': qz(-LEG_IN), 'UpperLeg.R': qz(LEG_IN), 'LowerLeg.R': qz(LEG_IN) };
+// 同一道理：VRMA rest 是 T-pose（手臂水平）。我们的 mesh/骨骼 rest 是 A-pose（手臂下垂 ~30°）。
+// 不做修正时每个动作的手臂都少抬 ~30° → 往身体里钻（穿模）。按 rest 骨向到水平的角度补回。
+// 角度从 urig-20261227-1418 的骨位量出：clavicle 25.3°，upperarm 29.9°，lowerarm 6.9°，hand 26.6°。
+const deg = d => d * Math.PI / 180;
+const ARM_FIX = {
+  'Shoulder.L': qz(deg(25.3)), 'UpperArm.L': qz(deg(29.9)), 'LowerArm.L': qz(deg(6.9)), 'Hand.L': qz(deg(26.6)),
+  'Shoulder.R': qz(-deg(25.3)), 'UpperArm.R': qz(-deg(29.9)), 'LowerArm.R': qz(-deg(6.9)), 'Hand.R': qz(-deg(26.6)),
+};
 
 const MAP = {
   'hips': 'Hips', 'spine': 'Spine', 'chest': 'Chest', 'neck': 'Neck', 'head': 'Head',
@@ -144,6 +152,7 @@ for (const f of fs.readdirSync(vrmaDir).filter(x => x.endsWith('.vrma')).sort())
       if (vi < 0) continue;
       let gq = qnorm(qmul(vGlobal(vi, k, gCache), restGlobal(oi)));
       if (LEG_FIX[ourBoneName]) gq = qnorm(qmul(LEG_FIX[ourBoneName], gq));
+      if (ARM_FIX[ourBoneName]) gq = qnorm(qmul(ARM_FIX[ourBoneName], gq));
       newGlobal[oi] = gq;
       if (!outByNode[oi]) outByNode[oi] = [];
     }
