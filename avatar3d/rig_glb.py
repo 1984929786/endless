@@ -14,6 +14,12 @@ bpy.context.view_layer.update()
 meshes = [o for o in bpy.context.scene.objects if o.type == 'MESH']
 print('meshes', [(o.name, len(o.data.vertices), len(o.data.polygons)) for o in meshes])
 mesh = max(meshes, key=lambda o: len(o.data.vertices))
+# 先应用变换，避免 local 坐标与 armature 世界坐标不一致
+bpy.ops.object.select_all(action='DESELECT')
+mesh.select_set(True)
+bpy.context.view_layer.objects.active = mesh
+bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+bpy.context.view_layer.update()
 mw = mesh.matrix_world
 wc = [mw @ v.co for v in mesh.data.vertices]
 xs = [p.x for p in wc]; ys = [p.y for p in wc]; zs = [p.z for p in wc]
@@ -131,7 +137,7 @@ print('modifier added')
 
 # sanity: export rest
 bpy.ops.object.select_all(action='DESELECT')
-bpy.ops.export_scene.gltf(filepath=OUT_RIG, export_format='GLB', export_animations=False)
+bpy.ops.export_scene.gltf(filepath=OUT_RIG, export_format='GLB', export_animations=False, export_rest_position_armature=False)
 print('exported', OUT_RIG)
 
 # optional test pose
@@ -148,5 +154,5 @@ if OUT_POSE:
     rot('UpperArm.R', 0, 0, -40)
     rot('Head', 10, 0, 15)
     bpy.ops.object.mode_set(mode='OBJECT')
-    bpy.ops.export_scene.gltf(filepath=OUT_POSE, export_format='GLB', export_animations=False)
+    bpy.ops.export_scene.gltf(filepath=OUT_POSE, export_format='GLB', export_animations=False, export_rest_position_armature=False)
     print('exported', OUT_POSE)
