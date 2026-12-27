@@ -1,0 +1,44 @@
+name: 视图人像掩码
+
+# 对 avatar3d/views 的四张视图跑 rembg（u2net_human_seg），输出 masks.zip
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  masks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: 安装依赖
+        run: |
+          set -euo pipefail
+          pip install --upgrade pip > /dev/null
+          pip install pillow "rembg[cli]" onnxruntime
+
+      - name: 生成掩码
+        run: |
+          set -euo pipefail
+          python avatar3d/make_masks.py
+          ls -l out
+
+      - name: 发布到 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd out && zip -q masks.zip mask_*.png && cd ..
+          TAG="masks-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" out/masks.zip --title "视图掩码 $TAG" --notes "rembg masks" --repo "${{ github.repository }}"
+          echo "TAG=$TAG"
