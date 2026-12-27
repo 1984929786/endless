@@ -41,7 +41,7 @@ jobs:
       - name: 合并头发
         run: |
           set -euo pipefail
-          blender -b -P avatar3d/merge_hair.py -- avatar3d/model1_4k.glb avatar3d/hair_mask.json in/model2.glb out/model.glb
+          blender -b -P avatar3d/merge_hair.py -- avatar3d/model1_4k.glb avatar3d/hair_mask.json in/model2.glb out/model.glb avatar3d/hair_mask2.json
           ls -l out
 
       - name: 发布

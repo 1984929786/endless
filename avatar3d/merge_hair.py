@@ -6,6 +6,7 @@ from mathutils import Vector
 
 argv = sys.argv[sys.argv.index('--') + 1:]
 M1, MASK, M2, OUT = argv[0], argv[1], argv[2], argv[3]
+MASK2 = argv[4] if len(argv) > 4 else None
 
 mask_data = json.load(open(MASK))
 mask = mask_data['mask']
@@ -18,6 +19,21 @@ bpy.context.view_layer.update()
 objs2 = [o for o in bpy.context.scene.objects if o.type == 'MESH']
 m2 = max(objs2, key=lambda o: len(o.data.vertices))
 print('m2 verts', len(m2.data.vertices))
+
+# 若给了 mask2：先删掉模型2自己的头发面（只保留模型1的发型）
+if MASK2:
+    mask2 = json.load(open(MASK2))['mask']
+    import bmesh as _bm2
+    me2 = m2.data
+    bm2 = _bm2.new(); bm2.from_mesh(me2)
+    bm2.verts.ensure_lookup_table()
+    keep2 = set(i for i, v in enumerate(mask2) if v)
+    delf2 = [f for f in bm2.faces if sum(1 for v in f.verts if v.index in keep2) >= 3]
+    print('m2 faces total', len(bm2.faces), 'hair faces del', len(delf2))
+    _bm2.ops.delete(bm2, geom=delf2, context='FACES')
+    bm2.to_mesh(me2); bm2.free()
+    me2.update()
+    print('m2 verts after hair delete', len(me2.vertices), 'faces', len(me2.polygons))
 
 # 导入 model1
 before = set(bpy.context.scene.objects)
