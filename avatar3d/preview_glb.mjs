@@ -37,6 +37,7 @@ const loader = new GLTFLoader();
 const glb = new URLSearchParams(location.search).get('glb');
 loader.load(glb, (g) => {
   root.add(g.scene);
+  g.scene.traverse((o) => { if (o.material && o.material.map) { o.material.map.minFilter = THREE.LinearFilter; o.material.map.generateMipmaps = false; o.material.map.needsUpdate = true; } });
   let bb = new THREE.Box3().setFromObject(root);
   let size = bb.getSize(new THREE.Vector3());
   // 自动摆正：最高轴在 Z 就绕 X 转 -90°（Z-up → Y-up）
