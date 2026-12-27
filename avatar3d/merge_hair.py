@@ -28,7 +28,11 @@ if MASK2:
     bm2 = _bm2.new(); bm2.from_mesh(me2)
     bm2.verts.ensure_lookup_table()
     keep2 = set(i for i, v in enumerate(mask2) if v)
-    delf2 = [f for f in bm2.faces if sum(1 for v in f.verts if v.index in keep2) >= 3]
+    # 只删头部以下的旧头发（z< 0.78 高度处），保留头顶那层作头皮，避免前额露洞
+    zs2 = [v.co.z for v in me2.vertices]
+    zlo2, zhi2 = min(zs2), max(zs2)
+    H2 = zhi2 - zlo2
+    delf2 = [f for f in bm2.faces if sum(1 for v in f.verts if v.index in keep2) >= 3 and ((f.calc_center_median().z - zlo2) / H2) < 0.78]
     print('m2 faces total', len(bm2.faces), 'hair faces del', len(delf2))
     _bm2.ops.delete(bm2, geom=delf2, context='FACES')
     bm2.to_mesh(me2); bm2.free()
