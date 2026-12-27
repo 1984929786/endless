@@ -47,6 +47,18 @@ if MASK2:
              and (((f.calc_center_median().z - zlo) / HH) < 0.80 or f.calc_center_median().y > ythr)]
     print('ythr', ythr, 'm2 faces', len(bm2.faces), 'hair del', len(delf2))
     bmesh.ops.delete(bm2, geom=delf2, context='FACES')
+    # 删除后找背面洞的 bbox（boundary edges，上部+背面），供模型1衣服补洞
+    HOLE = None
+    pts = []
+    for e in bm2.edges:
+        if e.is_boundary:
+            m = (e.verts[0].co + e.verts[1].co) * 0.5
+            if m.y > 0.05 and (m.z - zlo) / HH > 0.40:
+                pts.append(m)
+    if pts:
+        HOLE = (min(p.x for p in pts) - 0.08 * HH, max(p.x for p in pts) + 0.08 * HH,
+                min(p.z for p in pts) - 0.08 * HH, max(p.z for p in pts) + 0.08 * HH)
+        print('holes boundary pts', len(pts), 'hole bbox', HOLE)
     bm2.to_mesh(me2); bm2.free()
     me2.update()
     print('m2 after del verts', len(me2.vertices), 'faces', len(me2.polygons))
@@ -63,8 +75,20 @@ me1 = m1.data
 bm1 = bmesh.new(); bm1.from_mesh(me1)
 bm1.verts.ensure_lookup_table()
 keep1 = set(i for i, v in enumerate(mask1) if v)
-delf1 = [f for f in bm1.faces if sum(1 for v in f.verts if v.index in keep1) < 3]
-print('m1 faces', len(bm1.faces), 'non-hair del', len(delf1))
+if globals().get('HOLE'):
+    hx0, hx1, hz0, hz1 = HOLE
+    def _keep(f):
+        vh = sum(1 for v in f.verts if v.index in keep1)
+        if vh >= 3:
+            return True
+        if vh == 0:
+            c = f.calc_center_median()
+            return c.y > 0.02 and hx0 <= c.x <= hx1 and hz0 <= c.z <= hz1
+        return False
+    delf1 = [f for f in bm1.faces if not _keep(f)]
+else:
+    delf1 = [f for f in bm1.faces if sum(1 for v in f.verts if v.index in keep1) < 3]
+print('m1 faces', len(bm1.faces), 'del', len(delf1))
 bmesh.ops.delete(bm1, geom=delf1, context='FACES')
 bm1.to_mesh(me1); bm1.free()
 me1.update()
