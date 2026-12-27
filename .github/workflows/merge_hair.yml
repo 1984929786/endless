@@ -38,10 +38,25 @@ jobs:
           mv in/model.glb in/model2.glb
           ls -l in
 
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 模型2头发染色（匹配模型1棕色）
+        run: |
+          set -euo pipefail
+          cd avatar3d
+          npm init -y > /dev/null 2>&1 || true
+          npm i sharp --no-fund --no-audit
+          node tint_hair.js ../in/model2.glb ../in/model2b.glb
+          cd ..
+          ls -l in
+
       - name: 合并头发
         run: |
           set -euo pipefail
-          blender -b -P avatar3d/merge_hair.py -- avatar3d/model1_4k.glb avatar3d/hair_mask.json in/model2.glb out/model.glb avatar3d/hair_mask2.json
+          blender -b -P avatar3d/merge_hair.py -- avatar3d/model1_4k.glb avatar3d/hair_mask.json in/model2b.glb out/model.glb avatar3d/hair_mask2.json
           ls -l out
 
       - name: 发布
