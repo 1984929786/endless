@@ -13,9 +13,8 @@ export function createVrmView(opt) {
   const actions = opt.actions || {};
   let renderer, scene, camera, root, clock, vrm = null, mixer = null;
   let modelH = 1.5, running = false, raf = null, yaw = 0.15, pitch = 0;
-  let drag = false, lastX = 0, lastY = 0, lastRender = 0, curAction = null;
+  let drag = false, lastX = 0, lastY = 0, curAction = null;
   const animCache = {}, clipCache = {};
-  const MIN_FRAME = 1000 / 30;
   const loader = new GLTFLoader(); loader.register(p => new VRMLoaderPlugin(p));
   const animLoader = new GLTFLoader(); animLoader.register(p => new VRMAnimationLoaderPlugin(p));
 
@@ -30,7 +29,7 @@ export function createVrmView(opt) {
   }
   function setup() {
     renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.98;
     scene = new THREE.Scene();
@@ -90,9 +89,7 @@ export function createVrmView(opt) {
   function tick() {
     if (!running) return;
     raf = requestAnimationFrame(tick);
-    const now = performance.now();
-    if (now - lastRender < MIN_FRAME) return;
-    const dt = Math.min(clock.getDelta(), 0.05); lastRender = now;
+    const dt = Math.min(clock.getDelta(), 0.05);
     root.rotation.y = yaw; root.rotation.x = pitch;
     if (mixer) mixer.update(dt);
     if (vrm) vrm.update(dt);

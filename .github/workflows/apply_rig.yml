@@ -1,4 +1,4 @@
-name: 应用 UniRig 骨架到全模
+name: 应用 UniRig 骨架到全模 + 烘 T-pose
 
 on:
   workflow_dispatch:
@@ -45,6 +45,8 @@ jobs:
         run: |
           set -euo pipefail
           blender -b -P avatar3d/apply_rig.py -- in/full/model.glb in/rig/model.glb out/rigged.glb
+          blender -b -P avatar3d/to_tpose.py -- out/rigged.glb out/rigged_tp.glb
+          mv out/rigged_tp.glb out/rigged.glb
           ls -l out
 
       - name: 发布
