@@ -71,9 +71,11 @@ for m in full_meshes:
         bpy.ops.object.select_all(action='DESELECT')
         m.select_set(True)
         bpy.context.view_layer.objects.active = m
+        bpy.ops.object.mode_set(mode='WEIGHT_PAINT')
         bpy.ops.object.vertex_group_smooth(group_select_mode='ALL', factor=0.5, repeat=2)
         bpy.ops.object.vertex_group_limit_total(group_select_mode='ALL', limit=4)
         bpy.ops.object.vertex_group_normalize_all(group_select_mode='ALL', lock_active=False)
+        bpy.ops.object.mode_set(mode='OBJECT')
         print('weights smoothed/limited')
     except Exception as e:
         print('smooth failed', repr(e))
