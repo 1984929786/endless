@@ -4,13 +4,16 @@ import fs from 'fs';
 
 const url = process.argv[2];
 const out = process.argv[3] || 'out/model.fbx';
+const outDir = out.replace(/[^/]+$/, '') || '.';
+fs.mkdirSync(outDir, { recursive: true });
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 420, height: 900 }, acceptDownloads: true, userAgent: 'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36' });
 const page = await ctx.newPage();
+ctx.on('page', p => console.log('NEWPAGE', p.url()));
 page.on('console', m => console.log('PAGE', m.text().slice(0, 200)));
 await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(e => console.log('goto err', e.message));
 await page.waitForTimeout(6000);
-await page.screenshot({ path: 'out/page.png' }).catch(() => {});
+await page.screenshot({ path: outDir + 'page.png' }).catch(() => {});
 const info = await page.evaluate(() => {
   const out = [];
   for (const el of document.querySelectorAll('*')) {
@@ -38,7 +41,7 @@ for (const c of info) {
   if (got) break;
   await page.waitForTimeout(800);
   // maybe a dialog opened? take screenshot
-  await page.screenshot({ path: 'out/page_after.png' }).catch(() => {});
+  await page.screenshot({ path: outDir + 'page_after.png' }).catch(() => {});
 }
 if (got) {
   const p = await got.path();
@@ -46,8 +49,8 @@ if (got) {
   console.log('DOWNLOAD', got.suggestedFilename(), out, fs.statSync(out).size);
 } else {
   console.log('NO DOWNLOAD');
-  await page.screenshot({ path: 'out/page2.png' }).catch(() => {});
+  await page.screenshot({ path: outDir + 'page2.png' }).catch(() => {});
   const html = await page.content();
-  console.log('HTML_LEN', html.length);
+  console.log('HTML_LEN', html.length, 'URL', page.url());
 }
 await browser.close();
