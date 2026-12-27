@@ -30,7 +30,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --upgrade pip > /dev/null
-          pip install numpy trimesh xatlas==0.0.9 pillow
+          pip install numpy trimesh xatlas==0.0.9 pillow fast-simplification
 
       - name: 展 UV
         env:
@@ -38,7 +38,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out
-          python avatar3d/unwrap_uv.py "$GLB" out/uv.obj
+          python avatar3d/unwrap_uv.py "$GLB" out/uv.obj 30000
           ls -l out/uv.obj
 
       - name: 发布到 Release

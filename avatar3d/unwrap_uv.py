@@ -1,5 +1,6 @@
-"""给无 UV 的网格（Hunyuan3D-2.1 shape）做 xatlas UV 展开，输出 OBJ（v/vt/vn/f）。
-用法: python unwrap_uv.py in.glb out.obj
+"""给无 UV 的网格（Hunyuan3D-2.1 shape）做 UV 展开，输出 OBJ（v/vt/vn/f）。
+先用 quadric 简化压面数（减少碎图块），再 xatlas 展 UV。
+用法: python unwrap_uv.py in.glb out.obj [target_faces]
 """
 import sys
 import numpy as np
@@ -7,10 +8,20 @@ import trimesh
 import xatlas
 
 inp, outp = sys.argv[1], sys.argv[2]
+target = int(sys.argv[3]) if len(sys.argv) > 3 else 30000
 m = trimesh.load(inp, force='mesh', process=False)
 v = np.asarray(m.vertices, dtype=np.float32)
 f = np.asarray(m.faces, dtype=np.uint32)
 print('in verts', len(v), 'faces', len(f))
+if len(f) > target:
+    try:
+        import fast_simplification
+        v2, f2 = fast_simplification.simplify(v, f, target_reduction=1.0 - target / len(f))
+        v = np.asarray(v2, dtype=np.float32)
+        f = np.asarray(f2, dtype=np.uint32)
+        print('simplified ->', len(v), len(f))
+    except Exception as e:
+        print('simplify skipped:', repr(e))
 
 vmapping = indices = uvs = None
 try:
@@ -32,7 +43,7 @@ except Exception as e:
 
 nv = v[vmapping].astype(np.float64)
 nf = indices.astype(np.int64)
-print('out verts', len(nv), 'faces', len(nf), 'uv', uvs.shape)
+print('out verts', len(nv), 'faces', len(nf), 'uv', uvs.shape, 'uvrange', float(uvs.min()), float(uvs.max()))
 mesh = trimesh.Trimesh(vertices=nv, faces=nf, process=False)
 vn = mesh.vertex_normals
 with open(outp, 'w') as fp:
