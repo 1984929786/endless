@@ -231,24 +231,24 @@ acts = []
 # idle: 轻微呼吸/摆头
 acts.append(make_action('idle', 90, [
     (1, []),
-    (45, [('Spine', 'X', -1.5), ('Chest', 'X', -1.0), ('Head', 'Z', 2.0), ('UpperArm.L', 'Y', -2.0), ('UpperArm.R', 'Y', 2.0)]),
+    (45, [('Spine', 'X', -1.2), ('Chest', 'X', -0.8), ('Head', 'Z', 1.5)]),
     (90, []),
 ]))
-# sway: 左右摇摆（扭骰）
+# sway: 上半身左右摇摆（不转 Hips，避免腿跟着转）
 acts.append(make_action('sway', 90, [
     (1, []),
-    (22, [('Hips', 'Z', 4), ('Spine', 'Z', 2), ('Chest', 'Z', 1)]),
+    (22, [('Spine', 'Z', 4), ('Chest', 'Z', 1.5), ('Head', 'Z', 1.5)]),
     (45, []),
-    (67, [('Hips', 'Z', -4), ('Spine', 'Z', -2), ('Chest', 'Z', -1)]),
+    (67, [('Spine', 'Z', -4), ('Chest', 'Z', -1.5), ('Head', 'Z', -1.5)]),
     (90, []),
 ]))
-# wave: 右手挥手（A-pose，小臂上台）
+# wave: 右手挥手（大臂抬起 + 小臂摆动）
 acts.append(make_action('wave', 60, [
     (1, []),
-    (12, [('LowerArm.R', 'Y', 35)]),
-    (24, [('LowerArm.R', 'Y', 55)]),
-    (36, [('LowerArm.R', 'Y', 30)]),
-    (48, [('LowerArm.R', 'Y', 50)]),
+    (10, [('UpperArm.R', 'Y', 25), ('LowerArm.R', 'Y', 15)]),
+    (22, [('UpperArm.R', 'Y', 25), ('LowerArm.R', 'Y', 45)]),
+    (34, [('UpperArm.R', 'Y', 25), ('LowerArm.R', 'Y', 15)]),
+    (46, [('UpperArm.R', 'Y', 25), ('LowerArm.R', 'Y', 45)]),
     (60, []),
 ]))
 # nod: 点头
@@ -258,11 +258,11 @@ acts.append(make_action('nod', 45, [
     (30, [('Head', 'X', -4), ('Neck', 'X', 0)]),
     (45, []),
 ]))
-# bow: 鞠躬
+# bow: 鞠躬（只弯上体，不转 Hips）
 acts.append(make_action('bow', 75, [
     (1, []),
-    (30, [('Hips', 'X', 14), ('Spine', 'X', 8), ('Chest', 'X', 6), ('Head', 'X', 6)]),
-    (50, [('Hips', 'X', 14), ('Spine', 'X', 8), ('Chest', 'X', 6), ('Head', 'X', 6)]),
+    (30, [('Spine', 'X', 10), ('Chest', 'X', 8), ('Neck', 'X', 4), ('Head', 'X', 4)]),
+    (50, [('Spine', 'X', 10), ('Chest', 'X', 8), ('Neck', 'X', 4), ('Head', 'X', 4)]),
     (75, []),
 ]))
 print('actions', [a.name for a in acts])

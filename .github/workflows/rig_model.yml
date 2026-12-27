@@ -41,6 +41,7 @@ jobs:
         run: |
           set -euo pipefail
           blender -b -P avatar3d/rig_glb.py -- in/model.glb out/rigged.glb out/posed.glb
+          node avatar3d/strip_normal.mjs out/rigged_anim.glb
           ls -l out
 
       - name: 发布
