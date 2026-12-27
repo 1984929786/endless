@@ -1,0 +1,76 @@
+name: FBX 预览
+
+# 从 Release 下载 model.fbx，用 assimp 转 GLB，再渲染三视图
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '包含 model.fbx 的 Release tag'
+        required: true
+        default: 'qqdl-20261227-0504'
+
+permissions:
+  contents: write
+
+jobs:
+  prev:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: 装 assimp
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq assimp-utils
+
+      - name: 下载 FBX
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p in out
+          gh release download "$TAG" -R "${{ github.repository }}" -p model.fbx -D in
+          ls -l in
+          assimp info in/model.fbx | head -80 || true
+
+      - name: 转 GLB
+        run: |
+          set -euo pipefail
+          assimp export in/model.fbx out/model.glb
+          ls -l out/model.glb
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 安装 playwright
+        run: |
+          set -euo pipefail
+          cd avatar3d
+          npm init -y > /dev/null 2>&1 || true
+          npm i playwright --no-fund --no-audit
+          npx playwright install --with-deps chromium
+
+      - name: 渲染
+        run: |
+          set -euo pipefail
+          node avatar3d/preview_glb.mjs out/model.glb out
+          ls -l out
+
+      - name: 发布
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          FILES=(out/*)
+          TAG="fbxprev-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" "${FILES[@]}" --title "FBX 预览 $TAG" --notes "from ${{ inputs.tag }}" --repo "${{ github.repository }}"
+          echo "TAG=$TAG"
