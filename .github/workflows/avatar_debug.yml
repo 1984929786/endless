@@ -54,7 +54,7 @@ jobs:
         run: |
           set -euo pipefail
           gh release download "$TAG" -R "${{ github.repository }}" -p "$ASSET" -D avatar-debug/app/src/main/assets/real/ --clobber
-          mv "avatar-debug/app/src/main/assets/real/$ASSET" avatar-debug/app/src/main/assets/real/real.vrm
+          if [ "$ASSET" != "real.vrm" ]; then mv "avatar-debug/app/src/main/assets/real/$ASSET" avatar-debug/app/src/main/assets/real/real.vrm; fi
           ls -l avatar-debug/app/src/main/assets/real/real.vrm
 
       - name: 构建形象调试 APK
