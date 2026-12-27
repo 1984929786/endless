@@ -29,7 +29,7 @@ export function createVrmView(opt) {
   }
   function setup() {
     renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.98;
     scene = new THREE.Scene();
@@ -80,9 +80,11 @@ export function createVrmView(opt) {
     try {
       if (!clipCache[name]) { const a = await loadAnim(name); clipCache[name] = createVRMAnimationClip(a, vrm); }
       const clip = clipCache[name];
-      if (curAction) curAction.stop();
-      curAction = mixer.clipAction(clip); curAction.reset();
-      curAction.setLoop(THREE.LoopRepeat, Infinity); curAction.play();
+      const act = mixer.clipAction(clip); act.reset();
+      act.setLoop(THREE.LoopRepeat, Infinity);
+      if (curAction && curAction !== act) curAction.fadeOut(0.25);
+      act.setEffectiveWeight(1).fadeIn(0.25).play();
+      curAction = act;
       return true;
     } catch (e) { console.error(e); return false; }
   }
