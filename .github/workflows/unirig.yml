@@ -1,0 +1,59 @@
+name: UniRig 自动绑骨
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '包含 model.glb（减面版）的 Release tag'
+        required: true
+        default: 'decim-20261227-1407'
+      space:
+        description: 'HF Space id'
+        required: true
+        default: 'yosun-unirig-api'
+
+permissions:
+  contents: write
+
+jobs:
+  unirig:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: 装 Python 依赖
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet gradio_client
+
+      - name: 下载减面 GLB
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p in out
+          gh release download "$TAG" -R "${{ github.repository }}" -p model.glb -D in
+          ls -l in
+
+      - name: 调 UniRig
+        run: |
+          set -euo pipefail
+          python3 avatar3d/unirig_call.py "${{ inputs.space }}" in/model.glb out/model.glb
+          ls -l out
+
+      - name: 发布
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          FILES=(out/*)
+          if [ ${#FILES[@]} -eq 0 ]; then echo 'no files'; exit 1; fi
+          TAG="unirig-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" "${FILES[@]}" --title "UniRig 绑骨 $TAG" --notes "from ${{ inputs.tag }} space=${{ inputs.space }}" --repo "${{ github.repository }}"
+          echo "TAG=$TAG"
