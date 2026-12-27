@@ -1,0 +1,67 @@
+name: 用户 FBX 转 GLB 预览（修 mime）
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '包含 model.glb 的 Release tag'
+        required: true
+        default: 'fbxprev-20261227-0507'
+
+permissions:
+  contents: write
+
+jobs:
+  prev:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: 下载 GLB
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p in out
+          gh release download "$TAG" -R "${{ github.repository }}" -p model.glb -D in
+          ls -l in
+
+      - name: 修 mimeType
+        run: |
+          set -euo pipefail
+          node avatar3d/fix_glb_mime.mjs in/model.glb out/model.glb
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 安装 playwright
+        run: |
+          set -euo pipefail
+          cd avatar3d
+          npm init -y > /dev/null 2>&1 || true
+          npm i playwright --no-fund --no-audit
+          npx playwright install --with-deps chromium
+
+      - name: 渲染
+        run: |
+          set -euo pipefail
+          node avatar3d/preview_glb.mjs out/model.glb out
+          ls -l out
+
+      - name: 发布
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          FILES=(out/*)
+          TAG="userprev-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" "${FILES[@]}" --title "用户模型预览 $TAG" --notes "from ${{ inputs.tag }}" --repo "${{ github.repository }}"
+          echo "TAG=$TAG"
