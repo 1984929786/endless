@@ -38,19 +38,19 @@ z_chest = Z(0.70)
 z_neck = Z(0.78)
 z_neck_top = Z(0.83)
 z_head = Z(0.99)
-z_shoulder = Z(0.74)
-z_elbow = Z(0.62)
-z_wrist = Z(0.585)
-z_handend = Z(0.565)
+z_shoulder = Z(0.72)
+z_elbow = Z(0.70)
+z_wrist = Z(0.665)
+z_handend = Z(0.645)
 z_knee = Z(0.28)
 z_ankle = Z(0.05)
 z_toe = Z(0.02)
 
 # A-pose: 手臂水平伸出，直接按比例取关节 x
-x_sh = cx + 0.17 * H
-x_elbow = cx + 0.29 * H
-x_wrist = cx + 0.385 * H
-x_hand = cx + 0.43 * H
+x_sh = cx + 0.16 * H
+x_elbow = cx + 0.30 * H
+x_wrist = cx + 0.40 * H
+x_hand = cx + 0.44 * H
 x_hip = cx + 0.09 * H
 x_leg = cx + 0.12 * H
 x_ankle = cx + 0.155 * H
@@ -131,7 +131,7 @@ if not auto_ok:
             if nm.startswith('Shoulder'): r = 0.14
             elif nm.startswith('UpperArm'): r = 0.10
             elif nm.startswith('LowerArm'): r = 0.085
-            elif nm.startswith('Hand'): r = 0.075
+            elif nm.startswith('Hand'): r = 0.10
             elif nm.startswith('UpperLeg'): r = 0.14
             elif nm.startswith('LowerLeg'): r = 0.11
             elif nm.startswith('Foot'): r = 0.10
