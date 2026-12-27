@@ -41,15 +41,15 @@ export function createGlbView(opt) {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = 0.98;
 
     scene = new THREE.Scene();
     camera = new THREE.PerspectiveCamera(30, 1, 0.01, 200);
 
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f99, 1.6));
-    const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(1.2, 2.0, 2.4); scene.add(key);
-    const fill = new THREE.DirectionalLight(0xbfd4ff, 0.9); fill.position.set(-2, 1.0, 1.5); scene.add(fill);
-    const rim = new THREE.DirectionalLight(0xffe2c0, 1.0); rim.position.set(0, 1.8, -2.4); scene.add(rim);
+    scene.add(new THREE.HemisphereLight(0xfff4e4, 0x8a8f99, 1.25));
+    const key = new THREE.DirectionalLight(0xfff1de, 1.9); key.position.set(1.2, 2.0, 2.4); scene.add(key);
+    const fill = new THREE.DirectionalLight(0xbfd4ff, 0.75); fill.position.set(-2, 1.0, 1.5); scene.add(fill);
+    const rim = new THREE.DirectionalLight(0xffe2c0, 0.9); rim.position.set(0, 1.8, -2.4); scene.add(rim);
 
     root = new THREE.Group();
     scene.add(root);
@@ -73,6 +73,7 @@ export function createGlbView(opt) {
       new GLTFLoader().load(url, (g) => {
         const m = g.scene;
         root.add(m);
+        m.traverse((o) => { if (o.material && o.material.color) o.material.color.setRGB(1.06, 0.985, 0.88); });
         try {
           root.updateMatrixWorld(true);
           let bb = new THREE.Box3().setFromObject(root);

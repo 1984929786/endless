@@ -22,14 +22,14 @@ const renderer = new THREE.WebGLRenderer({antialias:true, preserveDrawingBuffer:
 renderer.setPixelRatio(1); renderer.setSize(W, H);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
+renderer.toneMappingExposure = 0.98;
 document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0xe9edf3);
 const camera = new THREE.PerspectiveCamera(30, W/H, 0.01, 200);
-scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f99, 1.6));
-const key=new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(1.2, 2.0, 2.4); scene.add(key);
-const fill=new THREE.DirectionalLight(0xbfd4ff, 0.9); fill.position.set(-2, 1.0, 1.5); scene.add(fill);
-const rim=new THREE.DirectionalLight(0xffe2c0, 1.0); rim.position.set(0, 1.8, -2.4); scene.add(rim);
+scene.add(new THREE.HemisphereLight(0xfff4e4, 0x8a8f99, 1.25));
+const key=new THREE.DirectionalLight(0xfff1de, 1.9); key.position.set(1.2, 2.0, 2.4); scene.add(key);
+const fill=new THREE.DirectionalLight(0xbfd4ff, 0.75); fill.position.set(-2, 1.0, 1.5); scene.add(fill);
+const rim=new THREE.DirectionalLight(0xffe2c0, 0.9); rim.position.set(0, 1.8, -2.4); scene.add(rim);
 const root = new THREE.Group(); scene.add(root);
 window.__setYaw = (deg) => { root.rotation.y = deg * Math.PI / 180; };
 window.__setAuto = (on) => { root.rotation.y += on ? 0.01 : 0; };
@@ -37,7 +37,7 @@ const loader = new GLTFLoader();
 const glb = new URLSearchParams(location.search).get('glb');
 loader.load(glb, (g) => {
   root.add(g.scene);
-  g.scene.traverse((o) => { if (o.material && o.material.map) { o.material.map.minFilter = THREE.LinearFilter; o.material.map.generateMipmaps = false; o.material.map.needsUpdate = true; } });
+  g.scene.traverse((o) => { if (o.material && o.material.map) { o.material.map.minFilter = THREE.LinearFilter; o.material.map.generateMipmaps = false; o.material.map.needsUpdate = true; } if (o.material && o.material.color) o.material.color.setRGB(1.06, 0.985, 0.88); });
   let bb = new THREE.Box3().setFromObject(root);
   let size = bb.getSize(new THREE.Vector3());
   // 自动摆正：最高轴在 Z 就绕 X 转 -90°（Z-up → Y-up）
