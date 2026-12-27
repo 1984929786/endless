@@ -29,7 +29,7 @@ j.extensions.VRMC_vrm = {
     name: 'xundao-real',
     version: '1.0',
     authors: ['xundao'],
-    licenseUrl: 'https://github.com/1984929786/endless',
+    licenseUrl: 'https://vrm.dev/licenses/1.0/',
     avatarPermission: 'onlyAuthor',
     allowExcessivelyViolentUsage: false,
     allowExcessivelySexualUsage: false,
