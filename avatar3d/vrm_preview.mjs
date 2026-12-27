@@ -42,7 +42,7 @@ loader.load(new URLSearchParams(location.search).get('vrm'), async (g)=>{
     mixer=new THREE.AnimationMixer(vrm.scene);
     window.__show=async(f,t)=>{
       const a=await loadAnim(f); const clip=createVRMAnimationClip(a,vrm);
-      mixer.stopAllAction(); const act=mixer.clipAction(clip); act.reset(); act.play(); mixer.setTime(t);
+      mixer.stopAllAction(); const act=mixer.clipAction(clip); act.reset(); act.play(); mixer.setTime(t); vrm.update(0);
       renderer.render(scene,camera); return clip.duration.toFixed(2);
     };
     renderer.render(scene,camera); window.__done=true;
