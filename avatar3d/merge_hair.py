@@ -98,7 +98,7 @@ def _keep(f):
     if vh == 0 and HOLE_PTS:
         c = f.calc_center_median()
         # 补洞：只取模型1 背部肩胛两侧布片（|x| 0.22~0.95, z 4.2~6.6, y>0.05，8-scale 单位）
-        if c.y > 0.05 and 0.22 < abs(c.x) < 0.95 and 4.2 < c.z < 6.6:
+        if c.y > 0.15 and 0.22 < abs(c.x) < 0.88 and 4.35 < c.z < 6.55:
             return True
     return False
 
