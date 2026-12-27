@@ -42,7 +42,7 @@ if MASK2:
     ymid = sum(v.co.y for v in me2.vertices) / len(me2.vertices)
     ys = [v.co.y for v in me2.vertices]
     yy0, yy1 = min(ys), max(ys)
-    ythr = yy1 - (yy1 - yy0) * 0.62  # 靠后 38% 视为后脑勺
+    ythr = yy1 - (yy1 - yy0) * 0.42  # 靠后 38% 视为后脑勺
     delf2 = [f for f in bm2.faces
              if sum(1 for v in f.verts if v.index in keep2) >= 3
              and (((f.calc_center_median().z - zlo) / HH) < 0.80 or f.calc_center_median().y > ythr)]
