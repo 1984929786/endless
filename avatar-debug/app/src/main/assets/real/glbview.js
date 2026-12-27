@@ -112,7 +112,7 @@ export function createGlbView(opt) {
     if (now - lastRender < MIN_FRAME) return;
     const dt = Math.min(clock.getDelta(), 0.05);
     lastRender = now;
-    if (!drag) yaw += dt * 0.35;                 // 自动慢转
+    // 不自动转：由手指拖动控制视角（yaw/pitch）
     root.rotation.y = yaw;
     root.rotation.x = pitch;
     if (mixer) mixer.update(dt);
