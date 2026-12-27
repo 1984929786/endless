@@ -92,24 +92,25 @@ for side, sgn in (('L', 1), ('R', -1)):
 bpy.ops.object.mode_set(mode='OBJECT')
 print('bones', len(arm_data.bones))
 
-# ---- 自算权重（带包络半径）：w = (r / d)^4，top3 ----
-RAD = {'Hips': 0.30, 'Spine': 0.30, 'Chest': 0.30, 'Neck': 0.10, 'Head': 0.17}
-bones = []
-for b in arm_data.bones:
-    nm = b.name
-    r = RAD.get(nm)
-    if r is None:
-        if nm.startswith('Shoulder'): r = 0.14
-        elif nm.startswith('UpperArm'): r = 0.10
-        elif nm.startswith('LowerArm'): r = 0.085
-        elif nm.startswith('Hand'): r = 0.075
-        elif nm.startswith('UpperLeg'): r = 0.14
-        elif nm.startswith('LowerLeg'): r = 0.11
-        elif nm.startswith('Foot'): r = 0.10
-        else: r = 0.12
-    bones.append((nm, Vector(b.head_local), Vector(b.tail_local), r * H))
-print('deform bones', len(bones))
-groups = {nm: mesh.vertex_groups.new(name=nm) for nm, _, _, _ in bones}
+# ---- 先试 Blender 自动权重（bone heat，能区分紧挨的衣服/手臂）；失败再自算 ----
+bpy.ops.object.mode_set(mode='OBJECT')
+bpy.ops.object.select_all(action='DESELECT')
+mesh.select_set(True)
+arm.select_set(True)
+bpy.context.view_layer.objects.active = arm
+auto_ok = False
+try:
+    bpy.ops.object.parent_set(type='ARMATURE_AUTO')
+    tot = len(mesh.data.vertices)
+    covered = 0
+    for v in mesh.data.vertices:
+        if len(v.groups) > 0:
+            covered += 1
+    print('boneheat covered', covered, '/', tot, 'groups', len(mesh.vertex_groups))
+    if covered > tot * 0.5:
+        auto_ok = True
+except Exception as e:
+    print('boneheat failed:', repr(e))
 
 def seg_dist(p, a, b):
     ab = b - a
@@ -118,26 +119,43 @@ def seg_dist(p, a, b):
     q = a + ab * t
     return (p - q).length
 
-for i, p in enumerate(wc):
-    ws = []
-    for nm, a, b, r in bones:
-        d = seg_dist(p, a, b)
-        w = (r / (d + 0.01 * H)) ** 4
-        ws.append((w, nm))
-    ws.sort(reverse=True)
-    top = ws[:3]
-    s = sum(w for w, _ in top)
-    if s <= 0:
-        continue
-    for w, nm in top:
-        if w / s > 0.03:
-            groups[nm].add([i], w / s, 'REPLACE')
-print('weights assigned')
-
-mod = mesh.modifiers.new(name='Armature', type='ARMATURE')
-mod.object = arm
-mesh.parent = arm
-print('modifier added')
+if not auto_ok:
+    print('fallback to capsule weights')
+    for vg in list(mesh.vertex_groups):
+        mesh.vertex_groups.remove(vg)
+    RAD = {'Hips': 0.30, 'Spine': 0.30, 'Chest': 0.30, 'Neck': 0.10, 'Head': 0.17}
+    bones = []
+    for b in arm_data.bones:
+        nm = b.name
+        r = RAD.get(nm)
+        if r is None:
+            if nm.startswith('Shoulder'): r = 0.14
+            elif nm.startswith('UpperArm'): r = 0.10
+            elif nm.startswith('LowerArm'): r = 0.085
+            elif nm.startswith('Hand'): r = 0.075
+            elif nm.startswith('UpperLeg'): r = 0.14
+            elif nm.startswith('LowerLeg'): r = 0.11
+            elif nm.startswith('Foot'): r = 0.10
+            else: r = 0.12
+        bones.append((nm, Vector(b.head_local), Vector(b.tail_local), r * H))
+    groups = {nm: mesh.vertex_groups.new(name=nm) for nm, _, _, _ in bones}
+    for i, p in enumerate(wc):
+        ws = []
+        for nm, a, b, r in bones:
+            d = seg_dist(p, a, b)
+            ws.append(((r / (d + 0.01 * H)) ** 4, nm))
+        ws.sort(reverse=True)
+        top = ws[:3]
+        ssum = sum(w for w, _ in top)
+        if ssum <= 0:
+            continue
+        for w, nm in top:
+            if w / ssum > 0.03:
+                groups[nm].add([i], w / ssum, 'REPLACE')
+    mod = mesh.modifiers.new(name='Armature', type='ARMATURE')
+    mod.object = arm
+    mesh.parent = arm
+print('weights done auto_ok=', auto_ok)
 
 # ---- 世界轴旋转辅助 ----
 def wrot(pbone, axis, deg):
