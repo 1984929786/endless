@@ -35,7 +35,10 @@ if MASK2:
     bm2 = bmesh.new(); bm2.from_mesh(me2)
     bm2.verts.ensure_lookup_table()
     keep2 = set(i for i, v in enumerate(mask2) if v)
-    delf2 = [f for f in bm2.faces if sum(1 for v in f.verts if v.index in keep2) >= 3]
+    zs = [v.co.z for v in me2.vertices]
+    zlo, zhi = min(zs), max(zs)
+    HH = zhi - zlo
+    delf2 = [f for f in bm2.faces if sum(1 for v in f.verts if v.index in keep2) >= 3 and ((f.calc_center_median().z - zlo) / HH) < 0.80]
     print('m2 faces', len(bm2.faces), 'hair del', len(delf2))
     bmesh.ops.delete(bm2, geom=delf2, context='FACES')
     bm2.to_mesh(me2); bm2.free()
