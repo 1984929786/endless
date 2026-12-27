@@ -2,7 +2,6 @@
 用法: blender -b -P rig_glb.py -- in.glb out_rigged.glb out_posed.glb
 """
 import bpy, sys, math, json
-import numpy as np
 from mathutils import Vector
 
 argv = sys.argv[sys.argv.index('--') + 1:]
@@ -16,18 +15,13 @@ meshes = [o for o in bpy.context.scene.objects if o.type == 'MESH']
 print('meshes', [(o.name, len(o.data.vertices), len(o.data.polygons)) for o in meshes])
 mesh = max(meshes, key=lambda o: len(o.data.vertices))
 mw = mesh.matrix_world
-n = len(mesh.data.vertices)
-co = np.empty(n * 3, dtype=np.float32)
-mesh.data.vertices.foreach_get('co', co)
-co = co.reshape(-1, 3)
-# world transform
-m = np.array(mw)
-co_w = co @ m[:3, :3].T + m[:3, 3]
-mn = co_w.min(0); mx = co_w.max(0)
+wc = [mw @ v.co for v in mesh.data.vertices]
+xs = [p.x for p in wc]; ys = [p.y for p in wc]; zs = [p.z for p in wc]
+mn = (min(xs), min(ys), min(zs)); mx = (max(xs), max(ys), max(zs))
 print('world bbox min', mn, 'max', mx)
 # 假定 Blender 导入后 Z 向上；如果最高轴不是 Z，按最高轴重排（仅记录）
-ext = mx - mn
-up = int(np.argmax(ext))
+ext = [mx[i] - mn[i] for i in range(3)]
+up = ext.index(max(ext))
 print('up axis index', up)
 if up != 2:
     print('WARN: up axis is not Z; aborting')
@@ -54,9 +48,8 @@ z_knee = Z(0.28)
 z_ankle = Z(0.055)
 z_toe = Z(0.02)
 
-# 横向：量一下 z_shoulder 附近半宽
-band = co_w[np.abs(co_w[:, 2] - z_shoulder) < 0.02 * H]
-half_sw = float(np.abs(band[:, 0] - cx).max()) if len(band) else 0.1 * H
+band = [p for p in wc if abs(p.z - z_shoulder) < 0.02 * H]
+half_sw = max([abs(p.x - cx) for p in band]) if band else 0.1 * H
 print('shoulder half width', half_sw)
 x_sh = cx + half_sw * 0.55     # 肩关节
 x_arm = cx + half_sw * 0.72    # 手臂中线
