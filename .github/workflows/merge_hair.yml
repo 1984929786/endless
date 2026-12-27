@@ -1,0 +1,57 @@
+name: 合并模型1的头发到模型2
+
+on:
+  workflow_dispatch:
+    inputs:
+      model2_tag:
+        description: '模型2 (A-pose) 的 Release tag'
+        required: true
+        default: 'hair-20261227-0930'
+
+permissions:
+  contents: write
+
+jobs:
+  merge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: 装 Blender
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq blender python3-numpy
+          blender --version | head -1
+
+      - name: 下载模型2
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.model2_tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p in out
+          gh release download "$TAG" -R "${{ github.repository }}" -p model.glb -D in
+          mv in/model.glb in/model2.glb
+          ls -l in
+
+      - name: 合并头发
+        run: |
+          set -euo pipefail
+          blender -b -P avatar3d/merge_hair.py -- avatar3d/model1_4k.glb avatar3d/hair_mask.json in/model2.glb out/model.glb
+          ls -l out
+
+      - name: 发布
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          FILES=(out/*)
+          TAG="merge-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" "${FILES[@]}" --title "头发合并 $TAG" --notes "m2=${{ inputs.model2_tag }}" --repo "${{ github.repository }}"
+          echo "TAG=$TAG"
