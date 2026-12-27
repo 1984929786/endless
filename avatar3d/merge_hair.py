@@ -38,7 +38,15 @@ if MASK2:
     zs = [v.co.z for v in me2.vertices]
     zlo, zhi = min(zs), max(zs)
     HH = zhi - zlo
-    delf2 = [f for f in bm2.faces if sum(1 for v in f.verts if v.index in keep2) >= 3 and ((f.calc_center_median().z - zlo) / HH) < 0.80]
+    # 保留的 scalp 只在头顶+前额（y 负=正面）防露洞；后脑勺的旧头发全删（否则背面露黑块）
+    ymid = sum(v.co.y for v in me2.vertices) / len(me2.vertices)
+    ys = [v.co.y for v in me2.vertices]
+    yy0, yy1 = min(ys), max(ys)
+    ythr = yy1 - (yy1 - yy0) * 0.62  # 靠后 38% 视为后脑勺
+    delf2 = [f for f in bm2.faces
+             if sum(1 for v in f.verts if v.index in keep2) >= 3
+             and (((f.calc_center_median().z - zlo) / HH) < 0.80 or f.calc_center_median().y > ythr)]
+    print('ythr', ythr)
     print('m2 faces', len(bm2.faces), 'hair del', len(delf2))
     bmesh.ops.delete(bm2, geom=delf2, context='FACES')
     bm2.to_mesh(me2); bm2.free()
