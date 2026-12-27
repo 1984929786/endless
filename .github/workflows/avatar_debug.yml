@@ -4,6 +4,11 @@ name: 形象调试 APK
 # 手动触发，只编 avatar-debug 模块。
 on:
   workflow_dispatch:
+    inputs:
+      model_tag:
+        description: '可选：从该 Release 下载 model.glb 覆盖 gen.glb（8K 原版）'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -35,6 +40,17 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+
+      - name: 可选：覆盖模型（8K 原版）
+        if: inputs.model_tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.model_tag }}
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" -R "${{ github.repository }}" -p model.glb -D avatar-debug/app/src/main/assets/real/ --clobber
+          mv avatar-debug/app/src/main/assets/real/model.glb avatar-debug/app/src/main/assets/real/gen.glb
+          ls -l avatar-debug/app/src/main/assets/real/gen.glb
 
       - name: 构建形象调试 APK
         run: |
