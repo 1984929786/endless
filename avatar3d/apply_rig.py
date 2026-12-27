@@ -30,9 +30,14 @@ new_objs = set(bpy.context.scene.objects) - old_objs
 arms = [o for o in new_objs if o.type == 'ARMATURE']
 deci = [o for o in new_objs if o.type == 'MESH']
 print('new', [(o.name, o.type) for o in new_objs])
-if len(arms) != 1 or len(deci) != 1:
-    raise SystemExit('expected 1 armature + 1 mesh from rigged file')
-arm, dm = arms[0], deci[0]
+if len(arms) != 1 or len(deci) < 1:
+    raise SystemExit('expected 1 armature + >=1 mesh from rigged file')
+arm = arms[0]
+dm = max(deci, key=lambda o: len(o.data.vertices))  # Ignore 辅助球等小 mesh
+for o in deci:
+    if o is not dm:
+        bpy.data.objects.remove(o, do_unlink=True)
+print('decim mesh', dm.name, len(dm.data.vertices))
 
 # 3) 重命名骨头
 bpy.context.view_layer.objects.active = arm
