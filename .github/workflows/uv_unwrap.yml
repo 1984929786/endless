@@ -1,0 +1,51 @@
+name: 网格 UV 展开
+
+# 给无 UV 的 GLB（如 Hunyuan3D-2.1 shape）用 xatlas 展 UV，输出 OBJ（v/vt/vn/f）。
+on:
+  workflow_dispatch:
+    inputs:
+      glb:
+        description: '仓库内 GLB 路径'
+        required: true
+        default: 'avatar3d/hy21_shape.glb'
+
+permissions:
+  contents: write
+
+jobs:
+  unwrap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: 安装依赖
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip > /dev/null
+          pip install numpy trimesh xatlas==0.0.9 pillow
+
+      - name: 展 UV
+        env:
+          GLB: ${{ inputs.glb }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          python avatar3d/unwrap_uv.py "$GLB" out/uv.obj
+          ls -l out/uv.obj
+
+      - name: 发布到 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="uv-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" out/uv.obj --title "UV 展开 $TAG" --notes "xatlas unwrap" --repo "${{ github.repository }}"
+          echo "TAG=$TAG"

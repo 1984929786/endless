@@ -1,0 +1,31 @@
+"""给无 UV 的网格（Hunyuan3D-2.1 shape）做 xatlas UV 展开，输出 OBJ（v/vt/vn/f）。
+用法: python unwrap_uv.py in.glb out.obj
+"""
+import sys
+import numpy as np
+import trimesh
+import xatlas
+
+inp, outp = sys.argv[1], sys.argv[2]
+m = trimesh.load(inp, force='mesh', process=False)
+v = np.asarray(m.vertices, dtype=np.float32)
+f = np.asarray(m.faces, dtype=np.uint32)
+print('in verts', len(v), 'faces', len(f))
+vmapping, indices, uvs = xatlas.parametrize(v, f)
+nv = v[vmapping].astype(np.float64)
+nf = indices.astype(np.int64)
+print('out verts', len(nv), 'faces', len(nf), 'uv', uvs.shape)
+mesh = trimesh.Trimesh(vertices=nv, faces=nf, process=False)
+vn = mesh.vertex_normals
+with open(outp, 'w') as fp:
+    fp.write('o unwrapped\n')
+    for p in nv:
+        fp.write('v %.6f %.6f %.6f\n' % (p[0], p[1], p[2]))
+    for t in uvs:
+        fp.write('vt %.6f %.6f\n' % (t[0], t[1]))
+    for n in vn:
+        fp.write('vn %.6f %.6f %.6f\n' % (n[0], n[1], n[2]))
+    for tri in nf:
+        a, b, c = tri[0] + 1, tri[1] + 1, tri[2] + 1
+        fp.write('f %d/%d/%d %d/%d/%d %d/%d/%d\n' % (a, a, a, b, b, b, c, c, c))
+print('wrote', outp)
