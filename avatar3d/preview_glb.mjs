@@ -53,6 +53,7 @@ loader.load(glb, (g) => {
   const dist = (Hh / 0.9) / (2 * Math.tan(camera.fov * Math.PI / 360));
   camera.position.set(c.x, c.y, c.z + dist);
   camera.lookAt(c.x, c.y - Hh * 0.02, c.z);
+  console.log('DBG size', size.toArray().join(','), 'center', c.toArray().join(','), 'dist', dist);
   renderer.render(scene, camera);
   window.__done = true;
 }, undefined, (e) => { window.__err = String(e && e.message || e); window.__done = true; });
