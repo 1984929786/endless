@@ -1,0 +1,54 @@
+name: 加 VRMA 开源动作
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '包含 rigged.glb 的 Release tag'
+        required: true
+        default: 'rig-20261227-1311'
+
+permissions:
+  contents: write
+
+jobs:
+  add:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 下载 rigged.glb
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p in out
+          gh release download "$TAG" -R "${{ github.repository }}" -p rigged.glb -D in
+          ls -l in
+
+      - name: 重定向 VRMA 动画
+        run: |
+          set -euo pipefail
+          node avatar3d/add_vrma_anims.js in/rigged.glb app/src/main/assets/ui/model out/rigged_anim.glb
+          ls -l out
+
+      - name: 发布
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          FILES=(out/*)
+          TAG="vrma-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" "${FILES[@]}" --title "VRMA 动作 $TAG" --notes "from ${{ inputs.tag }}" --repo "${{ github.repository }}"
+          echo "TAG=$TAG"

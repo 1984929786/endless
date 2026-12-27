@@ -52,7 +52,8 @@ async function ensureGlb(){
     glbPet = createGlbView({ canvas: cvglb, url: './real/gen.glb' });
     await glbPet.load();
     glbPet.start();
-    if (glbPet.playClip) glbPet.playClip('idle');
+    const first = (glbPet.listClips && glbPet.listClips()[0]) || 'idle';
+    if (glbPet.playClip) glbPet.playClip(first);
     hud.textContent = '';
   } catch (e) {
     showErr('生成3D load: ' + (e && e.message || e));
@@ -67,18 +68,20 @@ function mkBtn(label, fn){
   b.onclick = fn;
   return b;
 }
-bar.appendChild(mkBtn('待机', ()=>{ if (glbPet) glbPet.playClip('idle'); }));
-bar.appendChild(mkBtn('点头', ()=>{ if (glbPet) glbPet.playClip('nod'); }));
-bar.appendChild(mkBtn('挥手', ()=>{ if (glbPet) glbPet.playClip('wave'); }));
-bar.appendChild(mkBtn('鞠躬', ()=>{ if (glbPet) glbPet.playClip('bow'); }));
-bar.appendChild(mkBtn('摇摆', ()=>{ if (glbPet) glbPet.playClip('sway'); }));
-bar.appendChild(mkBtn('正对', ()=>{ if (glbPet) glbPet.setYaw(0); }));
-bar.appendChild(mkBtn('重置', ()=>{ if (glbPet) glbPet.resize(); }));
+const LBL = {waving:'挥手',thankful:'鞠躬',clapping:'拍手',hand_raise:'举手',head_shake:'摇头',bashful:'害羞',weight_shift:'摇摆',shrug:'耸肩',hard_nod:'点头',cute_think:'思考',excited:'开心',idle:'待机',nod:'点头',bow:'鞠躬',sway:'摇摆'};
+function buildBar(){
+  bar.innerHTML = '';
+  const clips = (glbPet && glbPet.listClips) ? glbPet.listClips() : [];
+  for (const c of clips) bar.appendChild(mkBtn(LBL[c] || c, ()=>{ if (glbPet) glbPet.playClip(c); }));
+  bar.appendChild(mkBtn('正对', ()=>{ if (glbPet) glbPet.setYaw(0); }));
+  bar.appendChild(mkBtn('重置', ()=>{ if (glbPet) glbPet.resize(); }));
+}
 
 window.addEventListener('resize', ()=>{ if (glbPet) glbPet.resize(); });
 
 (async ()=>{
   await ensureGlb();
+  buildBar();
 })();
 </script>
 </body>
