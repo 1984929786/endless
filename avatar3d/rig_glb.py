@@ -96,18 +96,38 @@ for side, sgn in (('L', 1), ('R', -1)):
 bpy.ops.object.mode_set(mode='OBJECT')
 print('bones', len(arm_data.bones))
 
-# skin: automatic weights
-bpy.ops.object.select_all(action='DESELECT')
-mesh.select_set(True)
-arm.select_set(True)
-bpy.context.view_layer.objects.active = arm
-print('parent_set ARMATURE_AUTO ...')
-try:
-    bpy.ops.object.parent_set(type='ARMATURE_AUTO')
-    print('auto weights OK, groups', len(mesh.vertex_groups))
-except Exception as e:
-    print('auto weights FAILED:', repr(e))
-    sys.exit(2)
+# 自己算权重：顶点到骨段距离的反距离幂，取 top2 归一化
+bones = [(b.name, Vector(b.head_local), Vector(b.tail_local)) for b in arm_data.bones if b.use_deform]
+print('deform bones', len(bones))
+groups = {name: mesh.vertex_groups.new(name=name) for name, _, _ in bones}
+
+def seg_dist(p, a, b):
+    ab = b - a
+    t = (p - a).dot(ab) / max(ab.length_squared, 1e-9)
+    t = max(0.0, min(1.0, t))
+    q = a + ab * t
+    return (p - q).length
+
+for i, p in enumerate(wc):
+    ds = [(seg_dist(p, a, b), name) for name, a, b in bones]
+    ds.sort()
+    # top2
+    d0, n0 = ds[0]
+    d1, n1 = ds[1]
+    w0 = 1.0 / ((d0 + 0.02) ** 3)
+    w1 = 1.0 / ((d1 + 0.02) ** 3)
+    if d1 > d0 * 2.5:
+        w1 = 0.0
+    s = w0 + w1
+    groups[n0].add([i], w0 / s, 'REPLACE')
+    if w1 > 0:
+        groups[n1].add([i], w1 / s, 'REPLACE')
+print('weights assigned')
+
+mod = mesh.modifiers.new(name='Armature', type='ARMATURE')
+mod.object = arm
+mesh.parent = arm
+print('modifier added')
 
 # sanity: export rest
 bpy.ops.object.select_all(action='DESELECT')
