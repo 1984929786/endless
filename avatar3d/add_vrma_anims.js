@@ -1,4 +1,7 @@
-// 把 VRMA（开源 VRM 动画）重定向到我们的骨架：用 rest 差分把 VRMA 旋转转成我们骨骼的 local 旋转，写回 GLB
+// VRMA（开源 VRM 动画）→ 我们骨架：世界增量重定向
+// 原理：VRMA 动画是 T-pose 归一化人形空间（骨骼 rest 旋转=单位四元数）的全局旋转 G_anim(t)。
+//       把 G_anim(t) 当作“世界空间旋转增量”乘到我们骨骼 rest 全局朝向上：G_new = G_anim * G_rest，
+//       再换成局部旋转 local = inv(G_new_parent) * G_new。
 const fs = require('fs');
 
 function parseGLB(p) {
@@ -30,7 +33,6 @@ function readAcc(g, ai) {
   }
   return { n, count: a.count, out };
 }
-// quat [x,y,z,w]
 const qmul = (a, b) => [
   a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1],
   a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0],
@@ -41,14 +43,13 @@ const qinv = (q) => [-q[0], -q[1], -q[2], q[3]];
 const qnorm = (q) => { const l = Math.hypot(q[0], q[1], q[2], q[3]) || 1; return q.map(v => v / l); };
 const qid = [0, 0, 0, 1];
 
-// VRMA humanoid 名字 → 我们骨架的节点名
 const MAP = {
-  // 先不驱动 hips/腿/脚：模型是分腿 A-pose 站姿，腿部旋转会造成穿模；只取上半身+手臂动作
-  'spine': 'Spine', 'chest': 'Chest', 'neck': 'Neck', 'head': 'Head',
+  'hips': 'Hips', 'spine': 'Spine', 'chest': 'Chest', 'neck': 'Neck', 'head': 'Head',
   'leftShoulder': 'Shoulder.L', 'leftUpperArm': 'UpperArm.L', 'leftLowerArm': 'LowerArm.L', 'leftHand': 'Hand.L',
   'rightShoulder': 'Shoulder.R', 'rightUpperArm': 'UpperArm.R', 'rightLowerArm': 'LowerArm.R', 'rightHand': 'Hand.R',
+  'leftUpperLeg': 'UpperLeg.L', 'leftLowerLeg': 'LowerLeg.L', 'leftFoot': 'Foot.L',
+  'rightUpperLeg': 'UpperLeg.R', 'rightLowerLeg': 'LowerLeg.R', 'rightFoot': 'Foot.R',
 };
-// 动画文件名 → 我们的 clip 名
 const NAMES = {
   'anim_waving': 'waving', 'anim_thankful': 'thankful', 'anim_clapping': 'clapping',
   'anim_hand_raise': 'hand_raise', 'anim_head_shake': 'head_shake', 'anim_bashful': 'bashful',
@@ -60,14 +61,21 @@ const base = parseGLB(process.argv[2]);
 const vrmaDir = process.argv[3];
 const outPath = process.argv[4];
 
-// 我们节点的名字→index & rest rotation
-const ourNode = {};
-for (let i = 0; i < base.j.nodes.length; i++) {
-  const n = base.j.nodes[i];
-  if (n.name) ourNode[n.name] = { idx: i, rest: n.rotation ? n.rotation.slice() : qid };
+// 我们的节点：名字、父、rest 局部/全局旋转
+const ourN = base.j.nodes.length;
+const ourName = {}, ourParent = new Int32Array(ourN).fill(-1);
+base.j.nodes.forEach((n, i) => { if (n.name) ourName[n.name] = i; (n.children || []).forEach(c => ourParent[c] = i); });
+const ourRestLocal = base.j.nodes.map(n => qnorm(n.rotation ? n.rotation.slice() : qid));
+const ourRestGlobal = new Array(ourN).fill(null);
+function restGlobal(i) {
+  if (ourRestGlobal[i]) return ourRestGlobal[i];
+  const p = ourParent[i];
+  ourRestGlobal[i] = qnorm(p >= 0 ? qmul(restGlobal(p), ourRestLocal[i]) : ourRestLocal[i]);
+  return ourRestGlobal[i];
 }
+for (let i = 0; i < ourN; i++) restGlobal(i);
 
-// 追加数据到 base.bin
+// bin 追加
 let binParts = [base.bin];
 let binLen = base.bin.length;
 const pad4 = n => (4 - (n % 4)) % 4;
@@ -75,7 +83,7 @@ function appendBuf(buf, target) {
   const p = pad4(binLen); if (p) { binParts.push(Buffer.alloc(p)); binLen += p; }
   const off = binLen;
   binParts.push(buf); binLen += buf.length;
-  base.j.bufferViews.push({ buffer: 0, byteOffset: off, byteLength: buf.length, ...(target ? { target } : {}) });
+  base.j.bufferViews.push({ buffer: 0, byteOffset: off, byteLength: buf.length });
   return base.j.bufferViews.length - 1;
 }
 function addAccessor(arr, type, ncomp, minmax) {
@@ -83,51 +91,73 @@ function addAccessor(arr, type, ncomp, minmax) {
   for (let i = 0; i < arr.length; i++) buf.writeFloatLE(arr[i], i * 4);
   const bvi = appendBuf(buf);
   const a = { bufferView: bvi, componentType: 5126, count: arr.length / ncomp, type };
-  if (minmax) { const mn = [Infinity, Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity, -Infinity]; for (let i = 0; i < arr.length; i++) { if (arr[i] < mn[i % ncomp]) mn[i % ncomp] = arr[i]; if (arr[i] > mx[i % ncomp]) mx[i % ncomp] = arr[i]; } a.min = mn.slice(0, ncomp); a.max = mx.slice(0, ncomp); }
+  if (minmax) { const mn = [], mx = []; for (let k = 0; k < ncomp; k++) { mn.push(Math.min(...arr.filter((_, i) => i % ncomp === k))); mx.push(Math.max(...arr.filter((_, i) => i % ncomp === k))); } a.min = mn; a.max = mx; }
   base.j.accessors.push(a);
   return base.j.accessors.length - 1;
 }
 
 const animations = [];
-const files = fs.readdirSync(vrmaDir).filter(f => f.endsWith('.vrma')).sort();
-for (const f of files) {
+for (const f of fs.readdirSync(vrmaDir).filter(x => x.endsWith('.vrma')).sort()) {
   const stem = f.replace(/\.vrma$/, '');
   if (!NAMES[stem]) continue;
   const v = parseGLB(vrmaDir + '/' + f);
   const anim = (v.j.animations || [])[0];
   if (!anim) continue;
-  const vnodes = v.j.nodes;
-  const channels = [], samplers = [];
+  const vN = v.j.nodes.length;
+  const vParent = new Int32Array(vN).fill(-1);
+  v.j.nodes.forEach((n, i) => (n.children || []).forEach(c => vParent[c] = i));
+  const vName = v.j.nodes.map(n => n.name || '');
+  // 旋转通道
+  const rot = new Array(vN).fill(null); // flat quats
+  let times = null, count = 0;
   for (const ch of anim.channels) {
     if (ch.target.path !== 'rotation') continue;
-    const vn = vnodes[ch.target.node];
-    const targetName = MAP[vn.name];
-    if (!targetName) continue;
-    const tn = ourNode[targetName];
-    if (!tn) continue;
-    const samp = anim.samplers[ch.sampler];
-    const times = readAcc(v, samp.input);
-    const quats = readAcc(v, samp.output);
-    const restAnim = vn.rotation ? vn.rotation.slice() : qid;
-    const invRest = qinv(qnorm(restAnim));
-    const restOurs = qnorm(tn.rest);
-    const out = [];
-    for (let i = 0; i < quats.count; i++) {
-      const k = qnorm(quats.out.slice(i * 4, i * 4 + 4));
-      let d = qnorm(qmul(invRest, k));
-      let q = qnorm(qmul(restOurs, d));
-      // 保持半球连续（相对上一帧）
-      if (i > 0) { const prev = out.slice((i - 1) * 4, i * 4); if (q[0]*prev[0]+q[1]*prev[1]+q[2]*prev[2]+q[3]*prev[3] < 0) q = q.map(x => -x); }
-      out.push(...q);
+    const s = anim.samplers[ch.sampler];
+    const inp = readAcc(v, s.input), out = readAcc(v, s.output);
+    if (!times) { times = Array.from(inp.out); count = inp.count; }
+    rot[ch.target.node] = out.out;
+  }
+  if (!times) continue;
+  const vGlobal = (i, k, cache) => {
+    if (cache[i]) return cache[i];
+    const q = rot[i] ? qnorm(rot[i].slice(k * 4, k * 4 + 4)) : qid;
+    const p = vParent[i];
+    cache[i] = qnorm(p >= 0 ? qmul(vGlobal(p, k, cache), q) : q);
+    return cache[i];
+  };
+  // 对每个映射骨骼生成 track
+  const outByNode = {}; // our node idx → flat quats
+  for (let k = 0; k < count; k++) {
+    const gCache = new Array(vN).fill(null);
+    const newGlobal = {}; // our idx → global quat for mapped bones
+    for (const [hb, ourBoneName] of Object.entries(MAP)) {
+      const oi = ourName[ourBoneName];
+      if (oi === undefined) continue;
+      const vi = vName.indexOf(hb);
+      if (vi < 0) continue;
+      newGlobal[oi] = qnorm(qmul(vGlobal(vi, k, gCache), restGlobal(oi)));
+      if (!outByNode[oi]) outByNode[oi] = [];
     }
-    const inAcc = addAccessor(Array.from(times.out), 'SCALAR', 1, true);
-    const outAcc = addAccessor(out, 'VEC4', 4, false);
-    samplers.push({ input: inAcc, output: outAcc, interpolation: 'LINEAR' });
-    channels.push({ sampler: samplers.length - 1, target: { node: tn.idx, path: 'rotation' } });
+    for (const [oiStr, gq] of Object.entries(newGlobal)) {
+      const oi = +oiStr;
+      const p = ourParent[oi];
+      const pg = (p >= 0 && newGlobal[p]) ? newGlobal[p] : (p >= 0 ? restGlobal(p) : qid);
+      const lq = qnorm(qmul(qinv(pg), gq));
+      outByNode[oi].push(...lq);
+    }
+  }
+  // 写 animation（先按拓扑顺序保证父在子前不影响，直接遍历即可）
+  const channels = [], samplers = [];
+  const timeAcc = addAccessor(times, 'SCALAR', 1, true);
+  for (const [oiStr, arr] of Object.entries(outByNode)) {
+    const oi = +oiStr;
+    const outAcc = addAccessor(arr, 'VEC4', 4, false);
+    samplers.push({ input: timeAcc, output: outAcc, interpolation: 'LINEAR' });
+    channels.push({ sampler: samplers.length - 1, target: { node: oi, path: 'rotation' } });
   }
   if (channels.length) {
     animations.push({ name: NAMES[stem], channels, samplers });
-    console.log('added', NAMES[stem], 'channels', channels.length);
+    console.log('added', NAMES[stem], 'channels', channels.length, 'keys', count);
   }
 }
 
