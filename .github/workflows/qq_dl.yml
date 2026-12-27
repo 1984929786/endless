@@ -1,0 +1,54 @@
+name: QQ闪传下载
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: 'QQ 闪传链接'
+        required: true
+        default: 'https://qfile.qq.com/q/Yg8OopKUuY'
+
+permissions:
+  contents: write
+
+jobs:
+  dl:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 安装 playwright
+        run: |
+          set -euo pipefail
+          cd avatar3d
+          npm init -y > /dev/null 2>&1 || true
+          npm i playwright --no-fund --no-audit
+          npx playwright install --with-deps chromium
+
+      - name: 下载
+        env:
+          URL: ${{ inputs.url }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          cd avatar3d
+          node qq_fetch.mjs "$URL" ../out/model.fbx
+          ls -l ../out
+
+      - name: 发布到 Release
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="qqdl-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" out/model.fbx out/page.png --title "QQ 闪传下载 $TAG" --notes "url=${{ inputs.url }}" --repo "${{ github.repository }}"
+          echo "TAG=$TAG"
