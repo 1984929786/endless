@@ -31,8 +31,8 @@ try:
     co.max_cost = 6.0
     co.max_iterations = 2
     po = xatlas.PackOptions()
-    po.resolution = 2048
-    po.padding = 4
+    po.resolution = 4096
+    po.padding = 24
     po.bilinear = True
     atlas.generate(co, po)
     vmapping, indices, uvs = atlas[0]
