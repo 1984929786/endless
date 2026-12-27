@@ -69,6 +69,7 @@ function mkBtn(label, fn){
 }
 bar.appendChild(mkBtn('待机', ()=>{ if (glbPet) glbPet.playClip('idle'); }));
 bar.appendChild(mkBtn('点头', ()=>{ if (glbPet) glbPet.playClip('nod'); }));
+bar.appendChild(mkBtn('挥手', ()=>{ if (glbPet) glbPet.playClip('wave'); }));
 bar.appendChild(mkBtn('鞠躬', ()=>{ if (glbPet) glbPet.playClip('bow'); }));
 bar.appendChild(mkBtn('摇摆', ()=>{ if (glbPet) glbPet.playClip('sway'); }));
 bar.appendChild(mkBtn('正对', ()=>{ if (glbPet) glbPet.setYaw(0); }));

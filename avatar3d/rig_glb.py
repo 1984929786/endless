@@ -31,30 +31,29 @@ cx = (x0 + x1) * 0.5
 print('H', H, 'cx', cx)
 
 def Z(f): return z0 + f * H
-# 由轮廓标定的关键高度
+# A-pose 模型的关键高度（占身高比例）
 z_hip = Z(0.50)
 z_spine = Z(0.58)
 z_chest = Z(0.70)
-z_neck = Z(0.82)
-z_neck_top = Z(0.86)
+z_neck = Z(0.78)
+z_neck_top = Z(0.83)
 z_head = Z(0.99)
-z_shoulder = Z(0.80)
+z_shoulder = Z(0.74)
 z_elbow = Z(0.62)
-z_wrist = Z(0.48)
-z_handend = Z(0.42)
-z_knee = Z(0.27)
-z_ankle = Z(0.055)
+z_wrist = Z(0.585)
+z_handend = Z(0.565)
+z_knee = Z(0.28)
+z_ankle = Z(0.05)
 z_toe = Z(0.02)
 
-band = [p for p in wc if abs(p.z - z_shoulder) < 0.02 * H]
-half_sw = max([abs(p.x - cx) for p in band]) if band else 0.1 * H
-print('shoulder half width', half_sw)
-x_sh = cx + half_sw * 0.52
-x_elbow = cx + half_sw * 0.82
-x_wrist = cx + half_sw * 0.90
-x_hand = cx + half_sw * 0.92
-x_hip = cx + half_sw * 0.30
-x_leg = cx + half_sw * 0.30
+# A-pose: 手臂水平伸出，直接按比例取关节 x
+x_sh = cx + 0.17 * H
+x_elbow = cx + 0.29 * H
+x_wrist = cx + 0.385 * H
+x_hand = cx + 0.43 * H
+x_hip = cx + 0.09 * H
+x_leg = cx + 0.12 * H
+x_ankle = cx + 0.155 * H
 print('x_sh', x_sh, 'x_elbow', x_elbow, 'x_wrist', x_wrist, 'x_hip', x_hip)
 y_c = (mn[1] + mx[1]) * 0.5
 print('y_c', y_c)
@@ -86,8 +85,8 @@ for side, sgn in (('L', 1), ('R', -1)):
     add(f'LowerArm.{side}', (cx + sgn * x_elbow, y_c, z_elbow), (cx + sgn * x_wrist, y_c, z_wrist), f'UpperArm.{side}')
     add(f'Hand.{side}', (cx + sgn * x_wrist, y_c, z_wrist), (cx + sgn * x_hand, y_c, z_handend), f'LowerArm.{side}')
     add(f'UpperLeg.{side}', (cx + sgn * x_hip, y_c, z_hip), (cx + sgn * x_leg, y_c, z_knee), 'Hips')
-    add(f'LowerLeg.{side}', (cx + sgn * x_leg, y_c, z_knee), (cx + sgn * x_leg, y_c, z_ankle), f'UpperLeg.{side}')
-    add(f'Foot.{side}', (cx + sgn * x_leg, y_c, z_ankle), (cx + sgn * x_leg, y_c + 0.07 * H, z_toe), f'LowerLeg.{side}')
+    add(f'LowerLeg.{side}', (cx + sgn * x_leg, y_c, z_knee), (cx + sgn * x_ankle, y_c, z_ankle), f'UpperLeg.{side}')
+    add(f'Foot.{side}', (cx + sgn * x_ankle, y_c, z_ankle), (cx + sgn * x_ankle, y_c + 0.09 * H, z_toe), f'LowerLeg.{side}')
 
 bpy.ops.object.mode_set(mode='OBJECT')
 print('bones', len(arm_data.bones))
@@ -242,6 +241,15 @@ acts.append(make_action('sway', 90, [
     (45, []),
     (67, [('Hips', 'Z', -4), ('Spine', 'Z', -2), ('Chest', 'Z', -1)]),
     (90, []),
+]))
+# wave: 右手挥手（A-pose，小臂上台）
+acts.append(make_action('wave', 60, [
+    (1, []),
+    (12, [('LowerArm.R', 'Y', 35)]),
+    (24, [('LowerArm.R', 'Y', 55)]),
+    (36, [('LowerArm.R', 'Y', 30)]),
+    (48, [('LowerArm.R', 'Y', 50)]),
+    (60, []),
 ]))
 # nod: 点头
 acts.append(make_action('nod', 45, [
