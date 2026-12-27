@@ -1,4 +1,5 @@
-"""把模型1的头发（网格+贴图）搬到模型2上，并删掉模型2自己的头发。
+"""把模型1的头发（网格+贴图）搬到模型2上，并删掉模型2自己的头发；
+模型2背面因删发留下的洞，用模型1同位置的衣服补上。
 用法: blender -b -P merge_hair.py -- model1_4k.glb hair_mask.json model2.glb out.glb [hair_mask2.json]
 """
 import bpy, sys, json, bmesh
@@ -28,14 +29,13 @@ m2 = max([o for o in bpy.context.scene.objects if o.type == 'MESH'], key=lambda 
 apply_xf(m2)
 print('m2 verts', len(m2.data.vertices), 'bbox', bbox(m2))
 
-# 删掉模型2自己的头发（mask2 全删）
+HOLE_PTS = []
 if MASK2:
     mask2 = json.load(open(MASK2))['mask']
     me2 = m2.data
     bm2 = bmesh.new(); bm2.from_mesh(me2)
     bm2.verts.ensure_lookup_table()
     keep2 = set(i for i, v in enumerate(mask2) if v)
-    # 保留头顶+前额一圈 scalp（z>0.80H 且不在后脑）填发际线缝；后脑旧头发全删
     zs = [v.co.z for v in me2.vertices]
     zlo, zhi = min(zs), max(zs)
     HH = zhi - zlo
@@ -47,24 +47,19 @@ if MASK2:
              and (((f.calc_center_median().z - zlo) / HH) < 0.80 or f.calc_center_median().y > ythr)]
     print('ythr', ythr, 'm2 faces', len(bm2.faces), 'hair del', len(delf2))
     bmesh.ops.delete(bm2, geom=delf2, context='FACES')
-    # 删除后找背面洞的 bbox（boundary edges，上部+背面），供模型1衣服补洞
-    HOLE = None
-    pts = []
+    # 背面洞边界点（只取背部肩胛区：|x| 小、y 正、z 0.42-0.80H）
     for e in bm2.edges:
         if e.is_boundary:
             m = (e.verts[0].co + e.verts[1].co) * 0.5
             zf = (m.z - zlo) / HH
-            if m.y > 0.05 and 0.40 < zf < 0.80 and abs(m.x) < 0.26 * HH:
-                pts.append(m)
-    if pts:
-        HOLE = (min(p.x for p in pts) - 0.08 * HH, max(p.x for p in pts) + 0.08 * HH,
-                min(p.z for p in pts) - 0.08 * HH, max(p.z for p in pts) + 0.08 * HH)
-        print('holes boundary pts', len(pts), 'hole bbox', HOLE)
+            if m.y > 0.05 and 0.42 < zf < 0.80 and abs(m.x) < 0.11 * HH:
+                HOLE_PTS.append(m.copy())
+    print('hole boundary pts', len(HOLE_PTS))
     bm2.to_mesh(me2); bm2.free()
     me2.update()
     print('m2 after del verts', len(me2.vertices), 'faces', len(me2.polygons))
 
-# ---- 模型1 → 只留头发 ----
+# ---- 模型1 → 头发 + 洞附近的衣服 ----
 before = set(bpy.context.scene.objects)
 bpy.ops.import_scene.gltf(filepath=M1)
 bpy.context.view_layer.update()
@@ -73,27 +68,45 @@ m1 = max([o for o in new_objs if o.type == 'MESH'], key=lambda o: len(o.data.ver
 apply_xf(m1)
 mask1 = json.load(open(MASK))['mask']
 me1 = m1.data
+
+# 洞点空间网格（给补衣服用）
+CELL = 0.5
+grid = {}
+for p in HOLE_PTS:
+    k = (round(p.x / CELL), round(p.y / CELL), round(p.z / CELL))
+    grid.setdefault(k, []).append(p)
+THR2 = (0.055 * (max(v.co.z for v in me1.vertices) - min(v.co.z for v in me1.vertices))) ** 2
+
+def near_hole(c):
+    kx, ky, kz = round(c.x / CELL), round(c.y / CELL), round(c.z / CELL)
+    for dx in (-1, 0, 1):
+        for dy in (-1, 0, 1):
+            for dz in (-1, 0, 1):
+                for p in grid.get((kx + dx, ky + dy, kz + dz), ()):
+                    if (c - p).length_squared < THR2:
+                        return True
+    return False
+
 bm1 = bmesh.new(); bm1.from_mesh(me1)
 bm1.verts.ensure_lookup_table()
 keep1 = set(i for i, v in enumerate(mask1) if v)
-if globals().get('HOLE'):
-    hx0, hx1, hz0, hz1 = HOLE
-    def _keep(f):
-        vh = sum(1 for v in f.verts if v.index in keep1)
-        if vh >= 3:
+
+def _keep(f):
+    vh = sum(1 for v in f.verts if v.index in keep1)
+    if vh >= 3:
+        return True
+    if vh == 0 and HOLE_PTS:
+        c = f.calc_center_median()
+        if c.y > 0.02 and near_hole(c):
             return True
-        if vh == 0:
-            c = f.calc_center_median()
-            return c.y > 0.02 and hx0 <= c.x <= hx1 and hz0 <= c.z <= hz1
-        return False
-    delf1 = [f for f in bm1.faces if not _keep(f)]
-else:
-    delf1 = [f for f in bm1.faces if sum(1 for v in f.verts if v.index in keep1) < 3]
+    return False
+
+delf1 = [f for f in bm1.faces if not _keep(f)]
 print('m1 faces', len(bm1.faces), 'del', len(delf1))
 bmesh.ops.delete(bm1, geom=delf1, context='FACES')
 bm1.to_mesh(me1); bm1.free()
 me1.update()
-print('m1 hair left verts', len(me1.vertices), 'faces', len(me1.polygons), 'bbox', bbox(m1))
+print('m1 kept verts', len(me1.vertices), 'faces', len(me1.polygons), 'bbox', bbox(m1))
 for o in new_objs:
     if o is not m1:
         bpy.data.objects.remove(o, do_unlink=True)
