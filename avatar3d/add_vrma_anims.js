@@ -43,11 +43,10 @@ const qid = [0, 0, 0, 1];
 
 // VRMA humanoid 名字 → 我们骨架的节点名
 const MAP = {
-  'hips': 'Hips', 'spine': 'Spine', 'chest': 'Chest', 'neck': 'Neck', 'head': 'Head',
+  // 先不驱动 hips/腿/脚：模型是分腿 A-pose 站姿，腿部旋转会造成穿模；只取上半身+手臂动作
+  'spine': 'Spine', 'chest': 'Chest', 'neck': 'Neck', 'head': 'Head',
   'leftShoulder': 'Shoulder.L', 'leftUpperArm': 'UpperArm.L', 'leftLowerArm': 'LowerArm.L', 'leftHand': 'Hand.L',
   'rightShoulder': 'Shoulder.R', 'rightUpperArm': 'UpperArm.R', 'rightLowerArm': 'LowerArm.R', 'rightHand': 'Hand.R',
-  'leftUpperLeg': 'UpperLeg.L', 'leftLowerLeg': 'LowerLeg.L', 'leftFoot': 'Foot.L',
-  'rightUpperLeg': 'UpperLeg.R', 'rightLowerLeg': 'LowerLeg.R', 'rightFoot': 'Foot.R',
 };
 // 动画文件名 → 我们的 clip 名
 const NAMES = {
