@@ -11,7 +11,25 @@ m = trimesh.load(inp, force='mesh', process=False)
 v = np.asarray(m.vertices, dtype=np.float32)
 f = np.asarray(m.faces, dtype=np.uint32)
 print('in verts', len(v), 'faces', len(f))
-vmapping, indices, uvs = xatlas.parametrize(v, f)
+
+vmapping = indices = uvs = None
+try:
+    atlas = xatlas.Atlas()
+    atlas.add_mesh(v, f)
+    co = xatlas.ChartOptions()
+    co.max_cost = 6.0
+    co.max_iterations = 2
+    po = xatlas.PackOptions()
+    po.resolution = 2048
+    po.padding = 4
+    po.bilinear = True
+    atlas.generate(co, po)
+    vmapping, indices, uvs = atlas[0]
+    print('atlas.generate ok')
+except Exception as e:
+    print('Atlas API failed:', repr(e))
+    vmapping, indices, uvs = xatlas.parametrize(v, f)
+
 nv = v[vmapping].astype(np.float64)
 nf = indices.astype(np.int64)
 print('out verts', len(nv), 'faces', len(nf), 'uv', uvs.shape)
