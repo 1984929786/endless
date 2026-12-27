@@ -1,0 +1,57 @@
+name: 贴图增强（锐化 8K）
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '包含 model.glb 的 Release tag'
+        required: true
+        default: 'userprev-20261227-0512'
+
+permissions:
+  contents: write
+
+jobs:
+  enh:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: 下载 GLB
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p in out
+          gh release download "$TAG" -R "${{ github.repository }}" -p model.glb -D in
+          ls -l in
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 贴图增强
+        run: |
+          set -euo pipefail
+          cd avatar3d
+          npm init -y > /dev/null 2>&1 || true
+          npm i sharp --no-fund --no-audit
+          node enhance_tex.js ../in/model.glb ../out/model.glb
+          ls -l ../out
+
+      - name: 发布
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          FILES=(out/*)
+          TAG="texenh-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" "${FILES[@]}" --title "贴图增强 $TAG" --notes "from ${{ inputs.tag }}" --repo "${{ github.repository }}"
+          echo "TAG=$TAG"

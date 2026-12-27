@@ -38,7 +38,7 @@ export function createGlbView(opt) {
 
   function setup() {
     renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.98;
@@ -73,7 +73,7 @@ export function createGlbView(opt) {
       new GLTFLoader().load(url, (g) => {
         const m = g.scene;
         root.add(m);
-        m.traverse((o) => { if (o.material && o.material.color) o.material.color.setRGB(1.06, 0.985, 0.88); });
+        m.traverse((o) => { if (o.material && o.material.color) o.material.color.setRGB(1.06, 0.985, 0.88); if (o.material && o.material.map) { o.material.map.anisotropy = 8; o.material.map.needsUpdate = true; } });
         try {
           root.updateMatrixWorld(true);
           let bb = new THREE.Box3().setFromObject(root);
