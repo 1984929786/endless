@@ -35,10 +35,10 @@
 <script type="module">
 import { createVrmView } from './real/vrmview.js';
 // 2026-12-28 挑选：只留手臂幅度小 / 姿态自然的动作（抬手过头类在本模型上袖摆僵硬，已下架）
-// 待机用 anim_weight_shift（自然站立微晃，循环无缝）
+// 待机用 anim_stand（自然站姿 + 呼吸）；四个手势裁掉原 clip 的腿，改钉在站姿上（下半身来自 anim_stand）
 const ACTIONS = {
-  idle:'anim_stand.vrma', hard_nod:'anim_hard_nod.vrma', head_shake:'anim_head_shake.vrma',
-  thankful:'anim_thankful.vrma', clapping:'anim_clapping.vrma',
+  idle:'anim_stand.vrma', hard_nod:'stand_hard_nod.vrma', head_shake:'stand_head_shake.vrma',
+  thankful:'stand_thankful.vrma', clapping:'stand_clapping.vrma',
   shoot:'VRMA_04.vrma', spin:'VRMA_05.vrma', squat:'VRMA_07.vrma'
 };
 
