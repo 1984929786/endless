@@ -34,13 +34,12 @@
 </script>
 <script type="module">
 import { createVrmView } from './real/vrmview.js';
+// 2026-12-28 挑选：只留手臂幅度小 / 姿态自然的动作（抬手过头类在本模型上袖摆僵硬，已下架）
+// 待机用 anim_weight_shift（自然站立微晃，循环无缝）
 const ACTIONS = {
-  idle:'VRMA_01.vrma', greeting:'VRMA_02.vrma', peace:'VRMA_03.vrma', shoot:'VRMA_04.vrma',
-  spin:'VRMA_05.vrma', pose:'VRMA_06.vrma', squat:'VRMA_07.vrma',
-  waving:'anim_waving.vrma', clapping:'anim_clapping.vrma', cute_think:'anim_cute_think.vrma',
-  excited:'anim_excited.vrma', hand_raise:'anim_hand_raise.vrma', hard_nod:'anim_hard_nod.vrma',
-  head_shake:'anim_head_shake.vrma', bashful:'anim_bashful.vrma', shrug:'anim_shrug.vrma',
-  thankful:'anim_thankful.vrma', weight_shift:'anim_weight_shift.vrma'
+  idle:'anim_weight_shift.vrma', hard_nod:'anim_hard_nod.vrma', head_shake:'anim_head_shake.vrma',
+  thankful:'anim_thankful.vrma', clapping:'anim_clapping.vrma',
+  shoot:'VRMA_04.vrma', spin:'VRMA_05.vrma', squat:'VRMA_07.vrma'
 };
 
 const errEl = document.getElementById('err');
@@ -59,7 +58,7 @@ async function ensureGlb(){
   glbLoading = true;
   hud.textContent = '生成3D加载中…';
   try {
-    glbPet = createVrmView({ canvas: cvglb, url: './real/real.vrm', animBase: './model/', actions: ACTIONS, oneshot: ['greeting'], idle: 'idle' });
+    glbPet = createVrmView({ canvas: cvglb, url: './real/real.vrm', animBase: './model/', actions: ACTIONS, oneshot: ['shoot','spin','squat'], idle: 'idle' });
     await glbPet.load();
     glbPet.start();
     const first = (glbPet.listClips && glbPet.listClips()[0]) || 'idle';
@@ -78,7 +77,7 @@ function mkBtn(label, fn){
   b.onclick = fn;
   return b;
 }
-const LBL = {greeting:'招呼',peace:'比耶',shoot:'射击',spin:'转圈',pose:'摆拍',squat:'深蹲',waving:'挥手',thankful:'鞠躬',clapping:'拍手',hand_raise:'举手',head_shake:'摇头',bashful:'害羞',weight_shift:'摇摆',shrug:'耸肩',hard_nod:'点头',cute_think:'思考',excited:'开心',idle:'待机',nod:'点头',bow:'鞠躬',sway:'摇摆'};
+const LBL = {shoot:'射击',spin:'转圈',squat:'深蹲',thankful:'鞠躬',clapping:'拍手',head_shake:'摇头',hard_nod:'点头',idle:'待机',nod:'点头',bow:'鞠躬'};
 function buildBar(){
   bar.innerHTML = '';
   const clips = (glbPet && glbPet.listClips) ? glbPet.listClips() : [];
