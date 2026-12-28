@@ -5,6 +5,15 @@ const fs = require('fs');
 const [, , STAND, SRC, OUT] = process.argv;
 
 const LEG = ['leftUpperLeg', 'leftLowerLeg', 'leftFoot', 'leftToes', 'rightUpperLeg', 'rightLowerLeg', 'rightFoot', 'rightToes'];
+// 手指放松微握（与 anim_stand 一致；单链手指权重）
+const FINGER = {
+  leftIndexProximal: [0, 0, -0.1564, 0.9877],
+  leftIndexIntermediate: [0, 0, -0.1045, 0.9945],
+  leftIndexDistal: [0, 0, -0.0698, 0.9976],
+  rightIndexProximal: [0, 0, 0.1564, 0.9877],
+  rightIndexIntermediate: [0, 0, 0.1045, 0.9945],
+  rightIndexDistal: [0, 0, 0.0698, 0.9976],
+};
 
 function readGLB(file) {
   const b = fs.readFileSync(file);
@@ -51,6 +60,10 @@ for (const ch of R.j.animations[0].channels) {
   const info = accInfo(R.j, R.bin, R.j.animations[0].samplers[ch.sampler].output);
   if (ch.target.path === 'rotation' && nm && LEG.includes(nm) && standQ[nm]) {
     for (let k = 0; k < info.count; k++) for (let c = 0; c < 4; c++) R.bin.writeFloatLE(standQ[nm][c], info.off + (k * 4 + c) * 4);
+    patched++;
+  } else if (ch.target.path === 'rotation' && nm && FINGER[nm]) {
+    const f = FINGER[nm];
+    for (let k = 0; k < info.count; k++) for (let c = 0; c < 4; c++) R.bin.writeFloatLE(f[c], info.off + (k * 4 + c) * 4);
     patched++;
   } else if (ch.target.path === 'rotation' && nm === 'hips') {
     for (let k = 0; k < info.count; k++) { R.bin.writeFloatLE(0, info.off + k * 16); R.bin.writeFloatLE(0, info.off + k * 16 + 4); R.bin.writeFloatLE(0, info.off + k * 16 + 8); R.bin.writeFloatLE(1, info.off + k * 16 + 12); }

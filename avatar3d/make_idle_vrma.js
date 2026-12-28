@@ -30,23 +30,32 @@ function qnorm(q) { const l = Math.hypot(...q) || 1; return q.map(x => x / l); }
 // ---------- 腿部目标姿态（由 tmp/legsolve2.js 解出；T-pose rest 的腿是错步的 + 偏外） ----------
 // 站直、膝/踝对称、脚朝前略外八、双脚并拢
 const LEG = {
-  leftUpperLeg: [0.0566, -0.0057, -0.0189, 0.9982],
-  leftLowerLeg: [0.0105, 0.0128, 0.0258, 0.9995],
-  leftFoot: [-0.1419, -0.095, -0.0396, 0.9845],
+  leftUpperLeg: [0.0566, -0.0064, -0.0238, 0.9981],
+  leftLowerLeg: [0.0106, 0.0051, -0.0143, 0.9998],
+  leftFoot: [-0.1406, -0.1094, -0.0051, 0.984],
   leftToes: [0, 0, 0, 1],
-  rightUpperLeg: [-0.1418, -0.0098, 0.0126, 0.9898],
-  rightLowerLeg: [0.0267, 0.0193, -0.002, 0.9995],
-  rightFoot: [-0.0546, 0.2648, 0.1633, 0.9488],
+  rightUpperLeg: [-0.1417, -0.0109, 0.0175, 0.9897],
+  rightLowerLeg: [0.0262, 0.0041, 0.036, 0.999],
+  rightFoot: [-0.0434, 0.2936, 0.1386, 0.9448],
   rightToes: [0, 0, 0, 1],
 };
-// 手臂：由 tmp/armsolve2.js 用 FK 解出 —— 两侧对称、手臂自然下垂略外张（手落在大腿旁）
+// 手臂：由 tmp/armsolve2.js 用 FK 解出 —— 两侧对称、贴身下垂微向前，手落在大腿旁
 const ARM = {
-  leftUpperArm: [0, -0.0133, -0.6553, 0.7552],
-  leftLowerArm: [0.134, 0.1042, -0.0041, 0.9855],
+  leftUpperArm: [0, -0.034, -0.6735, 0.7384],
+  leftLowerArm: [0.1611, 0.0784, 0.0061, 0.9838],
   leftHand: [0, 0, 0, 1],
-  rightUpperArm: [0, 0.0133, 0.6553, 0.7552],
-  rightLowerArm: [0.134, -0.1042, 0.0041, 0.9855],
+  rightUpperArm: [0, 0.034, 0.6735, 0.7384],
+  rightLowerArm: [0.1611, -0.0784, -0.0061, 0.9838],
   rightHand: [0, 0, 0, 1],
+};
+// 手指：稍微卷起（参考图里手是放松微握，不是张开扇子）
+const FINGER = {
+  leftIndexProximal: [0, 0, -0.1564, 0.9877],
+  leftIndexIntermediate: [0, 0, -0.1045, 0.9945],
+  leftIndexDistal: [0, 0, -0.0698, 0.9976],
+  rightIndexProximal: [0, 0, 0.1564, 0.9877],
+  rightIndexIntermediate: [0, 0, 0.1045, 0.9945],
+  rightIndexDistal: [0, 0, 0.0698, 0.9976],
 };
 // 躯干/头/肩归零（weight_shift 第 0 帧本身是歪的 → 两侧手臂不对称），只保留呼吸
 const ZERO = new Set(['spine', 'chest', 'upperChest', 'neck', 'head', 'leftShoulder', 'rightShoulder']);
@@ -81,6 +90,8 @@ for (const ch of anim.channels) {
     const q = LEG[nm]; fn = () => q;
   } else if (ARM[nm]) {
     const q = ARM[nm]; fn = () => q;
+  } else if (FINGER[nm]) {
+    const q = FINGER[nm]; fn = () => q;
   } else if (nm === 'hips') {
     fn = () => [0, 0, 0, 1];
   } else if (BREATH[nm] !== undefined) {

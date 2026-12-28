@@ -58,14 +58,14 @@ export function createVrmView(opt) {
     renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
     renderer.setPixelRatio(pr);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.98;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.06;
     scene = new THREE.Scene();
     camera = new THREE.PerspectiveCamera(30, 1, 0.01, 200);
-    scene.add(new THREE.HemisphereLight(0xfff4e4, 0x8a8f99, 1.25));
+    scene.add(new THREE.HemisphereLight(0xfff7f0, 0x8a8f99, 1.45));
     lightRig = new THREE.Group(); scene.add(lightRig);
-    const key = new THREE.DirectionalLight(0xfff1de, 1.9); key.position.set(1.2, 2.0, 2.4); lightRig.add(key);
-    const fill = new THREE.DirectionalLight(0xbfd4ff, 0.75); fill.position.set(-2, 1.0, 1.5); lightRig.add(fill);
-    const rim = new THREE.DirectionalLight(0xffe2c0, 0.9); rim.position.set(0, 1.8, -2.4); lightRig.add(rim);
+    const key = new THREE.DirectionalLight(0xfff8f0, 2.0); key.position.set(0.9, 1.6, 2.8); lightRig.add(key);
+    const fill = new THREE.DirectionalLight(0xc9d8ff, 0.85); fill.position.set(-2, 1.0, 1.5); lightRig.add(fill);
+    const rim = new THREE.DirectionalLight(0xffe2c0, 0.75); rim.position.set(0, 1.8, -2.4); lightRig.add(rim);
     root = new THREE.Group(); scene.add(root); clock = new THREE.Clock();
     try { canvas.style.touchAction = 'none'; } catch (_) {}
     // 一段式动作播完 → 自动回待机
