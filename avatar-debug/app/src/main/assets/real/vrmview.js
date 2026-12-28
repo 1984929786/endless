@@ -35,7 +35,7 @@ export function createVrmView(opt) {
   function setSize() {
     const W = canvas.clientWidth || innerWidth, H = canvas.clientHeight || innerHeight;
     renderer.setSize(W, H, false); camera.aspect = W / H; camera.updateProjectionMatrix();
-    updateCam();
+    fit();
   }
   function updateCam() {
     // 相机绕中心 (0, modelH/2, 0) 球面环视
