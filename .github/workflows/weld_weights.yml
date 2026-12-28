@@ -1,0 +1,48 @@
+name: 权重接缝焊接（修裂纹）
+
+# 现有 rigged.glb 的 UV 接缝两侧权重不一致（平滑操作把拆点当独立顶点）→ 动作时撕裂露背景。
+# 这里不重跑 Blender：直接对现有 Release 的 rigged.glb 做位置分组权重焊接，产出新 rigged.glb。
+on:
+  workflow_dispatch:
+    inputs:
+      rig_tag:
+        description: '输入 rigged.glb 的 Release tag'
+        required: true
+        default: 'urig-20261227-1547'
+
+permissions:
+  contents: write
+
+jobs:
+  weld:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: 下载 rigged.glb
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p in out
+          gh release download "${{ inputs.rig_tag }}" -R "${{ github.repository }}" -p rigged.glb -D in
+          ls -l in
+
+      - name: 焊接接缝权重
+        run: |
+          set -euo pipefail
+          node avatar3d/weld_weights.js in/rigged.glb out/rigged.glb | tee weld.log
+          grep -q 'after: groups diff>0.002: 0' weld.log
+
+      - name: 发布
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="weld-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" out/rigged.glb weld.log --title "权重焊接 $TAG" \
+            --notes "from ${{ inputs.rig_tag }}" --repo "${{ github.repository }}"
+          echo "TAG=$TAG"

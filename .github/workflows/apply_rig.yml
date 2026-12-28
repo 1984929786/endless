@@ -49,6 +49,18 @@ jobs:
           mv out/rigged_tp.glb out/rigged.glb
           ls -l out
 
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 焊接 UV 接缝权重（平滑会让拆点权重分叉→裂纹）
+        run: |
+          set -euo pipefail
+          node avatar3d/weld_weights.js out/rigged.glb out/rigged_w.glb | tee weld.log
+          grep -q 'after: groups diff>0.002: 0' weld.log
+          mv out/rigged_w.glb out/rigged.glb
+
       - name: 发布
         if: always()
         env:
@@ -59,5 +71,5 @@ jobs:
           FILES=(out/*)
           if [ ${#FILES[@]} -eq 0 ]; then echo 'no files'; exit 1; fi
           TAG="urig-$(date +%Y%m%d-%H%M)"
-          gh release create "$TAG" "${FILES[@]}" --title "UniRig 全模绑骨 $TAG" --notes "full=${{ inputs.full_tag }} rig=${{ inputs.rig_tag }}" --repo "${{ github.repository }}"
+          gh release create "$TAG" "${FILES[@]}" --title "UniRig 全模绑骨 $TAG" --notes "full=${{ inputs.full_tag }} rig=${{ inputs.rig_tag }} · 含接缝权重焊接" --repo "${{ github.repository }}"
           echo "TAG=$TAG"

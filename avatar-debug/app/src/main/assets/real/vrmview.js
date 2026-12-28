@@ -56,6 +56,15 @@ export function createVrmView(opt) {
         vrm = g.userData.vrm;
         root.add(vrm.scene);
         try {
+          const maxA = renderer.capabilities && renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 1;
+          if (maxA > 1) vrm.scene.traverse((o) => {
+            if (o.isMesh && o.material) for (const k of ['map', 'normalMap']) {
+              const t = o.material[k];
+              if (t) { t.anisotropy = Math.min(maxA, 8); t.needsUpdate = true; }
+            }
+          });
+        } catch (_) {}
+        try {
           root.updateMatrixWorld(true);
           const bb = new THREE.Box3().setFromObject(root);
           const sz = bb.getSize(new THREE.Vector3()); modelH = sz.y || 1.5;
@@ -82,8 +91,9 @@ export function createVrmView(opt) {
       const clip = clipCache[name];
       const act = mixer.clipAction(clip); act.reset();
       act.setLoop(THREE.LoopRepeat, Infinity);
-      if (curAction && curAction !== act) curAction.fadeOut(0.25);
-      act.setEffectiveWeight(1).fadeIn(0.25).play();
+      // 首个动作直接满权重（避免开场 0.25s 停在 T-pose）
+      if (curAction && curAction !== act) { curAction.fadeOut(0.25); act.setEffectiveWeight(1).fadeIn(0.25).play(); }
+      else { act.setEffectiveWeight(1).play(); }
       curAction = act;
       return true;
     } catch (e) { console.error(e); return false; }
