@@ -11,6 +11,8 @@ export function createVrmView(opt) {
   const canvas = opt.canvas, url = opt.url;
   const animBase = opt.animBase || './model/';
   const actions = opt.actions || {};
+  const oneshot = new Set(opt.oneshot || []);   // 一段式动作（播完回待机，避免循环点跳帧）
+  const idleName = opt.idle || 'idle';
   let renderer, scene, camera, root, clock, vrm = null, mixer = null;
   let modelH = 1.5, running = false, raf = null, yaw = 0.15, pitch = 0;
   let drag = false, lastX = 0, lastY = 0, curAction = null;
@@ -39,6 +41,8 @@ export function createVrmView(opt) {
     const fill = new THREE.DirectionalLight(0xbfd4ff, 0.75); fill.position.set(-2, 1.0, 1.5); scene.add(fill);
     const rim = new THREE.DirectionalLight(0xffe2c0, 0.9); rim.position.set(0, 1.8, -2.4); scene.add(rim);
     root = new THREE.Group(); scene.add(root); clock = new THREE.Clock();
+    // 一段式动作播完 → 自动回待机
+    // (mixer 在 load() 里创建，见下)
     canvas.addEventListener('pointerdown', (e) => { drag = true; lastX = e.clientX; lastY = e.clientY; try { canvas.setPointerCapture(e.pointerId); } catch (_) {} });
     canvas.addEventListener('pointermove', (e) => {
       if (!drag) return;
@@ -72,6 +76,9 @@ export function createVrmView(opt) {
           vrm.scene.position.x -= c.x; vrm.scene.position.y -= c.y - modelH * 0.5; vrm.scene.position.z -= c.z;
         } catch (_) {}
         mixer = new THREE.AnimationMixer(vrm.scene);
+        mixer.addEventListener('finished', (e) => {
+          if (e.action === curAction && oneShotName && oneshot.has(oneShotName)) { oneShotName = null; playClip(idleName); }
+        });
         setSize(); resolve();
       }, undefined, (e) => reject(e));
     });
@@ -84,13 +91,15 @@ export function createVrmView(opt) {
     if (!a) throw new Error('no vrmAnimation ' + file);
     animCache[name] = a; return a;
   }
+  let oneShotName = null; // 当前播放的一段式动作名
   async function playClip(name) {
     if (!vrm || !mixer) return false;
     try {
       if (!clipCache[name]) { const a = await loadAnim(name); clipCache[name] = createVRMAnimationClip(a, vrm); }
       const clip = clipCache[name];
       const act = mixer.clipAction(clip); act.reset();
-      act.setLoop(THREE.LoopRepeat, Infinity);
+      if (oneshot.has(name)) { act.setLoop(THREE.LoopOnce, 1); act.clampWhenFinished = true; oneShotName = name; }
+      else { act.setLoop(THREE.LoopRepeat, Infinity); oneShotName = null; }
       // 首个动作直接满权重（避免开场 0.25s 停在 T-pose）
       if (curAction && curAction !== act) { curAction.fadeOut(0.25); act.setEffectiveWeight(1).fadeIn(0.25).play(); }
       else { act.setEffectiveWeight(1).play(); }

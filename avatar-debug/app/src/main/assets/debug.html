@@ -59,7 +59,7 @@ async function ensureGlb(){
   glbLoading = true;
   hud.textContent = '生成3D加载中…';
   try {
-    glbPet = createVrmView({ canvas: cvglb, url: './real/real.vrm', animBase: './model/', actions: ACTIONS });
+    glbPet = createVrmView({ canvas: cvglb, url: './real/real.vrm', animBase: './model/', actions: ACTIONS, oneshot: ['greeting'], idle: 'idle' });
     await glbPet.load();
     glbPet.start();
     const first = (glbPet.listClips && glbPet.listClips()[0]) || 'idle';

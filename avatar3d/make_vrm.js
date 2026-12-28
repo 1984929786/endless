@@ -15,6 +15,10 @@ const HB = {
   rightShoulder: 'Shoulder.R', rightUpperArm: 'UpperArm.R', rightLowerArm: 'LowerArm.R', rightHand: 'Hand.R',
   leftUpperLeg: 'UpperLeg.L', leftLowerLeg: 'LowerLeg.L', leftFoot: 'Foot.L', leftToes: 'Toe.L',
   rightUpperLeg: 'UpperLeg.R', rightLowerLeg: 'LowerLeg.R', rightFoot: 'Foot.R', rightToes: 'Toe.R',
+  // UniRig 每只手只给了一条 3 节指骨链（bone_10-12 / 17-19，权重覆盖整排手指）→ 映射成食指链，
+  // VRMA 的食指通道就会带动整排手指（不然手一直是平板，动作像假人）
+  leftIndexProximal: 'bone_10', leftIndexIntermediate: 'bone_11', leftIndexDistal: 'bone_12',
+  rightIndexProximal: 'bone_17', rightIndexIntermediate: 'bone_18', rightIndexDistal: 'bone_19',
 };
 const humanBones = {};
 for (const [k, nm] of Object.entries(HB)) {
