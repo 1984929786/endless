@@ -49,6 +49,36 @@ bpy.ops.object.mode_set(mode='OBJECT')
 print('bones', [b.name for b in arm.data.bones])
 
 # 4) 每个全分辨率 mesh：建组 → Data Transfer 权重 → Armature
+
+def weld_seam_weights(m, nd=4):
+    """按位置把 UV 拆点的权重焊接一致。
+    必须在烘 T-pose 之前做：vertex_group_smooth 在拓扑上平滑，拆点互不相连→两侧权重不一致（最大差 0.28）
+    → to_tpose 应用骨架时把接缝烘开成 1~20mm 的裂缝；之后再焊就来不及了。"""
+    names = {g.index: g.name for g in m.vertex_groups}
+    buckets = {}
+    for v in m.data.vertices:
+        k = (round(v.co.x, nd), round(v.co.y, nd), round(v.co.z, nd))
+        buckets.setdefault(k, []).append(v.index)
+    changed = 0
+    for k, idxs in buckets.items():
+        if len(idxs) < 2:
+            continue
+        acc = {}
+        for idx in idxs:
+            for g in m.data.vertices[idx].groups:
+                nm = names[g.group]
+                acc[nm] = acc.get(nm, 0.0) + g.weight
+        items = sorted(acc.items(), key=lambda kv: -kv[1])[:4]
+        tot = sum(w for _, w in items) or 1.0
+        for idx in idxs:
+            v = m.data.vertices[idx]
+            for g in list(v.groups):
+                m.vertex_groups[names[g.group]].remove([idx])
+            for nm, w in items:
+                m.vertex_groups[nm].add([idx], w / tot, 'REPLACE')
+            changed += 1
+    print('weld_seam_weights:', changed, 'verts /', len(buckets), 'pos groups')
+
 for m in full_meshes:
     for b in arm.data.bones:
         if b.name not in m.vertex_groups:
@@ -82,6 +112,11 @@ for m in full_meshes:
     am = m.modifiers.new('Armature', 'ARMATURE')
     am.object = arm
     m.parent = arm
+    # 烘 T-pose 前焊死 UV 拆点的权重，否则接缝会烘开成裂缝
+    try:
+        weld_seam_weights(m)
+    except Exception as e:
+        print('weld_seam_weights failed', repr(e))
 
 # 5) 删掉减面 mesh，导出
 bpy.data.objects.remove(dm, do_unlink=True)
