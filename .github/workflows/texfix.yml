@@ -1,0 +1,60 @@
+name: 贴图边距修复（BFS 填充）
+
+# 截图/预览里手臂轮廓上的深色毛边：图集岛边界落在像素中心附近时（尤其掠射角高 mip），
+# 双线性/mip 会把邻岛（头发）颜色混进来。原图集 40% 填充区是生成模型乱糊的邻居色。
+# 这里把“真正被 UV 三角形覆盖”之外的像素全部按最近覆盖像素 BFS 填满，UV/覆盖区像素不动。
+on:
+  workflow_dispatch:
+    inputs:
+      rig_tag:
+        description: '输入 rigged.glb 的 Release tag'
+        required: true
+        default: 'weld-20261228-1236'
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: 下载 rigged.glb
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p in out
+          gh release download "${{ inputs.rig_tag }}" -R "${{ github.repository }}" -p rigged.glb -D in
+          ls -l in
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 贴图边距 BFS 填充（base 8K + normal 4K）
+        run: |
+          set -euo pipefail
+          cd avatar3d
+          npm init -y > /dev/null 2>&1 || true
+          npm i sharp --no-fund --no-audit
+          node tex_fix.js ../in/rigged.glb ../out/rigged.glb --preview ../out/base_preview.png
+          ls -l ../out
+
+      - name: 发布
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          FILES=(out/*)
+          TAG="texfix-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" "${FILES[@]}" --title "贴图边距修复 $TAG" \
+            --notes "from ${{ inputs.rig_tag }}" --repo "${{ github.repository }}"
+          echo "TAG=$TAG"
