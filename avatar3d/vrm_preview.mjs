@@ -5,6 +5,7 @@ const ROOT = process.cwd();
 const VRM = process.argv[2];
 const OUT = process.argv[3] || 'out';
 const ANIMS = (process.argv[4] || 'anim_bashful.vrma,anim_waving.vrma').split(',');
+const TIMES = (process.argv[5] || '0.4,1.0').split(',').map(Number);
 fs.mkdirSync(OUT, { recursive: true });
 const LIB = '/app/src/main/assets/ui/lib';
 const AMOD = '/app/src/main/assets/ui/model';
@@ -68,7 +69,7 @@ await page.waitForFunction(()=>window.__done===true,null,{timeout:180000});
 const err=await page.evaluate(()=>window.__err);
 if(err){console.error('LOAD ERR',err);process.exit(1);}
 for(const a of ANIMS){
-  for(const t of [0.4,1.0]){
+  for(const t of TIMES){
     const dur=await page.evaluate(([f,tt])=>window.__show(f,tt),[a,t]);
     await page.waitForTimeout(150);
     await page.screenshot({path:path.join(OUT,`vrm_${a.replace(/\.vrma$/,'')}_${t}.png`)});

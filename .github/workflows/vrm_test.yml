@@ -15,6 +15,10 @@ on:
         description: '逗号分隔的 vrma 名'
         required: true
         default: 'anim_bashful.vrma,anim_waving.vrma,anim_clapping.vrma,anim_weight_shift.vrma,anim_excited.vrma,anim_hand_raise.vrma'
+      times:
+        description: '逗号分隔的采样时间（秒）'
+        required: false
+        default: '0.4,1.0'
 
 permissions:
   contents: write
@@ -60,7 +64,7 @@ jobs:
       - name: 用 three-vrm 渲染 VRMA 动作
         run: |
           set -euo pipefail
-          node avatar3d/vrm_preview.mjs ${{ inputs.model_path }} out ${{ inputs.anims }}
+          node avatar3d/vrm_preview.mjs ${{ inputs.model_path }} out ${{ inputs.anims }} "${{ inputs.times }}"
           ls -l out
 
       - name: 发布
