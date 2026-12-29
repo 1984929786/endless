@@ -1,7 +1,21 @@
-// 验证：CSP `default-src 'self'` 是否会拦 <video src=blob:>（返回 MEDIA_ERR 4）
+// 验证：CSP `default-src 'self'` 是否拦 <video src=blob:>；以及 SW 去 CSP 后是否恢复
 // 用法: node avatar3d/csp_media_test.mjs
 import http from 'http';
 import { chromium } from 'playwright';
+
+const SW = `self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener('fetch', (e) => {
+  if (e.request.mode !== 'navigate') return;
+  e.respondWith((async () => {
+    try {
+      const res = await fetch(e.request);
+      const h = new Headers(res.headers);
+      h.delete('content-security-policy');
+      return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+    } catch (err) { return fetch(e.request); }
+  })());
+});`;
 
 const PAGE = `<!doctype html><meta charset="utf-8"><body><script>
 (async () => {
@@ -18,7 +32,6 @@ const PAGE = `<!doctype html><meta charset="utf-8"><body><script>
     rec.stop();
     await stopped;
     const blob = new Blob(chunks, { type: 'video/webm' });
-    window.__sz = blob.size;
     const url = URL.createObjectURL(blob);
     const v = document.createElement('video'); v.muted = true; v.preload = 'auto';
     window.__res = await new Promise((resolve) => {
@@ -35,12 +48,19 @@ const PAGE = `<!doctype html><meta charset="utf-8"><body><script>
 })();
 </script></body>`;
 
-for (const mode of ['csp', 'nocsp']) {
+const REG = `<script>navigator.serviceWorker.register('/xdseed-sw.js',{scope:'/'}).catch(()=>{});</script>`;
+
+for (const mode of ['csp', 'nocsp', 'csp+sw']) {
   const server = http.createServer((req, res) => {
     if (req.url === '/page') {
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      if (mode === 'csp') res.setHeader('Content-Security-Policy', "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' ws: wss:");
-      res.end(PAGE);
+      if (mode !== 'nocsp') res.setHeader('Content-Security-Policy', "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' ws: wss:");
+      res.end(mode === 'csp+sw' ? PAGE.replace('<body>', '<body>' + REG) : PAGE);
+      return;
+    }
+    if (req.url === '/xdseed-sw.js') {
+      res.setHeader('Content-Type', 'application/javascript');
+      res.end(SW);
       return;
     }
     res.statusCode = 404; res.end();
@@ -51,12 +71,18 @@ for (const mode of ['csp', 'nocsp']) {
   const page = await browser.newPage();
   const msgs = [];
   page.on('console', m => msgs.push(m.text()));
-  page.on('pageerror', e => msgs.push('PAGEERR ' + e.message));
   await page.goto(`http://127.0.0.1:${port}/page`);
   await page.waitForFunction(() => window.__res !== undefined, null, { timeout: 20000 }).catch(() => {});
-  const res = await page.evaluate(() => window.__res);
-  const sz = await page.evaluate(() => window.__sz);
-  console.log(mode, '=>', res, 'blobsz', sz, '|', msgs.join(' || ').slice(0, 400));
+  let res = await page.evaluate(() => window.__res);
+  if (mode === 'csp+sw') {
+    const first = res;
+    await page.evaluate(() => navigator.serviceWorker.ready.then(() => true)).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.reload();
+    await page.waitForFunction(() => window.__res !== undefined, null, { timeout: 20000 }).catch(() => {});
+    res = 'first=' + first + ' | afterReload=' + (await page.evaluate(() => window.__res));
+  }
+  console.log(mode, '=>', res, '|', msgs.filter(x => /csp|content security/i.test(x)).join(' || ').slice(0, 300));
   await browser.close();
   server.close();
 }
