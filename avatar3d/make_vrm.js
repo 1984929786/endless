@@ -20,7 +20,7 @@ const HB = {
   leftIndexProximal: 'bone_10', leftIndexIntermediate: 'bone_11', leftIndexDistal: 'bone_12',
   rightIndexProximal: 'bone_17', rightIndexIntermediate: 'bone_18', rightIndexDistal: 'bone_19',
 };
-if (byName['bone_33'] !== undefined) { // 34 骨版（20261229 新模型）：两条链/手（拇指 10-12/20-22 + 四指 13-15/23-25）
+if (byName['bone_25'] !== undefined) { // 34 骨版（20261229 新模型）：两条链/手（拇指 10-12/20-22 + 四指 13-15/23-25）
   HB.leftIndexProximal = 'bone_13'; HB.leftIndexIntermediate = 'bone_14'; HB.leftIndexDistal = 'bone_15';
   HB.rightIndexProximal = 'bone_23'; HB.rightIndexIntermediate = 'bone_24'; HB.rightIndexDistal = 'bone_25';
   HB.leftThumbMetacarpal = 'bone_10'; HB.leftThumbProximal = 'bone_11'; HB.leftThumbDistal = 'bone_12';

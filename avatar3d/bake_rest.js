@@ -50,7 +50,7 @@ for (const ch of A.j.animations[0].channels) {
 const { j, bin } = loadGlb(IN);
 const byName = {};
 j.nodes.forEach((n, i) => { if (n.name) byName[n.name] = i; });
-if (byName['bone_33'] !== undefined) { // 34 骨版（20261229 新模型）
+if (byName['bone_25'] !== undefined) { // 34 骨版（20261229 新模型）
   HB.leftIndexProximal = 'bone_13'; HB.leftIndexIntermediate = 'bone_14'; HB.leftIndexDistal = 'bone_15';
   HB.rightIndexProximal = 'bone_23'; HB.rightIndexIntermediate = 'bone_24'; HB.rightIndexDistal = 'bone_25';
   HB.leftThumbMetacarpal = 'bone_10'; HB.leftThumbProximal = 'bone_11'; HB.leftThumbDistal = 'bone_12';
