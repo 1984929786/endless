@@ -43,6 +43,10 @@ jobs:
           set -euo pipefail
           assimp export in/model.fbx out/model.glb
           ls -l out/model.glb
+          # assimp 导出的 images[].mimeType 为空 → GLTFLoader 拒绝加载纹理，必须补上
+          node avatar3d/fix_glb_mime.mjs out/model.glb out/model_fix.glb
+          mv out/model_fix.glb out/model.glb
+          ls -l out/model.glb
 
       - name: Set up Node 22
         uses: actions/setup-node@v4
