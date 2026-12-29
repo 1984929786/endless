@@ -11,6 +11,10 @@ on:
         description: 'UniRig 输出的 model.glb(减面已绑骨) Release tag'
         required: true
         default: 'unirig-20261227-1413'
+      do_tpose:
+        description: '1 = 跑 to_tpose（老模型 A-pose 用；新模型本来就是 T-pose → 填 0）'
+        required: false
+        default: '1'
 
 permissions:
   contents: write
@@ -45,8 +49,12 @@ jobs:
         run: |
           set -euo pipefail
           blender -b -P avatar3d/apply_rig.py -- in/full/model.glb in/rig/model.glb out/rigged.glb
-          blender -b -P avatar3d/to_tpose.py -- out/rigged.glb out/rigged_tp.glb
-          mv out/rigged_tp.glb out/rigged.glb
+          if [ "${{ inputs.do_tpose }}" != "0" ]; then
+            blender -b -P avatar3d/to_tpose.py -- out/rigged.glb out/rigged_tp.glb
+            mv out/rigged_tp.glb out/rigged.glb
+          else
+            echo 'skip to_tpose (do_tpose=0)'
+          fi
           ls -l out
 
       - name: Set up Node 22
