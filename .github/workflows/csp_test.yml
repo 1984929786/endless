@@ -1,0 +1,25 @@
+name: CSP 媒体测试
+
+on:
+  workflow_dispatch:
+
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 装 playwright
+        run: |
+          set -euo pipefail
+          cd avatar3d
+          npm init -y > /dev/null 2>&1 || true
+          npm i playwright --no-fund --no-audit
+          npx playwright install --with-deps chromium
+      - name: 跑测试
+        run: node avatar3d/csp_media_test.mjs
