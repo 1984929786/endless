@@ -68,6 +68,11 @@ await page.goto(`http://127.0.0.1:${port}/preview.html?vrm=${encodeURIComponent(
 await page.waitForFunction(()=>window.__done===true,null,{timeout:180000});
 const err=await page.evaluate(()=>window.__err);
 if(err){console.error('LOAD ERR',err);process.exit(1);}
+if (ANIMS.length === 1 && ANIMS[0] === '-') {
+  await page.waitForTimeout(200);
+  await page.screenshot({path:path.join(OUT,'vrm_rest.png')});
+  console.log('shot rest (no animation)');
+} else {
 for(const a of ANIMS){
   for(const t of TIMES){
     const dur=await page.evaluate(([f,tt])=>window.__show(f,tt),[a,t]);
@@ -75,5 +80,6 @@ for(const a of ANIMS){
     await page.screenshot({path:path.join(OUT,`vrm_${a.replace(/\.vrma$/,'')}_${t}.png`)});
     console.log('shot',a,t,'dur',dur);
   }
+}
 }
 await browser.close(); server.close(); console.log('done');

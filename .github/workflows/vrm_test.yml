@@ -19,6 +19,10 @@ on:
         description: '逗号分隔的采样时间（秒）'
         required: false
         default: '0.4,1.0'
+      bake_rest:
+        description: '1 = 先把 anim_stand 站姿烘焙进静止姿态（模型不带动画就是自然站姿）'
+        required: false
+        default: '0'
 
 permissions:
   contents: write
@@ -45,7 +49,12 @@ jobs:
       - name: 生成 VRM
         run: |
           set -euo pipefail
-          node avatar3d/make_vrm.js in/rigged.glb out/real.vrm
+          if [ "${{ inputs.bake_rest }}" = "1" ]; then
+            node avatar3d/bake_rest.js in/rigged.glb app/src/main/assets/ui/model/anim_stand.vrma in/rigged_posed.glb
+            node avatar3d/make_vrm.js in/rigged_posed.glb out/real.vrm
+          else
+            node avatar3d/make_vrm.js in/rigged.glb out/real.vrm
+          fi
           ls -l out
 
       - name: Set up Node 22
