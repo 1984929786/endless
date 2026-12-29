@@ -1,0 +1,58 @@
+name: 贴图缩到 4K
+
+# 新 FBX 自带 8192×8192 JPEG（43MB），WebView 里加载不动/爆内存 → 缩到 4096 再往下走管线。
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '包含 model.glb 的 Release tag'
+        required: true
+      size:
+        description: '目标边长'
+        required: false
+        default: '4096'
+      quality:
+        description: 'JPEG 质量'
+        required: false
+        default: '88'
+
+permissions:
+  contents: write
+
+jobs:
+  tex:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: 下载 GLB
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p in out
+          gh release download "$TAG" -R "${{ github.repository }}" -p model.glb -D in
+          ls -l in
+
+      - name: 缩贴图
+        run: |
+          set -euo pipefail
+          cd avatar3d
+          npm init -y > /dev/null 2>&1 || true
+          npm i sharp --no-fund --no-audit
+          cd ..
+          node avatar3d/tex_resize.js in/model.glb out/model.glb ${{ inputs.size }} ${{ inputs.quality }}
+          ls -l out
+
+      - name: 发布
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="tex4k-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" out/model.glb --title "贴图缩放 $TAG" --notes "from ${{ inputs.tag }} size=${{ inputs.size }} q=${{ inputs.quality }}" --repo "${{ github.repository }}"
+          echo "TAG=$TAG"
