@@ -1,0 +1,20 @@
+name: HF 探测（临时工具）
+
+on:
+  workflow_dispatch:
+    inputs:
+      path:
+        description: 'HF API 路径（如 /api/spaces?search=unirig&limit=20）'
+        required: true
+        default: '/api/spaces?search=unirig&limit=20'
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: curl
+        run: |
+          set -euo pipefail
+          curl -sS --max-time 60 "https://huggingface.co${{ inputs.path }}" | head -c 6000
+          echo
