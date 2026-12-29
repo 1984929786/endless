@@ -15,6 +15,15 @@ RENAME = {
     'bone_24': 'UpperLeg.R', 'bone_25': 'LowerLeg.R', 'bone_26': 'Foot.R', 'bone_27': 'Toe.R',
 }
 
+RENAME34 = {
+    'bone_0': 'Hips', 'bone_1': 'Spine', 'bone_2': 'Chest', 'bone_3': 'UpperChest', 'bone_4': 'Neck', 'bone_5': 'Head',
+    'bone_6': 'Shoulder.L', 'bone_7': 'UpperArm.L', 'bone_8': 'LowerArm.L', 'bone_9': 'Hand.L',
+    'bone_16': 'Shoulder.R', 'bone_17': 'UpperArm.R', 'bone_18': 'LowerArm.R', 'bone_19': 'Hand.R',
+    'bone_26': 'UpperLeg.L', 'bone_27': 'LowerLeg.L', 'bone_28': 'Foot.L', 'bone_29': 'Toe.L',
+    'bone_30': 'UpperLeg.R', 'bone_31': 'LowerLeg.R', 'bone_32': 'Foot.R', 'bone_33': 'Toe.R',
+}
+# 34 骨版（20261229 新模型）：多了一条拇指链 bone_10-12 / bone_20-22，其余整体后移
+
 # 1) 导入全分辨率模型
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=FULL)
@@ -33,6 +42,9 @@ print('new', [(o.name, o.type) for o in new_objs])
 if len(arms) != 1 or len(deci) < 1:
     raise SystemExit('expected 1 armature + >=1 mesh from rigged file')
 arm = arms[0]
+if len(arm.data.bones) == 34:
+    RENAME = RENAME34
+    print('use RENAME34 (34 bones)')
 dm = max(deci, key=lambda o: len(o.data.vertices))  # Ignore 辅助球等小 mesh
 for o in deci:
     if o is not dm:
