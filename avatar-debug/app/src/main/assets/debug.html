@@ -34,12 +34,8 @@
 </script>
 <script type="module">
 import { createVrmView } from './real/vrmview.js';
-// 2026-12-28 挑选：只留自然动作；点头/摇头/鞠躬 已下架（姿势诡异）
-// 待机用 anim_stand（自然站姿 + 呼吸）；拍手钉在站姿上（下半身来自 anim_stand）
-const ACTIONS = {
-  idle:'anim_stand.vrma', clapping:'stand_clapping.vrma',
-  shoot:'VRMA_04.vrma', spin:'VRMA_05.vrma', squat:'VRMA_07.vrma'
-};
+// 2026-12-29 道友：先只看建模初始状态，不放任何动作
+const ACTIONS = {};
 
 const errEl = document.getElementById('err');
 function showErr(m){ errEl.style.display='block'; errEl.textContent += m + '\n'; }
@@ -57,11 +53,9 @@ async function ensureGlb(){
   glbLoading = true;
   hud.textContent = '生成3D加载中…';
   try {
-    glbPet = createVrmView({ canvas: cvglb, url: './real/real.vrm', animBase: './model/', actions: ACTIONS, oneshot: ['shoot','spin','squat'], idle: 'idle' });
+    glbPet = createVrmView({ canvas: cvglb, url: './real/real.vrm', animBase: './model/', actions: ACTIONS, oneshot: [], idle: '' });
     await glbPet.load();
     glbPet.start();
-    const first = (glbPet.listClips && glbPet.listClips()[0]) || 'idle';
-    if (glbPet.playClip) glbPet.playClip(first);
     hud.textContent = '';
   } catch (e) {
     showErr('生成3D load: ' + (e && e.message || e));
@@ -76,11 +70,10 @@ function mkBtn(label, fn){
   b.onclick = fn;
   return b;
 }
-const LBL = {shoot:'射击',spin:'转圈',squat:'深蹲',thankful:'鞠躬',clapping:'拍手',head_shake:'摇头',hard_nod:'点头',idle:'待机',nod:'点头',bow:'鞠躬'};
 function buildBar(){
   bar.innerHTML = '';
   const clips = (glbPet && glbPet.listClips) ? glbPet.listClips() : [];
-  for (const c of clips) bar.appendChild(mkBtn(LBL[c] || c, ()=>{ if (glbPet) glbPet.playClip(c); }));
+  for (const c of clips) bar.appendChild(mkBtn(c, ()=>{ if (glbPet) glbPet.playClip(c); }));
   bar.appendChild(mkBtn('正对', ()=>{ if (glbPet) glbPet.setYaw(0); }));
   bar.appendChild(mkBtn('重置', ()=>{ if (glbPet) glbPet.resize(); }));
 }

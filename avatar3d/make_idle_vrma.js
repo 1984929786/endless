@@ -41,21 +41,21 @@ const LEG = {
 };
 // 手臂：由 tmp/armsolve2.js 用 FK 解出 —— 两侧对称、贴身下垂微向前，手落在大腿旁
 const ARM = {
-  leftUpperArm: [0, -0.034, -0.6735, 0.7384],
-  leftLowerArm: [0.1611, 0.0784, 0.0061, 0.9838],
+  leftUpperArm: [0, -0.0332, -0.6547, 0.7552],
+  leftLowerArm: [0.1613, 0.0686, 0.0085, 0.9845],
   leftHand: [0, 0, 0, 1],
-  rightUpperArm: [0, 0.034, 0.6735, 0.7384],
-  rightLowerArm: [0.1611, -0.0784, -0.0061, 0.9838],
+  rightUpperArm: [0, 0.0332, 0.6547, 0.7552],
+  rightLowerArm: [0.1613, -0.0686, -0.0085, 0.9845],
   rightHand: [0, 0, 0, 1],
 };
 // 手指：稍微卷起（参考图里手是放松微握，不是张开扇子）
 const FINGER = {
-  leftIndexProximal: [0, 0, -0.1564, 0.9877],
-  leftIndexIntermediate: [0, 0, -0.1045, 0.9945],
-  leftIndexDistal: [0, 0, -0.0698, 0.9976],
-  rightIndexProximal: [0, 0, 0.1564, 0.9877],
-  rightIndexIntermediate: [0, 0, 0.1045, 0.9945],
-  rightIndexDistal: [0, 0, 0.0698, 0.9976],
+  leftIndexProximal: [0, 0, -0.0872, 0.9962],
+  leftIndexIntermediate: [0, 0, -0.0523, 0.9986],
+  leftIndexDistal: [0, 0, -0.0349, 0.9994],
+  rightIndexProximal: [0, 0, 0.0872, 0.9962],
+  rightIndexIntermediate: [0, 0, 0.0523, 0.9986],
+  rightIndexDistal: [0, 0, 0.0349, 0.9994],
 };
 // 躯干/头/肩归零（weight_shift 第 0 帧本身是歪的 → 两侧手臂不对称），只保留呼吸
 const ZERO = new Set(['spine', 'chest', 'upperChest', 'neck', 'head', 'leftShoulder', 'rightShoulder']);
