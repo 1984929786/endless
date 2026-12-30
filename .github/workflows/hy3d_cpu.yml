@@ -29,7 +29,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --upgrade pip
-          pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cpu
           pip install "transformers==4.46.0" "diffusers==0.30.0" "accelerate==1.1.1" \
             "safetensors==0.4.4" "numpy==1.24.4" scipy einops pandas \
             opencv-python-headless imageio scikit-image "trimesh==4.4.7" pygltflib \
