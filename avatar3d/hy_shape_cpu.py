@@ -17,6 +17,18 @@ steps = int(os.environ.get('STEPS', '30'))
 dt = os.environ.get('DTYPE', 'fp16')
 dtype = torch.bfloat16 if dt == 'bf16' else (torch.float16 if dt == 'fp16' else torch.float32)
 
+# 省内存：ckpt 用 mmap 读 + 模型用 fp16 初始化，避免 6.6G ckpt + 13G fp32 模型同时驻留
+_orig_load = torch.load
+
+def _mmap_load(*a, **k):
+    if len(a) >= 1 and isinstance(a[0], str) and a[0].endswith('.ckpt'):
+        k.setdefault('mmap', True)
+    return _orig_load(*a, **k)
+
+torch.load = _mmap_load
+if dtype == torch.float16:
+    torch.set_default_dtype(torch.float16)
+
 mem('start')
 print('loading pipeline', dt, flush=True)
 t0 = time.time()
