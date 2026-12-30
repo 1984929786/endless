@@ -33,7 +33,7 @@ jobs:
           pip install "transformers==4.46.0" "diffusers==0.30.0" "accelerate==1.1.1" \
             "safetensors==0.4.4" "numpy==1.24.4" scipy einops pandas \
             opencv-python-headless imageio scikit-image "trimesh==4.4.7" pygltflib \
-            xatlas omegaconf pyyaml tqdm "rembg==2.0.65" onnxruntime
+            xatlas omegaconf pyyaml tqdm "rembg==2.0.65" onnxruntime "pymeshlab==2022.2.post3" "pygltflib==1.16.3"
 
       - name: 克隆引擎
         run: git clone --depth 1 https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1.git /tmp/hy
