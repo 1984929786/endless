@@ -9,6 +9,9 @@ on:
       steps:
         description: 'num_inference_steps'
         default: '30'
+      dtype:
+        description: 'fp16/bf16/fp32'
+        default: 'fp16'
 
 permissions:
   contents: write
@@ -42,6 +45,7 @@ jobs:
         env:
           OCT: ${{ inputs.oct }}
           STEPS: ${{ inputs.steps }}
+          DTYPE: ${{ inputs.dtype }}
         run: |
           set -euo pipefail
           mkdir -p out
