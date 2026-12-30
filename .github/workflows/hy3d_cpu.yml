@@ -1,0 +1,60 @@
+name: Hunyuan3D 2.1 shape CPU (384)
+
+on:
+  workflow_dispatch:
+    inputs:
+      oct:
+        description: 'octree_resolution'
+        default: '384'
+      steps:
+        description: 'num_inference_steps'
+        default: '30'
+
+permissions:
+  contents: write
+
+jobs:
+  shape:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: 安装依赖
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install "transformers==4.46.0" "diffusers==0.30.0" "accelerate==1.1.1" \
+            "safetensors==0.4.4" "numpy==1.24.4" scipy einops pandas \
+            opencv-python-headless imageio scikit-image "trimesh==4.4.7" pygltflib \
+            xatlas omegaconf pyyaml tqdm "rembg==2.0.65" onnxruntime
+
+      - name: 克隆引擎
+        run: git clone --depth 1 https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1.git /tmp/hy
+
+      - name: 生成形状
+        env:
+          OCT: ${{ inputs.oct }}
+          STEPS: ${{ inputs.steps }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          python avatar3d/hy_shape_cpu.py avatar3d/ref3d/hy384_in.png out/shape.glb
+
+      - name: 发布到 Release
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="hycpu-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" out/shape.glb \
+            --title "Hunyuan3D 2.1 CPU $TAG" \
+            --notes "CPU 384 形状生成 · commit ${{ github.sha }}" \
+            --repo "${{ github.repository }}"
