@@ -1,0 +1,25 @@
+{
+  "steps": [
+    {
+      "space": "VAST-AI/TripoSG",
+      "api": "/image_to_3d",
+      "args": {
+        "image": "FILE:avatar3d/ref3d/hy384_in.png",
+        "seed": 0,
+        "num_inference_steps": 50,
+        "guidance_scale": 7,
+        "simplify": true,
+        "target_face_num": 100000
+      }
+    },
+    {
+      "space": "VAST-AI/TripoSG",
+      "api": "/run_texture",
+      "args": {
+        "image": "FILE:avatar3d/ref3d/hy384_in.png",
+        "mesh_path": "PREV",
+        "seed": 0
+      }
+    }
+  ]
+}
