@@ -1,10 +1,12 @@
 import json, sys, os, shutil, tempfile
 
+
 def find_glbs(res):
     cands = []
+
     def walk(v):
         if isinstance(v, str):
-            if v.endswith('.glb') or '.glb?' in v or v.endswith('.glb?download=true'):
+            if v.endswith('.glb') or '.glb?' in v:
                 cands.append(v)
         elif isinstance(v, (list, tuple)):
             for x in v:
@@ -12,8 +14,25 @@ def find_glbs(res):
         elif isinstance(v, dict):
             for x in v.values():
                 walk(x)
+
     walk(res)
     return cands
+
+
+def find_first_str(res):
+    if isinstance(res, str):
+        return res
+    if isinstance(res, (list, tuple)):
+        for x in res:
+            s = find_first_str(x)
+            if s:
+                return s
+    if isinstance(res, dict):
+        for x in res.values():
+            s = find_first_str(x)
+            if s:
+                return s
+    return ''
 
 
 def main():
@@ -24,34 +43,34 @@ def main():
         spec = json.load(f)
 
     steps = spec.get('steps') or [spec]
+    state = {'prev': None, 'prev_text': ''}
 
-    def conv(v, prev):
+    def conv(v):
         if isinstance(v, str) and v == 'PREV':
-            return handle_file(prev)
-        if isinstance(v, str) and v.startswith('PREV:'):
-            return handle_file(prev)
+            return handle_file(state['prev'])
+        if isinstance(v, str) and v == 'PREVSTR':
+            print('PREVSTR', repr(state['prev_text'])[:200], flush=True)
+            return state['prev_text']
         if isinstance(v, str) and v.startswith('FILE:'):
             p = v[5:]
             print('input file', p, os.path.getsize(p) if os.path.exists(p) else 'MISSING', flush=True)
             return handle_file(p)
         if isinstance(v, list):
-            return [conv(x, prev) for x in v]
+            return [conv(x) for x in v]
         if isinstance(v, dict):
-            return {k: conv(x, prev) for k, x in v.items()}
+            return {k: conv(x) for k, x in v.items()}
         return v
 
-    prev = None
     last_glb = None
     for i, step in enumerate(steps):
         client = Client(step['space'])
         print('connected', step['space'], flush=True)
         if 'args_list' in step:
-            al = conv(step['args_list'], prev)
-            res = client.predict(*al, api_name=step['api'])
+            res = client.predict(*conv(step['args_list']), api_name=step['api'])
         else:
-            args = conv(step.get('args', {}), prev)
-            res = client.predict(api_name=step['api'], **args)
+            res = client.predict(api_name=step['api'], **conv(step.get('args', {})))
         print('STEP', i, step['api'], 'RESULT', repr(res)[:1500], flush=True)
+        state['prev_text'] = find_first_str(res)
         cands = find_glbs(res)
         if not cands:
             print('NO_GLB_IN_STEP', i, flush=True)
@@ -65,12 +84,12 @@ def main():
         else:
             import urllib.request
             urllib.request.urlretrieve(src, tmp)
-        prev = tmp
+        state['prev'] = tmp
         last_glb = tmp
         print('STEP', i, 'saved', tmp, os.path.getsize(tmp), flush=True)
 
     if not last_glb:
-        print('NO_GLLB_FINAL')
+        print('NO_GLB_FINAL')
         sys.exit(2)
     os.makedirs(os.path.dirname(out) or '.', exist_ok=True)
     shutil.copy(last_glb, out)
