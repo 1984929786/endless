@@ -1,0 +1,18 @@
+{
+  "space": "hugging-apps/trellis-2-turbo",
+  "api": "/generate",
+  "args": {
+    "image": "FILE:avatar3d/ref3d/hy384_in.png",
+    "resolution": "1024",
+    "seed": 0,
+    "randomize_seed": false,
+    "decimation_target": 300000,
+    "texture_size": 4096,
+    "ss_steps": 20,
+    "ss_guidance": 7.5,
+    "shape_steps": 12,
+    "shape_guidance": 1,
+    "tex_steps": 16,
+    "tex_guidance": 1
+  }
+}
