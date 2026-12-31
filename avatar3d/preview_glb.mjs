@@ -52,6 +52,9 @@ loader.load(glb, (g) => {
   const c = bb.getCenter(new THREE.Vector3());
   const Hh = size.y || 1.5;
   const dist = (Hh / 0.9) / (2 * Math.tan(camera.fov * Math.PI / 360));
+  camera.near = Math.max(0.01, dist / 1000);
+  camera.far = Math.max(200, dist * 10);
+  camera.updateProjectionMatrix();
   camera.position.set(c.x, c.y, c.z + dist);
   camera.lookAt(c.x, c.y - Hh * 0.02, c.z);
   console.log('DBG size', size.toArray().join(','), 'center', c.toArray().join(','), 'dist', dist);
