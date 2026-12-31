@@ -2,6 +2,11 @@
   "steps": [
     {
       "space": "VAST-AI/TripoSG",
+      "api": "/start_session",
+      "args": {}
+    },
+    {
+      "space": "VAST-AI/TripoSG",
       "api": "/image_to_3d",
       "args": {
         "image": "FILE:avatar3d/ref3d/hy384_in.png",

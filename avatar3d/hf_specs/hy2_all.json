@@ -1,0 +1,19 @@
+{
+  "space": "tencent/Hunyuan3D-2",
+  "api": "/generation_all",
+  "args": {
+    "caption": null,
+    "image": "FILE:avatar3d/ref3d/hy384_in.png",
+    "mv_image_front": null,
+    "mv_image_back": null,
+    "mv_image_left": null,
+    "mv_image_right": null,
+    "steps": 30,
+    "guidance_scale": 5,
+    "seed": 1234,
+    "octree_resolution": 256,
+    "check_box_rembg": true,
+    "num_chunks": 8000,
+    "randomize_seed": false
+  }
+}
