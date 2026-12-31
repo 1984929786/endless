@@ -1,0 +1,9 @@
+{
+  "space": "Keyuushd/trellis2-split",
+  "api": "/extract_glb",
+  "args": {
+    "state_id": "096ee49cf477484f",
+    "decimation_target": 300000,
+    "texture_size": 2048
+  }
+}
