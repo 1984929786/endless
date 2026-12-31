@@ -45,8 +45,12 @@ def main():
     for i, step in enumerate(steps):
         client = Client(step['space'])
         print('connected', step['space'], flush=True)
-        args = conv(step.get('args', {}), prev)
-        res = client.predict(api_name=step['api'], **args)
+        if 'args_list' in step:
+            al = conv(step['args_list'], prev)
+            res = client.predict(*al, api_name=step['api'])
+        else:
+            args = conv(step.get('args', {}), prev)
+            res = client.predict(api_name=step['api'], **args)
         print('STEP', i, step['api'], 'RESULT', repr(res)[:1500], flush=True)
         cands = find_glbs(res)
         if not cands:

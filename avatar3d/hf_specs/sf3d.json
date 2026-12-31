@@ -1,0 +1,5 @@
+{
+  "space": "stabilityai/stable-fast-3d",
+  "api": "/run_button",
+  "args_list": ["FILE:avatar3d/ref3d/hy384_in.png", "0.85", true, "None", "-1", "1024"]
+}
