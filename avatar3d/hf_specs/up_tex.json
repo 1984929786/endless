@@ -1,0 +1,11 @@
+{
+  "space": "Upsampler/trellis-2",
+  "api": "/texture_mesh",
+  "args": {
+    "mesh_file": "FILE:avatar3d/gen/v3_2mv.glb",
+    "image": "FILE:avatar3d/ref3d/hy384_in.png",
+    "seed": -1,
+    "resolution": "1024",
+    "texture_size": 4096
+  }
+}
