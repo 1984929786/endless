@@ -1,4 +1,4 @@
-import json, sys, os, shutil
+import json, sys, os, shutil, tempfile
 
 def find_glbs(res):
     cands = []
@@ -55,7 +55,7 @@ def main():
                 sys.exit(2)
             continue
         src = cands[0]
-        tmp = f'/tmp/_step{i}.glb'
+        tmp = os.path.join(tempfile.gettempdir(), f'_step{i}.glb')
         if os.path.exists(src):
             shutil.copy(src, tmp)
         else:
