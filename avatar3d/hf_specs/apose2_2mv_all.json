@@ -1,0 +1,19 @@
+{
+  "space": "tencent/Hunyuan3D-2mv",
+  "api": "/generation_all",
+  "args": {
+    "caption": null,
+    "image": null,
+    "mv_image_front": "FILE:avatar3d/ref3d/apose2/front.jpg",
+    "mv_image_back": "FILE:avatar3d/ref3d/apose2/back.jpg",
+    "mv_image_left": "FILE:avatar3d/ref3d/apose2/side.jpg",
+    "mv_image_right": "FILE:avatar3d/ref3d/apose2/right.jpg",
+    "steps": 30,
+    "guidance_scale": 5,
+    "seed": 1234,
+    "octree_resolution": 384,
+    "check_box_rembg": true,
+    "num_chunks": 8000,
+    "randomize_seed": false
+  }
+}
