@@ -1,0 +1,12 @@
+{
+  "space": "mrfakename/Z-Image-Turbo",
+  "api": "/generate_image",
+  "args": {
+    "prompt": "一只橘猫蹲在木桌上，窗边自然光，写实照片",
+    "height": 768,
+    "width": 768,
+    "num_inference_steps": 9,
+    "seed": 42,
+    "randomize_seed": true
+  }
+}

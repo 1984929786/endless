@@ -1,13 +1,17 @@
 import json, sys, os, shutil, tempfile
 
 
-def find_glbs(res):
-    cands = []
+def find_files(res):
+    glbs = []
+    imgs = []
 
     def walk(v):
         if isinstance(v, str):
-            if v.endswith('.glb') or '.glb?' in v:
-                cands.append(v)
+            low = v.lower()
+            if low.endswith('.glb') or '.glb?' in low:
+                glbs.append(v)
+            elif low.endswith(('.png', '.jpg', '.jpeg', '.webp')):
+                imgs.append(v)
         elif isinstance(v, (list, tuple)):
             for x in v:
                 walk(x)
@@ -16,7 +20,7 @@ def find_glbs(res):
                 walk(x)
 
     walk(res)
-    return cands
+    return glbs + imgs
 
 
 def find_first_str(res):
@@ -61,7 +65,7 @@ def main():
             return {k: conv(x) for k, x in v.items()}
         return v
 
-    last_glb = None
+    last_file = None
     for i, step in enumerate(steps):
         client = Client(step['space'])
         print('connected', step['space'], flush=True)
@@ -71,28 +75,29 @@ def main():
             res = client.predict(api_name=step['api'], **conv(step.get('args', {})))
         print('STEP', i, step['api'], 'RESULT', repr(res)[:1500], flush=True)
         state['prev_text'] = find_first_str(res)
-        cands = find_glbs(res)
+        cands = find_files(res)
         if not cands:
-            print('NO_GLB_IN_STEP', i, flush=True)
+            print('NO_FILE_IN_STEP', i, flush=True)
             if i == len(steps) - 1:
                 sys.exit(2)
             continue
         src = cands[0]
-        tmp = os.path.join(tempfile.gettempdir(), f'_step{i}.glb')
+        ext = os.path.splitext(src.split('?')[0])[1] or '.bin'
+        tmp = os.path.join(tempfile.gettempdir(), f'_step{i}{ext}')
         if os.path.exists(src):
             shutil.copy(src, tmp)
         else:
             import urllib.request
             urllib.request.urlretrieve(src, tmp)
         state['prev'] = tmp
-        last_glb = tmp
+        last_file = tmp
         print('STEP', i, 'saved', tmp, os.path.getsize(tmp), flush=True)
 
-    if not last_glb:
-        print('NO_GLB_FINAL')
+    if not last_file:
+        print('NO_FILE_FINAL')
         sys.exit(2)
     os.makedirs(os.path.dirname(out) or '.', exist_ok=True)
-    shutil.copy(last_glb, out)
+    shutil.copy(last_file, out)
     print('SAVED', out, os.path.getsize(out), flush=True)
 
 
