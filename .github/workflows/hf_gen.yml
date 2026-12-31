@@ -42,11 +42,13 @@ jobs:
           pip install -q gradio_client
 
       - name: Run HF space
+        shell: bash
         run: |
           python avatar3d/hf_gen.py "${{ inputs.spec }}" "out/${{ inputs.out }}"
           ls -la out/
 
       - name: Commit result
+        shell: bash
         if: success()
         run: |
           mkdir -p avatar3d/gen
