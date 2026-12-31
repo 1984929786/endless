@@ -1,7 +1,7 @@
 name: HF 空间生成（CI IP 绕额度）
 
 # 用 GitHub runner 的 IP 去调 HF Space 的 gradio API，避开本机 IP 的 ZeroGPU 额度限制。
-# spec: 仓库内 JSON（space/api/args），args 里 FILE: 前缀表示本地图片路径。
+# spec: 仓库内 JSON（space/api/args 或 steps[]），args 里 FILE: 前缀表示本地图片路径。
 # 产物提交回 avatar3d/gen/<out>。
 on:
   workflow_dispatch:
@@ -14,13 +14,17 @@ on:
         description: '输出文件名（写到 avatar3d/gen/）'
         required: true
         default: 'gen.glb'
+      os:
+        description: 'runner 系统（换 IP 池试试）'
+        required: false
+        default: 'ubuntu-24.04'
 
 permissions:
   contents: write
 
 jobs:
   gen:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.os }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
@@ -34,20 +38,17 @@ jobs:
 
       - name: Install gradio_client
         run: |
-          set -euo pipefail
           python -m pip install --upgrade pip -q
           pip install -q gradio_client
 
       - name: Run HF space
         run: |
-          set -euo pipefail
           python avatar3d/hf_gen.py "${{ inputs.spec }}" "out/${{ inputs.out }}"
           ls -la out/
 
       - name: Commit result
         if: success()
         run: |
-          set -euo pipefail
           mkdir -p avatar3d/gen
           cp "out/${{ inputs.out }}" "avatar3d/gen/${{ inputs.out }}"
           git config user.name "ci-bot"
