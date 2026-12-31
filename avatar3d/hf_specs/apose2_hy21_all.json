@@ -1,5 +1,5 @@
 {
-  "space": "tencent/Hunyuan3D-2.1",
+  "space": "https://tencent-hunyuan3d-2-1.hf.space",
   "api": "/generation_all",
   "args": {
     "image": "FILE:avatar3d/ref3d/apose2/front.jpg",
