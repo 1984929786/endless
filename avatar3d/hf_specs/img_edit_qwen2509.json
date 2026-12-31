@@ -1,0 +1,17 @@
+{
+  "space": "Qwen/Qwen-Image-Edit-2509",
+  "api": "/infer",
+  "args": {
+    "images": [
+      "FILE:avatar3d/ref3d/apose.jpg"
+    ],
+    "prompt": "把图中女孩的长发全部梳到背后，头发披在背后、不再垂在胸前，露出双肩和锁骨，保持人物、姿势、服装和其他一切不变。",
+    "seed": 0,
+    "randomize_seed": true,
+    "true_guidance_scale": 4,
+    "num_inference_steps": 8,
+    "height": 256,
+    "width": 256,
+    "rewrite_prompt": false
+  }
+}
