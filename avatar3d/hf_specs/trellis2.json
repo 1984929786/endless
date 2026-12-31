@@ -1,0 +1,23 @@
+{
+  "space": "microsoft/TRELLIS.2",
+  "api": "/generate_glb",
+  "args": {
+    "image": "FILE:avatar3d/ref3d/hy384_in.png",
+    "seed": 0,
+    "resolution": "1024",
+    "ss_guidance_strength": 7.5,
+    "ss_guidance_rescale": 0.7,
+    "ss_sampling_steps": 12,
+    "ss_rescale_t": 5,
+    "shape_slat_guidance_strength": 7.5,
+    "shape_slat_guidance_rescale": 0.5,
+    "shape_slat_sampling_steps": 12,
+    "shape_slat_rescale_t": 3,
+    "tex_slat_guidance_strength": 1,
+    "tex_slat_guidance_rescale": 0,
+    "tex_slat_sampling_steps": 12,
+    "tex_slat_rescale_t": 3,
+    "decimation_target": 300000,
+    "texture_size": 2048
+  }
+}
