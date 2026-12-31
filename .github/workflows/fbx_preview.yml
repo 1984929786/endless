@@ -5,9 +5,13 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: '包含 model.fbx 的 Release tag'
-        required: true
+        description: '包含 model.fbx 的 Release tag（url 为空时用）'
+        required: false
         default: 'qqdl-20261227-0504'
+      url:
+        description: 'FBX 直链（优先于 tag）'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -31,10 +35,15 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.tag }}
+          URL: ${{ inputs.url }}
         run: |
           set -euo pipefail
           mkdir -p in out
-          gh release download "$TAG" -R "${{ github.repository }}" -p model.fbx -D in
+          if [ -n "$URL" ]; then
+            curl -fsSL -o in/model.fbx "$URL"
+          else
+            gh release download "$TAG" -R "${{ github.repository }}" -p model.fbx -D in
+          fi
           ls -l in
           assimp info in/model.fbx | head -80 || true
 
