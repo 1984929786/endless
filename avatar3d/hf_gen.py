@@ -1,4 +1,9 @@
-import json, sys, os, shutil, tempfile
+import json, sys, os, shutil, tempfile, io
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
 
 
 def find_files(res):
@@ -43,7 +48,7 @@ def main():
     from gradio_client import Client, handle_file
     spec_path = sys.argv[1]
     out = sys.argv[2]
-    with open(spec_path, 'r') as f:
+    with open(spec_path, 'r', encoding='utf-8') as f:
         spec = json.load(f)
 
     steps = spec.get('steps') or [spec]
