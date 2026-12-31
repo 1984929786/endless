@@ -1,0 +1,11 @@
+{
+  "space": "Upsampler/trellis-2",
+  "api": "/image_to_glb",
+  "args": {
+    "image": "FILE:avatar3d/ref3d/hy384_in.png",
+    "seed": -1,
+    "resolution": "1024",
+    "decimation_target": 200000,
+    "texture_size": 2048
+  }
+}
