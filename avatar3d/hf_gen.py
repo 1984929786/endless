@@ -23,7 +23,7 @@ def main():
     with open(spec_path, 'r') as f:
         spec = json.load(f)
 
-    steps = spec.get('steps') or [{'space': spec['space'], 'api': spec['api'], 'args': spec.get('args', {})}]
+    steps = spec.get('steps') or [spec]
 
     def conv(v, prev):
         if isinstance(v, str) and v == 'PREV':
