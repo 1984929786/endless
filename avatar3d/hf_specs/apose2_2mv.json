@@ -1,5 +1,5 @@
 {
-  "space": "tencent-hunyuan3d-2mv",
+  "space": "tencent/Hunyuan3D-2mv",
   "api": "/shape_generation",
   "args": {
     "caption": null,
