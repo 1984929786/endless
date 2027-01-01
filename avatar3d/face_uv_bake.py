@@ -98,6 +98,17 @@ scene.cycles.samples = 1
 scene.render.bake.margin = 4
 bpy.ops.object.bake(type='EMIT')
 print('bake done')
+# bake 写进 image buffer 的是线性值，但 image 标为 sRGB → 导出会发黑。手动做 sRGB 编码。
+nn = SIZE * SIZE
+px = np.empty(nn * 4, dtype=np.float32)
+img.pixels.foreach_get(px)
+px = px.reshape(-1, 4)
+rgb = np.clip(px[:, :3], 0.0, 1.0)
+srgb = np.where(rgb <= 0.0031308, rgb * 12.92, 1.055 * np.power(rgb, 1 / 2.4) - 0.055)
+px[:, :3] = srgb
+img.pixels.foreach_set(px.reshape(-1))
+img.update()
+print('gamma fixed', float(px[:, :3].mean()))
 
 # 新材质
 nm = bpy.data.materials.new('HeadMat')
