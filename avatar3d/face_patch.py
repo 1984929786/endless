@@ -224,7 +224,10 @@ blen, btype = struct.unpack_from('<II', raw, boff)
 bin_ = bytearray(raw[boff + 8:boff + 8 + blen])
 
 img_idx = gj['materials'][0]['pbrMetallicRoughness']['baseColorTexture']['index']
-tex_idx = gj['textures'][img_idx]['source']
+te = gj['textures'][img_idx]
+tex_idx = te.get('source') or te.get('extensions', {}).get('EXT_texture_webp', {}).get('source')
+if tex_idx is None:
+    raise SystemExit('texture source missing: ' + repr(te))
 bv_idx = gj['images'][tex_idx]['bufferView']
 bv = gj['bufferViews'][bv_idx]
 old_off = bv.get('byteOffset', 0)
@@ -244,6 +247,9 @@ for k, b in enumerate(gj['bufferViews']):
         b['byteOffset'] = off + delta
 gj['bufferViews'][bv_idx]['byteLength'] = len(new_bytes)
 gj['images'][tex_idx]['mimeType'] = 'image/png'
+gj['textures'][img_idx] = {'source': tex_idx}
+if 'EXT_texture_webp' in gj.get('extensionsUsed', []):
+    pass
 gj['buffers'][0]['byteLength'] = len(bin_)
 
 jbytes = json.dumps(gj, separators=(',', ':')).encode('utf-8')
