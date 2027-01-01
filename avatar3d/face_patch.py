@@ -62,6 +62,7 @@ print('mesh', len(verts), len(faces), 'tex', TW, TH)
 
 # ---- 视图定义：dir = 朝向（面的外法线方向），ua = 该视图画面里的“右”方向 ----
 ONLY = os.environ.get('VIEWS', 'front')
+HARD = os.environ.get('HARD', '1') == '1'
 _all = [
     dict(name='front', dir=np.array([0., 0., 1.]), ua=np.array([1., 0., 0.]), file='front_w.jpg'),
     dict(name='back', dir=np.array([0., 0., -1.]), ua=np.array([-1., 0., 0.]), file='back_w.jpg'),
@@ -85,8 +86,8 @@ for v in views:
 up = 1  # Y
 lo, hi = verts.min(axis=0), verts.max(axis=0)
 height = float(hi[up] - lo[up])
-cut = hi[up] - 0.32 * height
-fade = 0.025 * height
+cut = hi[up] - (0.30 if HARD else 0.32) * height
+fade = (0.004 if HARD else 0.025) * height
 score_v = np.clip((verts[:, up] - (cut - fade)) / fade, 0.0, 1.0)
 
 # ---- 全模型 bbox → 各视图人物 bbox 的线性映射 ----
@@ -152,7 +153,7 @@ for fi in range(len(faces)):
             xi = int(round(X)); yi = int(round(Y))
             if xi < 0 or yi < 0 or xi >= IW or yi >= IH or not msk[yi, xi]:
                 continue
-            w = w_ang * float(np.clip(wreg, 0.0, 1.0))
+            w = 1.0 if HARD else w_ang * float(np.clip(wreg, 0.0, 1.0))
             c_px = img[yi, xi]
             cur = out_tex[py, px, :3].astype(np.float64)
             out_tex[py, px, :3] = np.clip((1.0 - w) * cur + w * c_px.astype(np.float64), 0, 255).astype(np.uint8)
