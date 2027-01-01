@@ -63,6 +63,7 @@ print('mesh', len(verts), len(faces), 'tex', TW, TH)
 # ---- 视图定义：dir = 朝向（面的外法线方向），ua = 该视图画面里的“右”方向 ----
 ONLY = os.environ.get('VIEWS', 'front')
 HARD = os.environ.get('HARD', '1') == '1'
+CLOSEUP = os.environ.get('CLOSEUP', '0') == '1'
 _all = [
     dict(name='front', dir=np.array([0., 0., 1.]), ua=np.array([1., 0., 0.]), file='front_w.jpg'),
     dict(name='back', dir=np.array([0., 0., -1.]), ua=np.array([-1., 0., 0.]), file='back_w.jpg'),
@@ -131,6 +132,26 @@ def _jump(prof, min_ratio=1.2):
 
 def estimate_affine(v):
     bx0, bx1, by0, by1 = v['bbox']
+    if CLOSEUP:
+        # 特写图：头图上下边缘 = 发顶 .. 颈根；用 mesh 的头顶/颈跳变做锚
+        mp = _mesh_prof()
+        mi = _jump(mp[3:]); mi = mi + 3 if mi >= 0 else -1
+        ym = 0.5 * (mp[mi][0] + mp[mi - 1][0]) if mi >= 0 else hi[1] - 0.155 * height
+        sy = (by1 - by0) / max(hi[1] - ym, 1e-6)
+        ty = by0 + sy * hi[1]
+        yc = 0.5 * (hi[1] + ym)
+        m = (verts[:, 1] <= yc + 0.01) & (verts[:, 1] > yc - 0.01) & (verts[:, 2] > 0)
+        wm = float(verts[m, 0].max() - verts[m, 0].min()) if m.any() else 0.1
+        xc_m = 0.5 * float(verts[m, 0].max() + verts[m, 0].min()) if m.any() else 0.0
+        Yc = int(0.5 * (by0 + by1))
+        row = v['mask'][Yc]
+        cols = np.where(row)[0]
+        wi = float(cols.max() - cols.min()) if len(cols) else wm * sy
+        xc_i = 0.5 * float(cols.min() + cols.max()) if len(cols) else 0.5 * (bx0 + bx1)
+        sx = wi / max(wm, 1e-6)
+        tx = xc_i - sx * xc_m
+        print('aff closeup: ym', round(ym, 3), 'sx', round(sx, 1), 'sy', round(sy, 1), 'tx', round(tx, 1), 'ty', round(ty, 1))
+        return tx, sx, ty, sy, ym, None
     s0 = (by1 - by0) / max(height, 1e-9)
     cx = (bx0 + bx1) * 0.5
     tx0 = cx - 0.5 * (lo[0] + hi[0]) * s0

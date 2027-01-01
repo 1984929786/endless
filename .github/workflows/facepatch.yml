@@ -15,6 +15,10 @@ on:
         description: '输出文件名（写到 avatar3d/gen/）'
         required: true
         default: 'ap4_face4v.glb'
+      closeup:
+        description: '脸部特写模式 1/0'
+        required: false
+        default: '0'
 
 permissions:
   contents: write
@@ -35,6 +39,8 @@ jobs:
           python -m pip install --upgrade pip -q
           pip install -q numpy pillow trimesh
       - name: 四视图投影
+        env:
+          CLOSEUP: ${{ inputs.closeup }}
         run: |
           python avatar3d/face_patch.py "${{ inputs.glb }}" "out/${{ inputs.out }}" "${{ inputs.views }}"
           ls -l "out/${{ inputs.out }}"
