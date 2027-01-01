@@ -1,13 +1,16 @@
-// UniRig 的 bone_0..N → VRM 标准骨名（28 骨版映射，跟 apply_rig.py RENAME 一致）
+// UniRig 输出 bone_N → VRM 标准骨名（按几何位置判定的映射，2027-01-01 qq 模型 28 骨版）
+// 布局：0 hips → 9 spine → 10 chest → 11 upperChest → 26 neck → 27 head
+//       left(+X): leg 1,2,3,4 / arm 19,20,21,22 / fingers 23,24,25
+//       right(−X): leg 5,6,7,8 / arm 12,13,14,15 / fingers 16,17,18
 // 用法: node rename_vrm_bones.js in.glb out.glb
 const fs = require('fs');
 const [, , IN, OUT] = process.argv;
 const MAP = {
-  bone_0: 'Hips', bone_1: 'Spine', bone_2: 'Chest', bone_3: 'UpperChest', bone_4: 'Neck', bone_5: 'Head',
-  bone_6: 'Shoulder.L', bone_7: 'UpperArm.L', bone_8: 'LowerArm.L', bone_9: 'Hand.L',
-  bone_13: 'Shoulder.R', bone_14: 'UpperArm.R', bone_15: 'LowerArm.R', bone_16: 'Hand.R',
-  bone_20: 'UpperLeg.L', bone_21: 'LowerLeg.L', bone_22: 'Foot.L', bone_23: 'Toe.L',
-  bone_24: 'UpperLeg.R', bone_25: 'LowerLeg.R', bone_26: 'Foot.R', bone_27: 'Toe.R',
+  bone_0: 'Hips', bone_9: 'Spine', bone_10: 'Chest', bone_11: 'UpperChest', bone_26: 'Neck', bone_27: 'Head',
+  bone_19: 'Shoulder.L', bone_20: 'UpperArm.L', bone_21: 'LowerArm.L', bone_22: 'Hand.L',
+  bone_12: 'Shoulder.R', bone_13: 'UpperArm.R', bone_14: 'LowerArm.R', bone_15: 'Hand.R',
+  bone_1: 'UpperLeg.L', bone_2: 'LowerLeg.L', bone_3: 'Foot.L', bone_4: 'Toe.L',
+  bone_5: 'UpperLeg.R', bone_6: 'LowerLeg.R', bone_7: 'Foot.R', bone_8: 'Toe.R',
 };
 const b = fs.readFileSync(IN);
 const jl = b.readUInt32LE(12);
