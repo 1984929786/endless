@@ -70,11 +70,12 @@ views = [
 for v in views:
     img = Image.open(os.path.join(VIEWS_DIR, v['file'])).convert('RGB')
     arr = np.array(img)
-    mask = (arr.min(axis=2) < 246)
-    ys, xs = np.where(mask)
+    mask = (arr.min(axis=2) < 230)
+    col = mask.sum(axis=0); row = mask.sum(axis=1)
+    xs = np.where(col >= 4)[0]; ys = np.where(row >= 4)[0]
     v['arr'] = arr
     v['mask'] = mask
-    v['bbox'] = (xs.min(), xs.max(), ys.min(), ys.max())
+    v['bbox'] = (int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max()))
     print('view', v['name'], img.size, 'bbox', v['bbox'])
 
 # ---- 头部/头发区域（顶部 36%，带羽化） ----
