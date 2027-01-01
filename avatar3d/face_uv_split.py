@@ -50,7 +50,7 @@ bpy.ops.object.mode_set(mode='EDIT')
 bpy.ops.mesh.select_all(action='SELECT')
 nl = head.data.uv_layers.new(name='HeadUV')
 head.data.uv_layers.active = nl
-bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.002,
+bpy.ops.uv.smart_project(angle_limit=math.radians(89), island_margin=0.0005,
                          area_weight=0.0, correct_aspect=True, scale_to_bounds=True)
 bpy.ops.object.mode_set(mode='OBJECT')
 print('uv layers', [l.name for l in head.data.uv_layers])
