@@ -9,7 +9,7 @@
      写回贴图（用带羽化的权重，避免硬边）。
   4. 导出 GLB。
 """
-import sys, numpy as np
+import os, sys, numpy as np
 from PIL import Image
 import trimesh
 
@@ -31,6 +31,7 @@ def load_glb(path):
     return scene, meshes
 
 
+os.makedirs(os.path.dirname(GLB_OUT) or '.', exist_ok=True)
 scene, meshes = load_glb(GLB_IN)
 m = meshes[0]
 print('mesh verts', len(m.vertices), 'faces', len(m.faces), 'has_uv', m.visual.uv is not None)
@@ -94,8 +95,8 @@ def sample_ref(cx, cy):
     return ref[yi, xi].astype(np.float64)
 
 
-def tex_at(u, v):
-    x = u * TW - 0.5; y = (1.0 - v) * TH - 0.5
+def tex_at(u, v, vflip=False):
+    x = u * TW - 0.5; y = ((v if vflip else 1.0 - v)) * TH - 0.5
     xi = int(round(x)); yi = int(round(y))
     if xi < 0 or yi < 0 or xi >= TW or yi >= TH:
         return None
@@ -112,41 +113,37 @@ fc = verts[faces[sel]].mean(axis=1)
 
 for dsign in (1, -1):
     for usign in (1, -1):
-        # 朝前：法线在 depth 轴方向分量为 dsign
-        front = fn[:, depth_ax] * dsign > 0.5
-        if front.sum() < 50:
-            continue
-        fc2 = fc[front]
-        ucoord = fc2[:, h_ax] * usign
-        vcoord = fc2[:, up_ax]
-        hmin, hmax = ucoord.min(), ucoord.max()
-        vmin, vmax = vcoord.min(), vcoord.max()
-        # 投影到参考图
-        err = []
-        for k in range(0, min(len(fc2), 400)):
-            X = bx0 + (ucoord[k] - hmin) / max(hmax - hmin, 1e-9) * (bx1 - bx0)
-            Y = by0 + (vmax - vcoord[k]) / max(vmax - vmin, 1e-9) * (by1 - by0)
-            c = sample_ref(X, Y)
-            if c is None:
+        for vflip in (False, True):
+            front = fn[:, depth_ax] * dsign > 0.5
+            if front.sum() < 50:
                 continue
-            # 取该面的贴图颜色（用重心 UV）
-            tri = faces[sel][front][k]
-            uu = uv[tri]; vv = verts[tri]
-            t = 0.5 * (uu[0] + uu[1] * 0 + uu[2] * 0)  # placeholder
-            cu = uu.mean(axis=0)
-            tc = tex_at(cu[0], cu[1])
-            if tc is None:
-                continue
-            err.append(np.abs(tc - c).mean())
-        score = float(np.mean(err)) if err else 999
-        cands.append((score, dsign, usign))
-        print('cand', dsign, usign, 'score', round(score, 1), 'n', len(err))
+            fc2 = fc[front]
+            ucoord = fc2[:, h_ax] * usign
+            vcoord = fc2[:, up_ax]
+            hmin, hmax = ucoord.min(), ucoord.max()
+            vmin, vmax = vcoord.min(), vcoord.max()
+            err = []
+            for k in range(0, min(len(fc2), 400)):
+                X = bx0 + (ucoord[k] - hmin) / max(hmax - hmin, 1e-9) * (bx1 - bx0)
+                Y = by0 + (vmax - vcoord[k]) / max(vmax - vmin, 1e-9) * (by1 - by0)
+                c = sample_ref(X, Y)
+                if c is None:
+                    continue
+                tri = faces[sel][front][k]
+                cu = uv[tri].mean(axis=0)
+                tc = tex_at(cu[0], cu[1], vflip)
+                if tc is None:
+                    continue
+                err.append(np.abs(tc - c).mean())
+            score = float(np.mean(err)) if err else 999
+            cands.append((score, dsign, usign, vflip))
+            print('cand', dsign, usign, 'vflip', vflip, 'score', round(score, 1), 'n', len(err))
 
 if not cands:
     print('no candidate orientation'); sys.exit(5)
 cands.sort()
-score, dsign, usign = cands[0]
-print('chose dsign', dsign, 'usign', usign, 'score', round(score, 1))
+score, dsign, usign, vflip = cands[0]
+print('chose dsign', dsign, 'usign', usign, 'vflip', vflip, 'score', round(score, 1))
 
 # --- 头部区域（顶部 30% 身高） ---
 height = ext[up_ax]
@@ -178,7 +175,8 @@ touched = 0
 for fi in target:
     tri = faces[fi]
     uvp = uv[tri].copy()
-    uvp[:, 1] = 1.0 - uvp[:, 1]  # 转成图像坐标 v
+    if not vflip:
+        uvp[:, 1] = 1.0 - uvp[:, 1]  # 转成图像坐标 y
     P = np.stack([uvp[:, 0] * TW, uvp[:, 1] * TH], axis=1)
     x0 = max(int(np.floor(P[:, 0].min())) - 1, 0); x1 = min(int(np.ceil(P[:, 0].max())) + 1, TW - 1)
     y0 = max(int(np.floor(P[:, 1].min())) - 1, 0); y1 = min(int(np.ceil(P[:, 1].max())) + 1, TH - 1)
