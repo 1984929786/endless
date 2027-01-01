@@ -112,6 +112,40 @@ for (const bn of ['UpperLeg.L','LowerLeg.L','UpperLeg.R','LowerLeg.R']) {
   const spread = Math.atan2(side * d[0], -d[1]); // 偏离竖直向外的角度
   if (spread > 0.01) LEG_FIX[bn] = qz(-side * spread);
 }
+
+// ---- 3D 最短弧修正：把每个映射骨 rest 朝向转到 T-pose 目标方向 ----
+function qarc(a, b) { // a->b shortest arc quaternion
+  const d = a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+  if (d > 0.99999) return [0, 0, 0, 1];
+  const c = [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]];
+  const n = Math.hypot(c[0], c[1], c[2]) || 1e-9;
+  const ang = Math.min(Math.PI, Math.acos(Math.max(-1, Math.min(1, d))));
+  const s2 = Math.sin(ang / 2);
+  return qnorm([c[0]/n*s2, c[1]/n*s2, c[2]/n*s2, Math.cos(ang / 2)]);
+}
+const FIX3 = {};
+const TARGET = {
+  Spine: [0,1,0], Chest: [0,1,0], UpperChest: [0,1,0], Neck: [0,1,0],
+  Shoulder: [1,0,0], UpperArm: [1,0,0], LowerArm: [1,0,0], Hand: [1,0,0],
+  UpperLeg: [0,-1,0], LowerLeg: [0,-1,0], Foot: [0,0,1],
+};
+for (const [bn, tgt] of Object.entries(TARGET)) {
+  for (const side of ['.L', '.R']) {
+    if (bn === 'Spine' || bn === 'Chest' || bn === 'UpperChest' || bn === 'Neck') {
+      if (side === '.R') continue;
+      var nm = bn, tg = tgt;
+    } else {
+      var nm = bn + side, tg = bn.endsWith('Leg')||bn==='Foot' ? tgt : (side === '.L' ? tgt : [-tgt[0], tgt[1], tgt[2]]);
+    }
+    const i = ourName[nm]; if (i === undefined) continue;
+    const dir = qrotv(restGlobal(i), [0,1,0]);
+    const L = Math.hypot(dir[0], dir[1], dir[2]) || 1;
+    const q = qarc([dir[0]/L, dir[1]/L, dir[2]/L], tg);
+    const ang = Math.atan2(Math.hypot(q[0],q[1],q[2]), q[3]) * 2;
+    if (ang > 0.02) FIX3[nm] = q;
+  }
+}
+console.log('FIX3', Object.fromEntries(Object.entries(FIX3).map(([k,v]) => [k, +(Math.atan2(Math.hypot(v[0],v[1],v[2]), v[3])*2*180/Math.PI).toFixed(0)])));
 console.log('auto ARM_FIX', Object.fromEntries(Object.entries(ARM_FIX).map(([k,v]) => [k, +(Math.atan2(v[2],v[3])*2).toFixed(1)])), 'LEG', Object.fromEntries(Object.entries(LEG_FIX).map(([k,v]) => [k, +(Math.atan2(v[2],v[3])*2).toFixed(1)])));
 
 
@@ -175,9 +209,8 @@ for (const f of fs.readdirSync(vrmaDir).filter(x => x.endsWith('.vrma')).sort())
       if (oi === undefined) continue;
       const vi = vName.indexOf(hb);
       if (vi < 0) continue;
-      let gq = qnorm(qmul(vGlobal(vi, k, gCache), restGlobal(oi)));
-      if (LEG_FIX[ourBoneName]) gq = qnorm(qmul(LEG_FIX[ourBoneName], gq));
-      if (ARM_FIX[ourBoneName]) gq = qnorm(qmul(ARM_FIX[ourBoneName], gq));
+      const _fx = FIX3[ourBoneName];
+      let gq = _fx ? qnorm(qmul(qmul(vGlobal(vi, k, gCache), _fx), restGlobal(oi))) : qnorm(qmul(vGlobal(vi, k, gCache), restGlobal(oi)));
       newGlobal[oi] = gq;
       if (!outByNode[oi]) outByNode[oi] = [];
     }
