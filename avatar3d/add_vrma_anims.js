@@ -42,21 +42,9 @@ const qmul = (a, b) => [
 const qinv = (q) => [-q[0], -q[1], -q[2], q[3]];
 const qnorm = (q) => { const l = Math.hypot(q[0], q[1], q[2], q[3]) || 1; return q.map(v => v / l); };
 const qid = [0, 0, 0, 1];
-// 模型 rest 是 A-pose 分腿（大腿外展 ~8°、小腿外展 ~15°）。VRMA 的站姿是双腿并拢，
-// 只算旋转增量会把分腿原样保留 → 看起来一直劈腿。给大小腿加一个常值内收（绕前向轴=z），
-// 脚保持原世界朝向（不内收），这样脚底仍然水平贴地。
-const LEG_IN = 11 * Math.PI / 180;
-const HIP_UP = 0.07; // 腿收直后竖直投影变长，髋部抬高同等量避免脚陷地
-const qz = a => [0, 0, Math.sin(a / 2), Math.cos(a / 2)];
-const LEG_FIX = { 'UpperLeg.L': qz(-LEG_IN), 'LowerLeg.L': qz(-LEG_IN), 'UpperLeg.R': qz(LEG_IN), 'LowerLeg.R': qz(LEG_IN) };
-// 同一道理：VRMA rest 是 T-pose（手臂水平）。我们的 mesh/骨骼 rest 是 A-pose（手臂下垂 ~30°）。
-// 不做修正时每个动作的手臂都少抬 ~30° → 往身体里钻（穿模）。按 rest 骨向到水平的角度补回。
-// 角度从 urig-20261227-1418 的骨位量出：clavicle 25.3°，upperarm 29.9°，lowerarm 6.9°，hand 26.6°。
 const deg = d => d * Math.PI / 180;
-const ARM_FIX = {
-  'Shoulder.L': qz(deg(25.3)), 'UpperArm.L': qz(deg(29.9)), 'LowerArm.L': qz(deg(6.9)), 'Hand.L': qz(deg(26.6)),
-  'Shoulder.R': qz(-deg(25.3)), 'UpperArm.R': qz(-deg(29.9)), 'LowerArm.R': qz(-deg(6.9)), 'Hand.R': qz(-deg(26.6)),
-};
+const qz = a => [0, 0, Math.sin(a / 2), Math.cos(a / 2)];
+let ARM_FIX = {}, LEG_FIX = {}, HIP_UP = 0;
 
 const MAP = {
   'hips': 'Hips', 'spine': 'Spine', 'chest': 'Chest', 'upperChest': 'UpperChest', 'neck': 'Neck', 'head': 'Head',
@@ -66,7 +54,7 @@ const MAP = {
   'rightUpperLeg': 'UpperLeg.R', 'rightLowerLeg': 'LowerLeg.R', 'rightFoot': 'Foot.R',
 };
 const NAMES = {
-  'anim_waving': 'waving', 'anim_thankful': 'thankful', 'anim_clapping': 'clapping',
+  'anim_stand': 'stand', 'anim_waving': 'waving', 'anim_thankful': 'thankful', 'anim_clapping': 'clapping',
   'anim_hand_raise': 'hand_raise', 'anim_head_shake': 'head_shake', 'anim_bashful': 'bashful',
   'anim_weight_shift': 'weight_shift', 'anim_shrug': 'shrug', 'anim_hard_nod': 'hard_nod',
   'anim_cute_think': 'cute_think', 'anim_excited': 'excited',
@@ -89,6 +77,43 @@ function restGlobal(i) {
   return ourRestGlobal[i];
 }
 for (let i = 0; i < ourN; i++) restGlobal(i);
+// ---- 自动测 A-pose 夹角（针对当前模型）----
+const qrotv = (q, v) => { const [x, y, z, w] = q; const [vx, vy, vz] = v;
+  const ix = w*vx + y*vz - z*vy, iy = w*vy + z*vx - x*vz, iz = w*vz + x*vy - y*vx, iw = -x*vx - y*vy - z*vz;
+  return [ix*w + iw*-x + iy*-z - iz*-y, iy*w + iw*-y + iz*-x - ix*-z, iz*w + iw*-z + ix*-y - iy*-x]; };
+const ourPos = new Array(ourN).fill(null);
+function getPos(i) {
+  if (ourPos[i]) return ourPos[i];
+  const n = base.j.nodes[i]; const t = n.translation || [0,0,0]; const par = ourParent[i];
+  if (par < 0) { ourPos[i] = t; return t; }
+  const pp = getPos(par); const rp = qrotv(restGlobal(par), t);
+  ourPos[i] = [pp[0]+rp[0], pp[1]+rp[1], pp[2]+rp[2]];
+  return ourPos[i];
+}
+function boneDir(name) {
+  const i = ourName[name]; if (i === undefined) return null;
+  const ch = (base.j.nodes[i].children || [])[0]; if (ch === undefined) return null;
+  const a = getPos(i), b = getPos(ch);
+  return [b[0]-a[0], b[1]-a[1], b[2]-a[2]];
+}
+function armAngle(name) {
+  const d = boneDir(name); if (!d) return 0;
+  const side = name.endsWith('.L') ? 1 : -1;
+  return Math.atan2(-d[1], side * d[0]); // 低于水平的角度
+}
+for (const [bn, fix] of [['Shoulder.L',1],['UpperArm.L',1],['LowerArm.L',1],['Hand.L',1],
+                         ['Shoulder.R',-1],['UpperArm.R',-1],['LowerArm.R',-1],['Hand.R',-1]]) {
+  const a = armAngle(bn);
+  if (a > 0.02) ARM_FIX[bn] = qz(fix * a);
+}
+for (const bn of ['UpperLeg.L','LowerLeg.L','UpperLeg.R','LowerLeg.R']) {
+  const d = boneDir(bn); if (!d) continue;
+  const side = bn.endsWith('.L') ? 1 : -1;
+  const spread = Math.atan2(side * d[0], -d[1]); // 偏离竖直向外的角度
+  if (spread > 0.01) LEG_FIX[bn] = qz(-side * spread);
+}
+console.log('auto ARM_FIX', Object.fromEntries(Object.entries(ARM_FIX).map(([k,v]) => [k, +(Math.atan2(v[2],v[3])*2).toFixed(1)])), 'LEG', Object.fromEntries(Object.entries(LEG_FIX).map(([k,v]) => [k, +(Math.atan2(v[2],v[3])*2).toFixed(1)])));
+
 
 // bin 追加
 let binParts = [base.bin];

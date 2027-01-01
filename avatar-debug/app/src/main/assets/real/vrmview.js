@@ -26,7 +26,7 @@ export function createVrmView(opt) {
   const view = { yaw: -0.15, pitch: 0.02, yawT: -0.15, pitchT: 0.02, dist: 3 }; // 相机方位角/俯仰（弧度）
   let drag = false, lastX = 0, lastY = 0;
   const YAW0 = -0.15, PITCH0 = 0.02, PITCH_MIN = -0.22, PITCH_MAX = 0.42;
-  const animCache = {}, clipCache = {};
+  const animCache = {}, clipCache = {}, bakedClips = {};
   let prCap = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 1.25);
   let pr = prCap, perfAcc = 0, perfN = 0;
   const loader = new GLTFLoader(); loader.register(p => new VRMLoaderPlugin(p));
@@ -91,6 +91,7 @@ export function createVrmView(opt) {
       loader.load(url, (g) => {
         vrm = g.userData.vrm;
         root.add(vrm.scene);
+        for (const c of (g.animations || [])) { if (c && c.name) bakedClips[c.name] = c; }
         try {
           const maxA = renderer.capabilities && renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 1;
           if (maxA > 1) vrm.scene.traverse((o) => {
@@ -127,7 +128,11 @@ export function createVrmView(opt) {
   async function playClip(name) {
     if (!vrm || !mixer) return false;
     try {
-      if (!clipCache[name]) { const a = await loadAnim(name); clipCache[name] = createVRMAnimationClip(a, vrm); }
+      if (!clipCache[name]) {
+        const cname = actions[name] || name;
+        if (bakedClips[cname]) clipCache[name] = bakedClips[cname];
+        else { const a = await loadAnim(name); clipCache[name] = createVRMAnimationClip(a, vrm); }
+      }
       const clip = clipCache[name];
       const act = mixer.clipAction(clip); act.reset();
       if (oneshot.has(name)) { act.setLoop(THREE.LoopOnce, 1); act.clampWhenFinished = true; oneShotName = name; }
