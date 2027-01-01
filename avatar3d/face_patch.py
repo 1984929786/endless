@@ -90,52 +90,62 @@ cut = hi[up] - (0.30 if HARD else 0.32) * height
 fade = (0.004 if HARD else 0.025) * height
 score_v = np.clip((verts[:, up] - (cut - fade)) / fade, 0.0, 1.0)
 
-# ---- 用现有贴图自校准投影参数（affine：X = tx + sx*x, Y = ty - sy*y）----
+# ---- 用轮廓自校准投影参数（affine：X = tx + sx*x, Y = ty - sy*y）----
 def estimate_affine(v):
     bx0, bx1, by0, by1 = v['bbox']
     s0 = (by1 - by0) / max(height, 1e-9)
     cx = (bx0 + bx1) * 0.5
     tx0 = cx - 0.5 * (lo[0] + hi[0]) * s0
     ty0 = by0 + hi[1] * s0
-    # 采样：头部区域且朝 +Z
-    idx = np.where((verts[:, 1] > cut - 0.05) & (verts[:, 2] > 0.0))[0]
-    if len(idx) < 200:
-        print('aff: too few samples', len(idx)); return tx0, s0, ty0, s0
-    idx = idx[:: max(1, len(idx) // 1500)]
-    px = verts[idx, 0]; py = verts[idx, 1]
-    uu = uv[idx, 0]; vv = 1.0 - uv[idx, 1]
-    xi = np.clip((uu * TW).round().astype(int), 0, TW - 1)
-    yi = np.clip((vv * TH).round().astype(int), 0, TH - 1)
-    tc = tex_np[yi, xi, :3].astype(np.float64)
-    arr = v['arr'].astype(np.float64); mask = v['mask']; IH, IW = mask.shape
+    mask = v['mask']; IH, IW = mask.shape
+    # 图像轮廓：每行左右边界
+    has = mask.sum(axis=1) >= 3
+    left_img = np.where(has, np.argmax(mask, axis=1), -1)
+    right_img = np.where(has, IW - 1 - np.argmax(mask[:, ::-1], axis=1), -1)
+    rows = np.where(has)[0]
+    rows = rows[::8] if len(rows) > 80 else rows
+    vx = verts[::3, 0]; vy = verts[::3, 1]
+
     def loss(tx, sx, ty, sy):
-        X = np.round(tx + sx * px).astype(int); Y = np.round(ty - sy * py).astype(int)
-        ok = (X >= 0) & (X < IW) & (Y >= 0) & (Y < IH)
-        if ok.sum() < 50:
+        X = np.round(tx + sx * vx).astype(int)
+        Y = np.round(ty - sy * vy).astype(int)
+        ok = (Y >= 0) & (Y < IH)
+        if ok.sum() < 500:
             return 1e9
-        X2 = X[ok]; Y2 = Y[ok]
-        c = arr[Y2, X2]
-        m2 = mask[Y2, X2]
-        d = np.abs(c - tc[ok]).mean(axis=1)[m2]
-        if d.size < 20:
+        Y2 = Y[ok]; X2 = X[ok]
+        ml = np.full(IH, 10 ** 6); mr = np.full(IH, -10 ** 6)
+        np.minimum.at(ml, Y2, X2); np.maximum.at(mr, Y2, X2)
+        r = rows[(rows >= 0) & (rows < IH)]
+        m_has = ml[r] < 10 ** 6
+        if m_has.sum() < len(r) * 0.6:
             return 1e9
-        return float(d.mean())
+        dl = np.abs(ml[r][m_has] - left_img[r][m_has])
+        dr = np.abs(mr[r][m_has] - right_img[r][m_has])
+        # 行未被覆盖的那些也罚
+        miss = max(0, len(r) - m_has.sum())
+        return float((dl.sum() + dr.sum()) / max(1, 2 * m_has.sum()) + miss * 3.0)
+
     tx, sx, ty, sy = tx0, s0, ty0, s0
     best = loss(tx, sx, ty, sy)
-    print('aff init loss', round(best, 1), 'tx', round(tx, 1), 'ty', round(ty, 1), 's', round(s0, 4))
-    for it in range(2):
-        step_t = 24.0 / (2 ** it); step_s = 0.03 * s0 / (2 ** it)
-        for _ in range(3):
-            for cand in (tx - step_t, tx + step_t, tx - step_t / 2, tx + step_t / 2):
-                l = loss(cand, sx, ty, sy)
-                if l < best - 0.01: best = l; tx = cand
-            for cand in (ty - step_t, ty + step_t, ty - step_t / 2, ty + step_t / 2):
-                l = loss(tx, sx, cand, sy)
-                if l < best - 0.01: best = l; ty = cand
-            for fac in (0.96, 0.98, 1.02, 1.04):
-                l = loss(tx, sx * fac, ty, sy * fac)
-                if l < best - 0.01: best = l; sx *= fac; sy *= fac
-    print('aff final loss', round(best, 1), 'tx', round(tx, 1), 'ty', round(ty, 1), 'sx', round(sx, 4), 'sy', round(sy, 4))
+    print('aff init', round(best, 1), round(tx, 1), round(ty, 1), round(s0, 2))
+    for it in range(3):
+        st = 30.0 / (2 ** it); ss = 0.04 * s0 / (2 ** it)
+        for _ in range(4):
+            for d in (-st, st, -st / 2, st / 2):
+                l = loss(tx + d, sx, ty, sy)
+                if l < best - 0.05: best = l; tx += d
+            for d in (-st, st, -st / 2, st / 2):
+                l = loss(tx, sx, ty + d, sy)
+                if l < best - 0.05: best = l; ty += d
+            for f in (0.96, 0.98, 1.02, 1.04):
+                l = loss(tx, sx * f, ty, sy * f)
+                if l < best - 0.05: best = l; sx *= f; sy *= f
+            for f in (0.98, 1.02):
+                l = loss(tx, sx * f, ty, sy)
+                if l < best - 0.05: best = l; sx *= f
+                l = loss(tx, sx, ty, sy * f)
+                if l < best - 0.05: best = l; sy *= f
+    print('aff final', round(best, 1), round(tx, 1), round(ty, 1), round(sx, 2), round(sy, 2))
     return tx, sx, ty, sy
 
 _aff_cache = {}
