@@ -61,15 +61,27 @@ normals_all = np.asarray(m.face_normals, dtype=np.float64)
 print('mesh', len(verts), len(faces), 'tex', TW, TH)
 
 # ---- 视图定义：dir = 朝向（面的外法线方向），ua = 该视图画面里的“右”方向 ----
-ONLY = os.environ.get('VIEWS', 'front')
+import math
+_CU = os.environ.get('CLOSEUP', '0')
+CLOSEUP = _CU in ('1', 'm')
+MULTI = _CU == 'm'
+ONLY = os.environ.get('VIEWS', 'front,left,right' if MULTI else 'front')
 HARD = os.environ.get('HARD', '1') == '1'
-CLOSEUP = os.environ.get('CLOSEUP', '0') == '1'
 _all = [
     dict(name='front', dir=np.array([0., 0., 1.]), ua=np.array([1., 0., 0.]), file='front_w.jpg'),
     dict(name='back', dir=np.array([0., 0., -1.]), ua=np.array([-1., 0., 0.]), file='back_w.jpg'),
     dict(name='left', dir=np.array([1., 0., 0.]), ua=np.array([0., 0., -1.]), file='side_l_w.jpg'),
     dict(name='right', dir=np.array([-1., 0., 0.]), ua=np.array([0., 0., 1.]), file='side_r_w.jpg'),
 ]
+if CLOSEUP:
+    # 特写 3/4 侧脸图不是 90°，用 AZ 弧度覆盖左右方向（默认 35°）
+    azd = float(os.environ.get('CLOSEUP_AZ', '35'))
+    for v in _all:
+        k = {'left': 1, 'right': -1}.get(v['name'])
+        if k:
+            a = k * math.radians(azd)
+            v['dir'] = np.array([math.sin(a), 0.0, math.cos(a)])
+            v['ua'] = np.array([math.cos(a), 0.0, -math.sin(a)])
 views = [v for v in _all if v['name'] in ONLY.split(',')]
 for v in views:
     img = Image.open(os.path.join(VIEWS_DIR, v['file'])).convert('RGB')
