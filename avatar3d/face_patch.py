@@ -139,7 +139,7 @@ def estimate_affine(v):
     mi = _jump(mp[3:]); mi = mi + 3 if mi >= 0 else -1
     ii = _jump(ip[3:]); ii = ii + 3 if ii >= 0 else -1
     if mi < 0 or ii < 0:
-        print('aff: no jump, fallback'); return tx0, s0, ty0, s0, hi[1] - 0.30 * height
+        print('aff: no jump, fallback'); return tx0, s0, ty0, s0, hi[1] - 0.30 * height, None
     ym = 0.5 * (mp[mi][0] + mp[mi - 1][0])
     Yi = 0.5 * (ip[ii][0] + ip[ii - 1][0])
     sy = (Yi - by0) / max(hi[1] - ym, 1e-6)
@@ -147,15 +147,17 @@ def estimate_affine(v):
     head_m = [p for p in mp[:mi] if p[0] > ym]
     head_i = ip[:ii]
     if not head_m or not head_i:
-        print('aff: empty head'); return tx0, s0, ty0, s0, ym
+        print('aff: empty head'); return tx0, s0, ty0, s0, ym, None
     yc_m = 0.5 * (hi[1] + ym)
     wm = min(head_m, key=lambda p: abs(p[0] - yc_m))
     Yc_i = 0.5 * (by0 + Yi)
     wi = min(head_i, key=lambda p: abs(p[0] - Yc_i))
     sx = wi[1] / max(wm[1], 1e-6)
     tx = wi[2] - sx * wm[2]
-    print('aff head-jump: ym', round(ym, 3), 'Yjump', round(Yi, 1), 'sx', round(sx, 1), 'sy', round(sy, 1), 'tx', round(tx, 1), 'ty', round(ty, 1))
-    return tx, sx, ty, sy, ym
+    # 脸部盒（参考图坐标）：中心 x=wi 中心，宽度 ±0.30*头宽，y 从头 30% 到颈
+    fb = (wi[2] - 0.30 * wi[1], wi[2] + 0.30 * wi[1], by0 + 0.26 * (Yi - by0), Yi - 0.01 * (Yi - by0))
+    print('aff head-jump: ym', round(ym, 3), 'Yjump', round(Yi, 1), 'sx', round(sx, 1), 'sy', round(sy, 1), 'tx', round(tx, 1), 'ty', round(ty, 1), 'facebox', [round(x) for x in fb])
+    return tx, sx, ty, sy, ym, fb
 
 _aff_cache = {}
 out_tex = tex_np.copy()
@@ -178,7 +180,7 @@ for fi in range(len(faces)):
     k = best[fi]
     if k not in _aff_cache:
         _aff_cache[k] = estimate_affine(views[k])
-    aff_tx, aff_sx, aff_ty, aff_sy, aff_ym = _aff_cache[k]
+    aff_tx, aff_sx, aff_ty, aff_sy, aff_ym, aff_fb = _aff_cache[k]
     if HARD and verts[tri][:, 1].min() < aff_ym - 0.015:
         continue
     w_ang = float(np.clip((d - 0.35) / 0.2, 0.0, 1.0))
@@ -221,6 +223,8 @@ for fi in range(len(faces)):
             Y = aff_ty - aff_sy * yval
             xi = int(round(X)); yi = int(round(Y))
             if xi < 0 or yi < 0 or xi >= IW or yi >= IH or not msk[yi, xi]:
+                continue
+            if aff_fb is not None and (xi < aff_fb[0] or xi > aff_fb[1] or yi < aff_fb[2] or yi > aff_fb[3]):
                 continue
             w = 1.0 if HARD else w_ang * float(np.clip(wreg, 0.0, 1.0))
             c_px = img[yi, xi]
