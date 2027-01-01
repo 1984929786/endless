@@ -31,8 +31,9 @@ if (byName['Hand.L'] !== undefined && byName['bone_23'] !== undefined) {
   HB.rightThumbMetacarpal = 'bone_20'; HB.rightThumbProximal = 'bone_21'; HB.rightThumbDistal = 'bone_22';
 }
 const humanBones = {};
+const OPTIONAL = new Set(['neck']);
 for (const [k, nm] of Object.entries(HB)) {
-  if (byName[nm] === undefined) { console.error('MISSING bone', nm); process.exit(1); }
+  if (byName[nm] === undefined) { if (OPTIONAL.has(k)) { console.warn('skip optional', k, nm); delete HB[k]; continue; } console.error('MISSING bone', nm); process.exit(1); }
   humanBones[k] = { node: byName[nm] };
 }
 j.extensionsUsed = Array.from(new Set([...(j.extensionsUsed || []), 'VRMC_vrm']));

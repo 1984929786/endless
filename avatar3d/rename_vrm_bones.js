@@ -6,7 +6,7 @@
 const fs = require('fs');
 const [, , IN, OUT] = process.argv;
 const MAP = {
-  bone_0: 'Hips', bone_9: 'Spine', bone_10: 'Chest', bone_11: 'UpperChest', bone_26: 'Neck', bone_27: 'Head',
+  bone_0: 'Hips', bone_9: 'Spine', bone_10: 'Chest', bone_11: 'UpperChest', bone_26: 'Head', bone_27: 'HeadTop',
   bone_19: 'Shoulder.L', bone_20: 'UpperArm.L', bone_21: 'LowerArm.L', bone_22: 'Hand.L',
   bone_12: 'Shoulder.R', bone_13: 'UpperArm.R', bone_14: 'LowerArm.R', bone_15: 'Hand.R',
   bone_1: 'UpperLeg.L', bone_2: 'LowerLeg.L', bone_3: 'Foot.L', bone_4: 'Toe.L',
