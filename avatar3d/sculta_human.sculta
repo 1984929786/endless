@@ -1,0 +1,25 @@
+units("cm")
+N = 24
+
+def ell(z, rx, ry, cx=0, cy=0) = (z, [(cx + rx*cos(i*2*pi/N), cy + ry*sin(i*2*pi/N)) for i in range(N)])
+
+torso = loft([ell(86, 15.5, 10.5), ell(96, 12.0, 8.8), ell(108, 11.5, 8.5), ell(122, 14.0, 10.2), ell(134, 15.5, 9.2), ell(141, 8.5, 6.5)]) | mat("cloth", color=(0.95, 0.93, 0.89), roughness=0.75)
+
+bust = ellipsoid(5.0, 4.8, 5.0, at=[(6.0, -6.4, 124.5), (-6.0, -6.4, 124.5)])
+
+skirt = revolve([(0, 102), (15.8, 102), (22.5, 82), (21.0, 79), (0, 79)]) | mat("cloth", color=(0.95, 0.93, 0.89), roughness=0.75)
+
+leg_r = loft([ell(88, 8.2, 8.8, 7.5), ell(70, 7.2, 7.0, 7.2), ell(48, 5.4, 5.4, 7.0), ell(28, 4.8, 4.8, 6.8), ell(8, 3.4, 3.8, 6.5), ell(3, 3.2, 3.6, 6.5)]) | mirror(x) | mat("skin", color=(0.96, 0.82, 0.74), roughness=0.62)
+
+feet = ellipsoid(4.2, 9.5, 3.2, at=[(6.5, -3.2, 2.4), (-6.5, -3.2, 2.4)]) | mat("skin", color=(0.96, 0.82, 0.74), roughness=0.62)
+
+arm_r = tube([(16.0, 0, 135), (22.0, 0, 120), (27.5, 0, 104), (30.5, 0, 97)], 3.5) | mirror(x) | mat("skin", color=(0.96, 0.82, 0.74), roughness=0.62)
+hands = ellipsoid(3.0, 4.6, 2.0, at=[(31.5, 0, 93.5), (-31.5, 0, 93.5)]) | mat("skin", color=(0.96, 0.82, 0.74), roughness=0.62)
+
+neck = cyl(4.4, 9, z0=140) | mat("skin", color=(0.96, 0.82, 0.74), roughness=0.62)
+head = ellipsoid(8.3, 9.2, 11.0, at=(0, -0.6, 157)) | mat("skin", color=(0.96, 0.82, 0.74), roughness=0.62)
+nose = ellipsoid(1.2, 1.8, 1.8, at=(0, -9.2, 153.5)) | mat("skin", color=(0.96, 0.82, 0.74), roughness=0.62)
+eyes = ellipsoid(1.4, 0.8, 1.0, at=[(3.1, -8.4, 158.0), (-3.1, -8.4, 158.0)]) | mat("eye", color=(0.12, 0.1, 0.1), roughness=0.3)
+
+caphair = ellipsoid(8.9, 9.2, 11.5, at=(0, 2.6, 158.2)) | cut(box(30, 24, 26, at=(0, -10.0, 152.0))) | mat("hair", color=(0.14, 0.11, 0.09), roughness=0.45)
+longhair = loft([ell(150, 8.6, 4.2, 0, 8.8), ell(132, 8.6, 3.4, 0, 9.6), ell(114, 7.0, 2.6, 0, 9.6), ell(102, 3.5, 1.6, 0, 9.4)]) | mat("hair", color=(0.14, 0.11, 0.09), roughness=0.45)
