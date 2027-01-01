@@ -43,8 +43,9 @@ if tex is None:
     print('baseColorTexture missing; material =', type(mat))
     sys.exit(3)
 print('texture', tex.size, tex.mode)
-tex_np = np.array(tex.convert('RGB'))
+tex_np = np.array(tex.convert('RGBA'))
 TH, TW = tex_np.shape[:2]
+print('texture mode', tex.mode, 'geoms', len(meshes), [len(x.vertices) for x in meshes], [x.visual.uv is not None for x in meshes])
 
 verts = np.asarray(m.vertices, dtype=np.float64)
 faces = np.asarray(m.faces, dtype=np.int64)
@@ -100,7 +101,7 @@ def tex_at(u, v, vflip=False):
     xi = int(round(x)); yi = int(round(y))
     if xi < 0 or yi < 0 or xi >= TW or yi >= TH:
         return None
-    return tex_np[yi, xi].astype(np.float64)
+    return tex_np[yi, xi, :3].astype(np.float64)
 
 
 # --- 用现有贴图决定朝向符号 ---
@@ -196,14 +197,15 @@ for fi in target:
             c = sample_ref(X, Y)
             if c is None:
                 continue
-            out_tex[py, px] = c.astype(np.uint8)
+            out_tex[py, px, :3] = c.astype(np.uint8)
+            out_tex[py, px, 3] = 255
             touched += 1
 
 print('texture pixels repainted', touched)
 if touched < 500:
     print('too few pixels repainted, abort'); sys.exit(6)
 
-new_img = Image.fromarray(out_tex)
+new_img = Image.fromarray(out_tex, mode='RGBA')
 mat.baseColorTexture = new_img
 # 有些材质缓存了贴图字段
 for attr in ('baseColorTexture', 'image'):
