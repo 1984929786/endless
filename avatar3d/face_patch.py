@@ -220,9 +220,7 @@ if touched < 500:
     print('too few pixels repainted, abort'); sys.exit(6)
 
 new_img = Image.fromarray(out_tex, mode='RGBA')
-if max(new_img.size) > 2048:
-    new_img = new_img.resize((2048, 2048), Image.LANCZOS)
-    print('texture resized to 2048')
+pass
 
 # --- 直接二进制改 GLB：只换 baseColor 那张图，其余原样保留 ---
 import io, json, struct
@@ -248,7 +246,7 @@ old_off = bv.get('byteOffset', 0)
 old_len = bv['byteLength']
 
 buf_img = io.BytesIO()
-new_img.save(buf_img, format='WEBP', quality=92, method=4)
+new_img.save(buf_img, format='WEBP', lossless=True, quality=80, method=4)
 new_bytes = buf_img.getvalue()
 pad = (4 - (len(new_bytes) % 4)) % 4
 new_bytes += b'\x00' * pad
