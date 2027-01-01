@@ -4,6 +4,15 @@ name: TripoSR 生成（CPU）
 # （Hunyuan3D 的 HF 免费额度耗尽了，这是备胎；慢、质量也低一点。）
 on:
   workflow_dispatch:
+    inputs:
+      img:
+        description: '仓库内输入图路径（white-bg）'
+        required: false
+        default: 'avatar-debug/app/src/main/assets/real/real_stand.webp'
+      tag:
+        description: '产物标签前缀'
+        required: false
+        default: 'triposr'
 
 permissions:
   contents: write
@@ -40,7 +49,7 @@ jobs:
       - name: 准备灰底输入图
         run: |
           mkdir -p out
-          python avatar3d/gray_bg.py avatar-debug/app/src/main/assets/real/real_stand.webp out/gray_in.png
+          python avatar3d/gray_bg.py "${{ inputs.img }}" out/gray_in.png
 
       - name: 生成 3D
         run: |
@@ -75,7 +84,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          TAG="triposr-$(date +%Y%m%d-%H%M)"
+          TAG="${{ inputs.tag }}-$(date +%Y%m%d-%H%M)"
           gh release create "$TAG" out/triposr.glb out/0/texture.png out/gray_in.png \
             --title "TripoSR $TAG" \
             --notes "TripoSR CPU 生成 · commit ${{ github.sha }}" \
