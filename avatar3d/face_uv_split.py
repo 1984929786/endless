@@ -23,18 +23,22 @@ print('z', round(zmin, 4), round(zmax, 4), 'cut', round(cut, 4))
 bpy.ops.object.select_all(action='DESELECT')
 bpy.context.view_layer.objects.active = obj
 obj.select_set(True)
-bpy.ops.object.mode_set(mode='OBJECT')
-n_head = 0
-for p in me.polygons:
-    p.select = all(me.vertices[v].co.z > cut for v in p.vertices)
-    if p.select:
-        n_head += 1
-print('head polys', n_head)
-
 bpy.ops.object.mode_set(mode='EDIT')
+import bmesh
+bm = bmesh.from_edit_mesh(me)
+n_head = 0
+for f in bm.faces:
+    sel = all(v.co.z > cut for v in f.verts)
+    f.select = sel
+    if sel:
+        n_head += 1
+bm.select_flush(True)
+bmesh.update_edit_mesh(me)
+print('bm selected head faces', n_head)
 bpy.ops.mesh.separate(type='SELECTED')
 bpy.ops.object.mode_set(mode='OBJECT')
 heads = [o for o in bpy.data.objects if o.type == 'MESH' and o is not obj]
+print('after separate: objs', len(bpy.data.objects), 'head-count', len(heads), 'body polys', len(obj.data.polygons))
 head = heads[0]
 print('head verts', len(head.data.vertices), 'polys', len(head.data.polygons))
 
