@@ -209,22 +209,53 @@ new_img = Image.fromarray(out_tex, mode='RGBA')
 if max(new_img.size) > 2048:
     new_img = new_img.resize((2048, 2048), Image.LANCZOS)
     print('texture resized to 2048')
-mat.baseColorTexture = new_img
-# 有些材质缓存了贴图字段
-for attr in ('baseColorTexture', 'image'):
-    try:
-        setattr(mat, attr, new_img)
-    except Exception:
-        pass
-m.visual.material = mat
-# 只导出这一个网格
-if isinstance(scene, trimesh.Scene):
-    scene.geometry = {scene.geometry_key(m) if hasattr(scene, 'geometry_key') else 'mesh': m}
-    try:
-        out_scene = trimesh.Scene(geometry={k: m for k in list(scene.geometry.keys())[:1]})
-    except Exception:
-        out_scene = scene
-    out_scene.export(GLB_OUT)
-else:
-    m.export(GLB_OUT)
-print('exported', GLB_OUT)
+
+# --- 直接二进制改 GLB：只换 baseColor 那张图，其余原样保留 ---
+import io, json, struct
+
+with open(GLB_IN, 'rb') as f:
+    raw = f.read()
+magic, ver, total = struct.unpack_from('<4sII', raw, 0)
+assert magic == b'glTF', 'not glb'
+jlen, jtype = struct.unpack_from('<II', raw, 12)
+gj = json.loads(raw[20:20 + jlen].decode('utf-8'))
+boff = 20 + jlen
+blen, btype = struct.unpack_from('<II', raw, boff)
+bin_ = bytearray(raw[boff + 8:boff + 8 + blen])
+
+img_idx = gj['materials'][0]['pbrMetallicRoughness']['baseColorTexture']['index']
+tex_idx = gj['textures'][img_idx]['source']
+bv_idx = gj['images'][tex_idx]['bufferView']
+bv = gj['bufferViews'][bv_idx]
+old_off = bv.get('byteOffset', 0)
+old_len = bv['byteLength']
+
+buf_img = io.BytesIO()
+new_img.save(buf_img, format='PNG')
+new_bytes = buf_img.getvalue()
+pad = (4 - (len(new_bytes) % 4)) % 4
+new_bytes += b'\x00' * pad
+delta = len(new_bytes) - old_len
+
+bin_[old_off:old_off + old_len] = new_bytes
+for k, b in enumerate(gj['bufferViews']):
+    off = b.get('byteOffset', 0)
+    if k != bv_idx and off > old_off:
+        b['byteOffset'] = off + delta
+gj['bufferViews'][bv_idx]['byteLength'] = len(new_bytes)
+gj['images'][tex_idx]['mimeType'] = 'image/png'
+gj['buffers'][0]['byteLength'] = len(bin_)
+
+jbytes = json.dumps(gj, separators=(',', ':')).encode('utf-8')
+jpad = (4 - (len(jbytes) % 4)) % 4
+jbytes += b' ' * jpad
+bpad = (4 - (len(bin_) % 4)) % 4
+bin_ += b'\x00' * bpad
+total_len = 12 + 8 + len(jbytes) + 8 + len(bin_)
+with open(GLB_OUT, 'wb') as f:
+    f.write(struct.pack('<4sII', b'glTF', 2, total_len))
+    f.write(struct.pack('<II', len(jbytes), 0x4E4F534A))
+    f.write(jbytes)
+    f.write(struct.pack('<II', len(bin_), 0x004E4942))
+    f.write(bytes(bin_))
+print('exported(binary patch)', GLB_OUT, 'tex bytes', len(new_bytes), 'delta', delta)
