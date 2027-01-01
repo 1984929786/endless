@@ -118,11 +118,15 @@ def _img_prof(v, nb=40, span=0.42):
     return out
 
 
-def _jump(prof, ratio=1.5):
+def _jump(prof, min_ratio=1.2):
+    best_i, best_r = -1, min_ratio
     for i in range(1, len(prof)):
-        if prof[i][1] > ratio * prof[i - 1][1] and prof[i][1] > 0.1:
-            return i
-    return -1
+        if prof[i - 1][1] <= 1e-6:
+            continue
+        r = prof[i][1] / prof[i - 1][1]
+        if r > best_r and prof[i][1] > 0.1:
+            best_i, best_r = i, r
+    return best_i
 
 
 def estimate_affine(v):
