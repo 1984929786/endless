@@ -154,9 +154,11 @@ for dsign in (1, -1):
 
 if not cands:
     print('no candidate orientation'); sys.exit(5)
-cands.sort()
-score, dsign, usign, vflip = cands[0]
-print('chose dsign', dsign, 'usign', usign, 'vflip', vflip, 'score', round(score, 1))
+for c in sorted(cands)[:3]:
+    print('score', round(c[0], 1), 'dsign', c[1], 'usign', c[2], 'vflip', c[3])
+# 固定用几何约定：glTF 角色朝 +Z，屏幕右=+X，trimesh 的 uv 已是 v 翻转后的
+dsign, usign, vflip = 1, 1, False
+print('forced dsign 1 usign 1 vflip False')
 
 # --- 头部区域（顶部 30% 身高） ---
 height = ext[up_ax]
