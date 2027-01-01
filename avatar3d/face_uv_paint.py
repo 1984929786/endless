@@ -4,7 +4,6 @@
 import sys, json, struct, io
 import numpy as np
 from PIL import Image
-import trimesh
 
 GLB, VIEWS_DIR, OUT = sys.argv[1], sys.argv[2], sys.argv[3]
 SIZE = int(sys.argv[4]) if len(sys.argv) > 4 else 4096
@@ -18,15 +17,37 @@ boff = 20 + jl
 blen = struct.unpack_from('<I', raw, boff)[0]
 bin_ = bytearray(raw[boff + 8: boff + 8 + blen])
 
-scene = trimesh.load(GLB, process=False)
-geoms = list(scene.geometry.values()) if isinstance(scene, trimesh.Scene) else [scene]
-geoms.sort(key=lambda g: len(g.faces))
-head = geoms[0]
-print('geoms', [len(g.faces) for g in geoms], '-> head', len(head.faces), len(head.vertices))
-verts = np.asarray(head.vertices, dtype=np.float64)
-faces = np.asarray(head.faces, dtype=np.int64)
-uv = np.asarray(head.visual.uv, dtype=np.float64)
-normals = np.asarray(head.face_normals, dtype=np.float64)
+
+def read_acc(ai):
+    a = gj['accessors'][ai]
+    bv = gj['bufferViews'][a['bufferView']]
+    off = (bv.get('byteOffset') or 0) + (a.get('byteOffset') or 0)
+    comps = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[a['type']]
+    dt = {5120: np.int8, 5121: np.uint8, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}[a['componentType']]
+    arr = np.frombuffer(bytes(bin_), dtype=dt, count=a['count'] * comps, offset=off)
+    return arr.reshape(a['count'], comps) if comps > 1 else arr
+
+
+# 找 HeadMat 的 primitive
+head_prim = None
+for m in gj['meshes']:
+    for p in m['primitives']:
+        mi = p.get('material')
+        nm = gj['materials'][mi].get('name', '') if mi is not None else ''
+        if 'HeadMat' in nm:
+            head_prim = p
+if head_prim is None:
+    print('no HeadMat primitive; prims:', [(p.get('material'), gj['materials'][p.get('material', 0)].get('name')) for m in gj['meshes'] for p in m['primitives']])
+    # 退而求其次：面数最少的 primitive
+    head_prim = min([p for m in gj['meshes'] for p in m['primitives']], key=lambda p: gj['accessors'][p['indices']]['count'])
+verts = read_acc(head_prim['attributes']['POSITION']).astype(np.float64)
+uv = read_acc(head_prim['attributes']['TEXCOORD_0']).astype(np.float64)
+idx = read_acc(head_prim['indices']).astype(np.int64).reshape(-1, 3)
+faces = idx
+v0 = verts[faces[:, 0]]; v1 = verts[faces[:, 1]]; v2 = verts[faces[:, 2]]
+normals = np.cross(v1 - v0, v2 - v0)
+normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+print('head prim faces', len(faces), 'verts', len(verts))
 hi, lo = verts.max(0), verts.min(0)
 ym, ytop = float(lo[1]), float(hi[1])
 print('head y', round(ym, 4), round(ytop, 4))
