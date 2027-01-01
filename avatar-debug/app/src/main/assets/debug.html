@@ -34,8 +34,8 @@
 </script>
 <script type="module">
 import { createVrmView } from './real/vrmview.js';
-// 2026-12-29 道友：先只看建模初始状态，不放任何动作
-const ACTIONS = {};
+const ACTIONS = { '待机': 'anim_stand.vrma', '挥手': 'anim_waving.vrma', '鼓掌': 'anim_clapping.vrma', '点头': 'anim_hard_nod.vrma', '摇头': 'anim_head_shake.vrma', '耸肩': 'anim_shrug.vrma', '感谢': 'anim_thankful.vrma', '兴奋': 'anim_excited.vrma', '思考': 'anim_cute_think.vrma', '举手': 'anim_hand_raise.vrma', '害羞': 'anim_bashful.vrma', '换重心': 'anim_weight_shift.vrma' };
+const ONESHOT = ['挥手', '鼓掌', '点头', '摇头', '耸肩', '感谢', '兴奋', '思考', '举手', '害羞'];
 
 const errEl = document.getElementById('err');
 function showErr(m){ errEl.style.display='block'; errEl.textContent += m + '\n'; }
@@ -53,9 +53,10 @@ async function ensureGlb(){
   glbLoading = true;
   hud.textContent = '生成3D加载中…';
   try {
-    glbPet = createVrmView({ canvas: cvglb, url: './real/real.vrm', animBase: './model/', actions: ACTIONS, oneshot: [], idle: '' });
+    glbPet = createVrmView({ canvas: cvglb, url: './real/real.vrm', animBase: './model/', actions: ACTIONS, oneshot: ONESHOT, idle: '待机' });
     await glbPet.load();
     glbPet.start();
+    try { glbPet.playClip('待机'); } catch (e) {}
     hud.textContent = '';
   } catch (e) {
     showErr('生成3D load: ' + (e && e.message || e));
