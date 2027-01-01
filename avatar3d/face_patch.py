@@ -85,8 +85,8 @@ for v in views:
 up = 1  # Y
 lo, hi = verts.min(axis=0), verts.max(axis=0)
 height = float(hi[up] - lo[up])
-cut = hi[up] - 0.36 * height
-fade = 0.07 * height
+cut = hi[up] - 0.32 * height
+fade = 0.025 * height
 score_v = np.clip((verts[:, up] - (cut - fade)) / fade, 0.0, 1.0)
 
 # ---- 全模型 bbox → 各视图人物 bbox 的线性映射 ----
@@ -106,13 +106,13 @@ bestdot = dots[np.arange(len(faces)), best]
 # 逐面处理
 for fi in range(len(faces)):
     d = bestdot[fi]
-    if d < 0.15:
+    if d < 0.35:
         continue
     tri = faces[fi]
     if score_v[tri].max() <= 0.001:
         continue
     v = views[best[fi]]
-    w_ang = float(np.clip((d - 0.15) / 0.35, 0.0, 1.0))
+    w_ang = float(np.clip((d - 0.35) / 0.2, 0.0, 1.0))
     # UV -> 贴图像素（1-v）
     uvp = uv[tri].copy()
     uvp[:, 1] = 1.0 - uvp[:, 1]
