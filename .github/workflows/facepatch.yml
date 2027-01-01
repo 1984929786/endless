@@ -1,4 +1,4 @@
-name: 面部贴图投影修复
+name: 面部贴图投影修复（四视图）
 
 on:
   workflow_dispatch:
@@ -7,14 +7,14 @@ on:
         description: '输入 GLB（仓库内路径）'
         required: true
         default: 'avatar3d/gen/ap4_turbo_tex.glb'
-      img:
-        description: '参考正视图（仓库内路径）'
+      views:
+        description: '四视图白底图目录'
         required: true
-        default: 'avatar3d/ref3d/apose4/front_w.jpg'
+        default: 'avatar3d/ref3d/apose4'
       out:
         description: '输出文件名（写到 avatar3d/gen/）'
         required: true
-        default: 'ap4_face.glb'
+        default: 'ap4_face4v.glb'
 
 permissions:
   contents: write
@@ -22,7 +22,7 @@ permissions:
 jobs:
   patch:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
         with:
@@ -34,9 +34,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip -q
           pip install -q numpy pillow trimesh
-      - name: 投影修脸
+      - name: 四视图投影
         run: |
-          python avatar3d/face_patch.py "${{ inputs.glb }}" "${{ inputs.img }}" "out/${{ inputs.out }}"
+          python avatar3d/face_patch.py "${{ inputs.glb }}" "out/${{ inputs.out }}" "${{ inputs.views }}"
           ls -l "out/${{ inputs.out }}"
       - name: 提交结果
         if: success()
