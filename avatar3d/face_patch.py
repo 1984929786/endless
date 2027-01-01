@@ -9,11 +9,29 @@
      写回贴图（用带羽化的权重，避免硬边）。
   4. 导出 GLB。
 """
-import os, sys, numpy as np
+import os, sys, io, json, struct, numpy as np
 from PIL import Image
 import trimesh
 
 GLB_IN, IMG_IN, GLB_OUT = sys.argv[1], sys.argv[2], sys.argv[3]
+
+
+def glb_read(path):
+    with open(path, 'rb') as f:
+        raw = f.read()
+    jlen = struct.unpack_from('<I', raw, 12)[0]
+    gj = json.loads(raw[20:20 + jlen].decode('utf-8'))
+    boff = 20 + jlen
+    bin_ = raw[boff + 8: boff + 8 + struct.unpack_from('<I', raw, boff)[0]]
+    return raw, gj, bin_
+
+
+def glb_basecolor_image(gj, bin_):
+    te = gj['textures'][gj['materials'][0]['pbrMetallicRoughness']['baseColorTexture']['index']]
+    src = te.get('source') or te.get('extensions', {}).get('EXT_texture_webp', {}).get('source')
+    bv = gj['bufferViews'][gj['images'][src]['bufferView']]
+    off = bv.get('byteOffset', 0)
+    return Image.open(io.BytesIO(bin_[off:off + bv['byteLength']]))
 
 
 def load_glb(path):
@@ -35,17 +53,11 @@ os.makedirs(os.path.dirname(GLB_OUT) or '.', exist_ok=True)
 scene, meshes = load_glb(GLB_IN)
 m = meshes[0]
 print('mesh verts', len(m.vertices), 'faces', len(m.faces), 'has_uv', m.visual.uv is not None)
-mat = getattr(m.visual, 'material', None)
-tex = getattr(mat, 'baseColorTexture', None) if mat is not None else None
-if tex is None:
-    # 有些 glb 的贴图挂在 visual（TextureVisuals）上
-    tex = getattr(m.visual, 'material', None)
-    print('baseColorTexture missing; material =', type(mat))
-    sys.exit(3)
-print('texture', tex.size, tex.mode)
+_raw, _gj, _bin = glb_read(GLB_IN)
+tex = glb_basecolor_image(_gj, _bin)
+print('texture', tex.size, tex.mode, '(from glb bytes)')
 tex_np = np.array(tex.convert('RGBA'))
 TH, TW = tex_np.shape[:2]
-print('texture mode', tex.mode, 'geoms', len(meshes), [len(x.vertices) for x in meshes], [x.visual.uv is not None for x in meshes])
 
 verts = np.asarray(m.vertices, dtype=np.float64)
 faces = np.asarray(m.faces, dtype=np.int64)
