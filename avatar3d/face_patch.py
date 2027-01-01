@@ -90,63 +90,65 @@ cut = hi[up] - (0.30 if HARD else 0.32) * height
 fade = (0.004 if HARD else 0.025) * height
 score_v = np.clip((verts[:, up] - (cut - fade)) / fade, 0.0, 1.0)
 
-# ---- 用轮廓自校准投影参数（affine：X = tx + sx*x, Y = ty - sy*y）----
+# ---- 头局部自校准：用「颈→肩宽跳变」当锚点算头专用 affine ----
+def _mesh_prof(nb=40, span=0.42):
+    out = []
+    top = hi[1]
+    step = span * height / nb
+    for i in range(nb):
+        y1 = top - step * i; y0 = y1 - step
+        m = (verts[:, 1] <= y1) & (verts[:, 1] > y0) & (verts[:, 2] > 0)
+        if m.sum() >= 3:
+            xs = verts[m, 0]
+            out.append((0.5 * (y0 + y1), float(xs.max() - xs.min()), float(0.5 * (xs.min() + xs.max()))))
+    return out
+
+
+def _img_prof(v, nb=40, span=0.42):
+    mask = v['mask']; IH, IW = mask.shape
+    by0, by1 = v['bbox'][2], v['bbox'][3]
+    out = []
+    step = span * (by1 - by0) / nb
+    for i in range(nb):
+        Y1 = int(by0 + step * i); Y0 = int(min(by0 + step * (i + 1), IH - 1))
+        seg = mask[Y1:max(Y1 + 1, Y0 + 1)]
+        if seg.any():
+            cols = np.where(seg.any(axis=0))[0]
+            out.append((0.5 * (Y1 + Y0), float(cols.max() - cols.min()), float(0.5 * (cols.min() + cols.max()))))
+    return out
+
+
+def _jump(prof, ratio=1.5):
+    for i in range(1, len(prof)):
+        if prof[i][1] > ratio * prof[i - 1][1] and prof[i][1] > 0.1:
+            return i
+    return -1
+
+
 def estimate_affine(v):
     bx0, bx1, by0, by1 = v['bbox']
     s0 = (by1 - by0) / max(height, 1e-9)
     cx = (bx0 + bx1) * 0.5
     tx0 = cx - 0.5 * (lo[0] + hi[0]) * s0
     ty0 = by0 + hi[1] * s0
-    mask = v['mask']; IH, IW = mask.shape
-    # 图像轮廓：每行左右边界
-    has = mask.sum(axis=1) >= 3
-    left_img = np.where(has, np.argmax(mask, axis=1), -1)
-    right_img = np.where(has, IW - 1 - np.argmax(mask[:, ::-1], axis=1), -1)
-    rows = np.where(has)[0]
-    rows = rows[::8] if len(rows) > 80 else rows
-    vx = verts[::3, 0]; vy = verts[::3, 1]
-
-    def loss(tx, sx, ty, sy):
-        X = np.round(tx + sx * vx).astype(int)
-        Y = np.round(ty - sy * vy).astype(int)
-        ok = (Y >= 0) & (Y < IH)
-        if ok.sum() < 500:
-            return 1e9
-        Y2 = Y[ok]; X2 = X[ok]
-        ml = np.full(IH, 10 ** 6); mr = np.full(IH, -10 ** 6)
-        np.minimum.at(ml, Y2, X2); np.maximum.at(mr, Y2, X2)
-        r = rows[(rows >= 0) & (rows < IH)]
-        m_has = ml[r] < 10 ** 6
-        if m_has.sum() < len(r) * 0.6:
-            return 1e9
-        dl = np.abs(ml[r][m_has] - left_img[r][m_has])
-        dr = np.abs(mr[r][m_has] - right_img[r][m_has])
-        # 行未被覆盖的那些也罚
-        miss = max(0, len(r) - m_has.sum())
-        return float((dl.sum() + dr.sum()) / max(1, 2 * m_has.sum()) + miss * 3.0)
-
-    tx, sx, ty, sy = tx0, s0, ty0, s0
-    best = loss(tx, sx, ty, sy)
-    print('aff init', round(best, 1), round(tx, 1), round(ty, 1), round(s0, 2))
-    for it in range(3):
-        st = 30.0 / (2 ** it); ss = 0.04 * s0 / (2 ** it)
-        for _ in range(4):
-            for d in (-st, st, -st / 2, st / 2):
-                l = loss(tx + d, sx, ty, sy)
-                if l < best - 0.05: best = l; tx += d
-            for d in (-st, st, -st / 2, st / 2):
-                l = loss(tx, sx, ty + d, sy)
-                if l < best - 0.05: best = l; ty += d
-            for f in (0.96, 0.98, 1.02, 1.04):
-                l = loss(tx, sx * f, ty, sy * f)
-                if l < best - 0.05: best = l; sx *= f; sy *= f
-            for f in (0.98, 1.02):
-                l = loss(tx, sx * f, ty, sy)
-                if l < best - 0.05: best = l; sx *= f
-                l = loss(tx, sx, ty, sy * f)
-                if l < best - 0.05: best = l; sy *= f
-    print('aff final', round(best, 1), round(tx, 1), round(ty, 1), round(sx, 2), round(sy, 2))
-    return tx, sx, ty, sy
+    mp = _mesh_prof(); ip = _img_prof(v)
+    mi = _jump(mp); ii = _jump(ip)
+    if mi < 0 or ii < 0:
+        print('aff: no jump, fallback'); return tx0, s0, ty0, s0, hi[1] - 0.30 * height
+    ym = 0.5 * (mp[mi][0] + mp[mi - 1][0])
+    Yi = 0.5 * (ip[ii][0] + ip[ii - 1][0])
+    sy = (Yi - by0) / max(hi[1] - ym, 1e-6)
+    ty = by0 + sy * hi[1]
+    head_m = [p for p in mp[:mi] if p[0] > ym]
+    head_i = ip[:ii]
+    if not head_m or not head_i:
+        print('aff: empty head'); return tx0, s0, ty0, s0, ym
+    wm = max(head_m, key=lambda p: p[1])
+    wi = max(head_i, key=lambda p: p[1])
+    sx = wi[1] / max(wm[1], 1e-6)
+    tx = wi[2] - sx * wm[2]
+    print('aff head-jump: ym', round(ym, 3), 'Yjump', round(Yi, 1), 'sx', round(sx, 1), 'sy', round(sy, 1), 'tx', round(tx, 1), 'ty', round(ty, 1))
+    return tx, sx, ty, sy, ym
 
 _aff_cache = {}
 out_tex = tex_np.copy()
@@ -166,6 +168,12 @@ for fi in range(len(faces)):
     if score_v[tri].max() <= 0.001:
         continue
     v = views[best[fi]]
+    k = best[fi]
+    if k not in _aff_cache:
+        _aff_cache[k] = estimate_affine(views[k])
+    aff_tx, aff_sx, aff_ty, aff_sy, aff_ym = _aff_cache[k]
+    if HARD and verts[tri][:, 1].min() < aff_ym - 0.015:
+        continue
     w_ang = float(np.clip((d - 0.35) / 0.2, 0.0, 1.0))
     # UV -> 贴图像素（1-v）
     uvp = uv[tri].copy()
@@ -201,11 +209,7 @@ for fi in range(len(faces)):
                 continue
             hval = w0 * hvals[0] + w1 * hvals[1] + w2 * hvals[2]
             yval = w0 * V[0, 1] + w1 * V[1, 1] + w2 * V[2, 1]
-            # 正交等比：用高度定比例，避免 bbox 横向误差（手指被裁）
-            k = best[fi]
-            if k not in _aff_cache:
-                _aff_cache[k] = estimate_affine(views[k])
-            aff_tx, aff_sx, aff_ty, aff_sy = _aff_cache[k]
+            # 正交等比：头局部 affine
             X = aff_tx + aff_sx * hval
             Y = aff_ty - aff_sy * yval
             xi = int(round(X)); yi = int(round(Y))
