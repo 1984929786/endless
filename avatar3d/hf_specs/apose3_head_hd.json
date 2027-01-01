@@ -1,15 +1,13 @@
 {
-  "space": "linoyts/Qwen-Image-Edit-2511-Fast",
+  "space": "multimodalart/Qwen-Image-Edit-Fast",
   "api": "/infer",
   "args": {
-    "images": [["FILE:avatar3d/ref3d/apose3/head_crop.png", ""]],
+    "image": "FILE:avatar3d/ref3d/apose3/head_crop.png",
     "prompt": "高清修复这张人像：五官更清晰立体、眼睛有神、皮肤干净，头发发丝根根分明、有层次光泽，纯白背景。保持人物长相、表情、发型、姿态、服装完全不变，只提升清晰度和细节。",
     "seed": 0,
     "randomize_seed": true,
     "true_guidance_scale": 1,
-    "num_inference_steps": 4,
-    "height": 608,
-    "width": 512,
+    "num_inference_steps": 8,
     "rewrite_prompt": false
   }
 }
