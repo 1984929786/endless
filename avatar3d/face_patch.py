@@ -160,7 +160,7 @@ bestdot = dots[np.arange(len(faces)), best]
 # 逐面处理
 for fi in range(len(faces)):
     d = bestdot[fi]
-    if d < 0.35:
+    if d < (0.12 if HARD else 0.35):
         continue
     tri = faces[fi]
     if score_v[tri].max() <= 0.001:
