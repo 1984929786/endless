@@ -206,6 +206,9 @@ if touched < 500:
     print('too few pixels repainted, abort'); sys.exit(6)
 
 new_img = Image.fromarray(out_tex, mode='RGBA')
+if max(new_img.size) > 2048:
+    new_img = new_img.resize((2048, 2048), Image.LANCZOS)
+    print('texture resized to 2048')
 mat.baseColorTexture = new_img
 # 有些材质缓存了贴图字段
 for attr in ('baseColorTexture', 'image'):
