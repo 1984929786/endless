@@ -148,8 +148,10 @@ def estimate_affine(v):
     head_i = ip[:ii]
     if not head_m or not head_i:
         print('aff: empty head'); return tx0, s0, ty0, s0, ym
-    wm = max(head_m, key=lambda p: p[1])
-    wi = max(head_i, key=lambda p: p[1])
+    yc_m = 0.5 * (hi[1] + ym)
+    wm = min(head_m, key=lambda p: abs(p[0] - yc_m))
+    Yc_i = 0.5 * (by0 + Yi)
+    wi = min(head_i, key=lambda p: abs(p[0] - Yc_i))
     sx = wi[1] / max(wm[1], 1e-6)
     tx = wi[2] - sx * wm[2]
     print('aff head-jump: ym', round(ym, 3), 'Yjump', round(Yi, 1), 'sx', round(sx, 1), 'sy', round(sy, 1), 'tx', round(tx, 1), 'ty', round(ty, 1))
