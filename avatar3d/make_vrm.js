@@ -21,8 +21,9 @@ const HB = {
   rightIndexProximal: 'bone_17', rightIndexIntermediate: 'bone_18', rightIndexDistal: 'bone_19',
 };
 if (byName['Hand.L'] !== undefined && byName['bone_23'] !== undefined) {
-  HB.leftIndexProximal = 'bone_23'; HB.leftIndexIntermediate = 'bone_24'; HB.leftIndexDistal = 'bone_25';
-  HB.rightIndexProximal = 'bone_16'; HB.rightIndexIntermediate = 'bone_17'; HB.rightIndexDistal = 'bone_18';
+  // 本模型 UniRig 只给 3 根独立指骨（不是链），当成 index 链会把手指扭开花 → 不映射手指，手保持建模姿势
+  delete HB.leftIndexProximal; delete HB.leftIndexIntermediate; delete HB.leftIndexDistal;
+  delete HB.rightIndexProximal; delete HB.rightIndexIntermediate; delete HB.rightIndexDistal;
 } else if (byName['bone_25'] !== undefined) { // 34 骨版（20261229 新模型）：两条链/手（拇指 10-12/20-22 + 四指 13-15/23-25）
   HB.leftIndexProximal = 'bone_13'; HB.leftIndexIntermediate = 'bone_14'; HB.leftIndexDistal = 'bone_15';
   HB.rightIndexProximal = 'bone_23'; HB.rightIndexIntermediate = 'bone_24'; HB.rightIndexDistal = 'bone_25';
