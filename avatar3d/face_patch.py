@@ -72,7 +72,8 @@ for v in views:
     arr = np.array(img)
     mask = (arr.min(axis=2) < 230)
     col = mask.sum(axis=0); row = mask.sum(axis=1)
-    xs = np.where(col >= 4)[0]; ys = np.where(row >= 4)[0]
+    ct = max(6, int(0.012 * arr.shape[1])); rt = max(6, int(0.012 * arr.shape[0]))
+    xs = np.where(col >= ct)[0]; ys = np.where(row >= rt)[0]
     v['arr'] = arr
     v['mask'] = mask
     v['bbox'] = (int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max()))
