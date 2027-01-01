@@ -90,12 +90,55 @@ cut = hi[up] - (0.30 if HARD else 0.32) * height
 fade = (0.004 if HARD else 0.025) * height
 score_v = np.clip((verts[:, up] - (cut - fade)) / fade, 0.0, 1.0)
 
-# ---- 全模型 bbox → 各视图人物 bbox 的线性映射 ----
-def proj_xy(v, p):
-    # p: (...,3) -> 图坐标
-    h = p @ v['ua']
-    return h
+# ---- 用现有贴图自校准投影参数（affine：X = tx + sx*x, Y = ty - sy*y）----
+def estimate_affine(v):
+    bx0, bx1, by0, by1 = v['bbox']
+    s0 = (by1 - by0) / max(height, 1e-9)
+    cx = (bx0 + bx1) * 0.5
+    tx0 = cx - 0.5 * (lo[0] + hi[0]) * s0
+    ty0 = by0 + hi[1] * s0
+    # 采样：头部区域且朝 +Z
+    idx = np.where((verts[:, 1] > cut - 0.05) & (verts[:, 2] > 0.0))[0]
+    if len(idx) < 200:
+        print('aff: too few samples', len(idx)); return tx0, s0, ty0, s0
+    idx = idx[:: max(1, len(idx) // 1500)]
+    px = verts[idx, 0]; py = verts[idx, 1]
+    uu = uv[idx, 0]; vv = 1.0 - uv[idx, 1]
+    xi = np.clip((uu * TW).round().astype(int), 0, TW - 1)
+    yi = np.clip((vv * TH).round().astype(int), 0, TH - 1)
+    tc = tex_np[yi, xi, :3].astype(np.float64)
+    arr = v['arr'].astype(np.float64); mask = v['mask']; IH, IW = mask.shape
+    def loss(tx, sx, ty, sy):
+        X = np.round(tx + sx * px).astype(int); Y = np.round(ty - sy * py).astype(int)
+        ok = (X >= 0) & (X < IW) & (Y >= 0) & (Y < IH)
+        if ok.sum() < 50:
+            return 1e9
+        X2 = X[ok]; Y2 = Y[ok]
+        c = arr[Y2, X2]
+        m2 = mask[Y2, X2]
+        d = np.abs(c - tc[ok]).mean(axis=1)[m2]
+        if d.size < 20:
+            return 1e9
+        return float(d.mean())
+    tx, sx, ty, sy = tx0, s0, ty0, s0
+    best = loss(tx, sx, ty, sy)
+    print('aff init loss', round(best, 1), 'tx', round(tx, 1), 'ty', round(ty, 1), 's', round(s0, 4))
+    for it in range(2):
+        step_t = 24.0 / (2 ** it); step_s = 0.03 * s0 / (2 ** it)
+        for _ in range(3):
+            for cand in (tx - step_t, tx + step_t, tx - step_t / 2, tx + step_t / 2):
+                l = loss(cand, sx, ty, sy)
+                if l < best - 0.01: best = l; tx = cand
+            for cand in (ty - step_t, ty + step_t, ty - step_t / 2, ty + step_t / 2):
+                l = loss(tx, sx, cand, sy)
+                if l < best - 0.01: best = l; ty = cand
+            for fac in (0.96, 0.98, 1.02, 1.04):
+                l = loss(tx, sx * fac, ty, sy * fac)
+                if l < best - 0.01: best = l; sx *= fac; sy *= fac
+    print('aff final loss', round(best, 1), 'tx', round(tx, 1), 'ty', round(ty, 1), 'sx', round(sx, 4), 'sy', round(sy, 4))
+    return tx, sx, ty, sy
 
+_aff_cache = {}
 out_tex = tex_np.copy()
 touched = 0
 
@@ -149,9 +192,12 @@ for fi in range(len(faces)):
             hval = w0 * hvals[0] + w1 * hvals[1] + w2 * hvals[2]
             yval = w0 * V[0, 1] + w1 * V[1, 1] + w2 * V[2, 1]
             # 正交等比：用高度定比例，避免 bbox 横向误差（手指被裁）
-            scale_i = (by1 - by0) / max(height, 1e-9)
-            X = (bx0 + bx1) * 0.5 + (hval - 0.5 * (hmin_all + hmax_all)) * scale_i
-            Y = by0 + (hi[up] - yval) * scale_i
+            k = best[fi]
+            if k not in _aff_cache:
+                _aff_cache[k] = estimate_affine(views[k])
+            aff_tx, aff_sx, aff_ty, aff_sy = _aff_cache[k]
+            X = aff_tx + aff_sx * hval
+            Y = aff_ty - aff_sy * yval
             xi = int(round(X)); yi = int(round(Y))
             if xi < 0 or yi < 0 or xi >= IW or yi >= IH or not msk[yi, xi]:
                 continue
