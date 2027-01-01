@@ -61,12 +61,14 @@ normals_all = np.asarray(m.face_normals, dtype=np.float64)
 print('mesh', len(verts), len(faces), 'tex', TW, TH)
 
 # ---- 视图定义：dir = 朝向（面的外法线方向），ua = 该视图画面里的“右”方向 ----
-views = [
+ONLY = os.environ.get('VIEWS', 'front')
+_all = [
     dict(name='front', dir=np.array([0., 0., 1.]), ua=np.array([1., 0., 0.]), file='front_w.jpg'),
     dict(name='back', dir=np.array([0., 0., -1.]), ua=np.array([-1., 0., 0.]), file='back_w.jpg'),
     dict(name='left', dir=np.array([1., 0., 0.]), ua=np.array([0., 0., -1.]), file='side_l_w.jpg'),
     dict(name='right', dir=np.array([-1., 0., 0.]), ua=np.array([0., 0., 1.]), file='side_r_w.jpg'),
 ]
+views = [v for v in _all if v['name'] in ONLY.split(',')]
 for v in views:
     img = Image.open(os.path.join(VIEWS_DIR, v['file'])).convert('RGB')
     arr = np.array(img)
