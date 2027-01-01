@@ -148,7 +148,7 @@ def estimate_affine(v):
         cols = np.where(row)[0]
         wi = float(cols.max() - cols.min()) if len(cols) else wm * sy
         xc_i = 0.5 * float(cols.min() + cols.max()) if len(cols) else 0.5 * (bx0 + bx1)
-        sx = wi / max(wm, 1e-6)
+        sx = sy
         tx = xc_i - sx * xc_m
         print('aff closeup: ym', round(ym, 3), 'sx', round(sx, 1), 'sy', round(sy, 1), 'tx', round(tx, 1), 'ty', round(ty, 1))
         return tx, sx, ty, sy, ym, None
