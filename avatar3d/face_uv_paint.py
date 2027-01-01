@@ -45,7 +45,9 @@ if head_prim is None:
     # 退而求其次：面数最少的 primitive
     head_prim = min([p for m in gj['meshes'] for p in m['primitives']], key=lambda p: gj['accessors'][p['indices']]['count'])
 verts = read_acc(head_prim['attributes']['POSITION']).astype(np.float64)
-uv = read_acc(head_prim['attributes']['TEXCOORD_0']).astype(np.float64)
+uv_ai = head_prim['attributes'].get('TEXCOORD_1') or head_prim['attributes']['TEXCOORD_0']
+print('using uv attr', 'TEXCOORD_1' if 'TEXCOORD_1' in head_prim['attributes'] else 'TEXCOORD_0')
+uv = read_acc(uv_ai).astype(np.float64)
 idx = read_acc(head_prim['indices']).astype(np.int64).reshape(-1, 3)
 faces = idx
 v0 = verts[faces[:, 0]]; v1 = verts[faces[:, 1]]; v2 = verts[faces[:, 2]]
