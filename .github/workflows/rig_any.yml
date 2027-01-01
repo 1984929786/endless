@@ -1,0 +1,46 @@
+name: UniRig 绑骨（任意仓库 GLB）
+
+on:
+  workflow_dispatch:
+    inputs:
+      glb:
+        description: '输入 GLB（仓库内路径）'
+        required: true
+        default: 'avatar3d/gen/qq_model.glb'
+      out:
+        description: '输出文件名（写到 avatar3d/gen/）'
+        required: true
+        default: 'qq_rigged.glb'
+      space:
+        description: 'HF Space id'
+        required: true
+        default: 'yosun-unirig-api'
+
+permissions:
+  contents: write
+
+jobs:
+  rig:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+      - name: Python 依赖
+        run: python3 -m pip install --quiet gradio_client
+      - name: 调 UniRig
+        run: |
+          mkdir -p out
+          python3 avatar3d/unirig_call.py "${{ inputs.space }}" "${{ inputs.glb }}" "out/${{ inputs.out }}"
+          ls -l "out/${{ inputs.out }}"
+      - name: 提交
+        if: success()
+        run: |
+          mkdir -p avatar3d/gen
+          cp "out/${{ inputs.out }}" "avatar3d/gen/${{ inputs.out }}"
+          git config user.name ci-bot
+          git config user.email ci-bot@users.noreply.github.com
+          git add "avatar3d/gen/${{ inputs.out }}"
+          git commit -m "unirig: ${{ inputs.out }}" || true
+          git push || true
