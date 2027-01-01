@@ -1,4 +1,4 @@
-name: 头部重展 UV + 重烘（Blender）
+name: 头部重展 UV + 特写重烘（Blender+python3）
 
 on:
   workflow_dispatch:
@@ -7,10 +7,10 @@ on:
         description: '输入 GLB（仓库内路径）'
         required: true
         default: 'avatar3d/gen/ap5_face4k.glb'
-      tex:
-        description: '旧 baseColor 贴图（webp/png，仓库内路径）'
+      views:
+        description: '特写图目录（front_w/side_l_w/side_r_w.jpg）'
         required: true
-        default: 'avatar3d/face4k_oldtex.webp'
+        default: 'avatar3d/ref3d/facehd'
       out:
         description: '输出文件名（写到 avatar3d/gen/）'
         required: true
@@ -26,7 +26,7 @@ permissions:
 jobs:
   bake:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
         with:
@@ -36,10 +36,15 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq blender python3-numpy
           blender --version | head -2
-      - name: headless bake
+          python3 -m pip install -q pillow trimesh numpy
+      - name: 1) 分离头部 + 新UV（Blender）
         run: |
           mkdir -p out
-          blender -b -P avatar3d/face_uv_bake.py -- "${{ inputs.glb }}" "${{ inputs.tex }}" "out/${{ inputs.out }}" "${{ inputs.size }}"
+          blender -b -P avatar3d/face_uv_split.py -- "${{ inputs.glb }}" out/split.glb "${{ inputs.size }}"
+          ls -l out/split.glb
+      - name: 2) 特写重烘（python3）
+        run: |
+          python3 avatar3d/face_uv_paint.py out/split.glb "${{ inputs.views }}" "out/${{ inputs.out }}" "${{ inputs.size }}"
           ls -l "out/${{ inputs.out }}"
       - name: 提交结果
         if: success()
@@ -49,5 +54,5 @@ jobs:
           git config user.name "ci-bot"
           git config user.email "ci-bot@users.noreply.github.com"
           git add "avatar3d/gen/${{ inputs.out }}"
-          git commit -m "face_uv_bake: ${{ inputs.out }}" || true
+          git commit -m "face_uv: ${{ inputs.out }}" || true
           git push || true
