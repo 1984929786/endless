@@ -38,6 +38,7 @@ jobs:
           blender --version | head -2
       - name: headless bake
         run: |
+          mkdir -p out
           blender -b -P avatar3d/face_uv_bake.py -- "${{ inputs.glb }}" "${{ inputs.tex }}" "out/${{ inputs.out }}" "${{ inputs.size }}"
           ls -l "out/${{ inputs.out }}"
       - name: 提交结果
