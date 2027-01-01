@@ -52,6 +52,10 @@ meshes = load_glb(GLB_IN)
 m = meshes[0]
 _raw, _gj, _bin = glb_read(GLB_IN)
 tex, _src = glb_basecolor_image(_gj, _bin)
+TEXUP = int(os.environ.get('TEXUP', '0'))
+if TEXUP and max(tex.size) < TEXUP:
+    tex = tex.resize((TEXUP, TEXUP), Image.LANCZOS)
+    print('texture upscaled to', TEXUP)
 tex_np = np.array(tex.convert('RGBA'))
 TH, TW = tex_np.shape[:2]
 verts = np.asarray(m.vertices, dtype=np.float64)

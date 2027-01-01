@@ -16,7 +16,11 @@ on:
         required: true
         default: 'ap4_face4v.glb'
       closeup:
-        description: '脸部特写模式 1/0'
+        description: '脸部特写模式 0/1/m'
+        required: false
+        default: '0'
+      texup:
+        description: '贴图放大到 N'
         required: false
         default: '0'
 
@@ -41,6 +45,7 @@ jobs:
       - name: 四视图投影
         env:
           CLOSEUP: ${{ inputs.closeup }}
+          TEXUP: ${{ inputs.texup }}
         run: |
           python avatar3d/face_patch.py "${{ inputs.glb }}" "out/${{ inputs.out }}" "${{ inputs.views }}"
           ls -l "out/${{ inputs.out }}"
