@@ -1,0 +1,52 @@
+name: 头部重展 UV + 重烘（Blender）
+
+on:
+  workflow_dispatch:
+    inputs:
+      glb:
+        description: '输入 GLB（仓库内路径）'
+        required: true
+        default: 'avatar3d/gen/ap5_face4k.glb'
+      tex:
+        description: '旧 baseColor 贴图（webp/png，仓库内路径）'
+        required: true
+        default: 'avatar3d/face4k_oldtex.webp'
+      out:
+        description: '输出文件名（写到 avatar3d/gen/）'
+        required: true
+        default: 'ap5_faceuv.glb'
+      size:
+        description: '头部贴图边长'
+        required: false
+        default: '4096'
+
+permissions:
+  contents: write
+
+jobs:
+  bake:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+      - name: 装 Blender
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq blender python3-numpy
+          blender --version | head -2
+      - name: headless bake
+        run: |
+          blender -b -P avatar3d/face_uv_bake.py -- "${{ inputs.glb }}" "${{ inputs.tex }}" "out/${{ inputs.out }}" "${{ inputs.size }}"
+          ls -l "out/${{ inputs.out }}"
+      - name: 提交结果
+        if: success()
+        run: |
+          mkdir -p avatar3d/gen
+          cp "out/${{ inputs.out }}" "avatar3d/gen/${{ inputs.out }}"
+          git config user.name "ci-bot"
+          git config user.email "ci-bot@users.noreply.github.com"
+          git add "avatar3d/gen/${{ inputs.out }}"
+          git commit -m "face_uv_bake: ${{ inputs.out }}" || true
+          git push || true
