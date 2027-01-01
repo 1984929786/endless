@@ -136,7 +136,8 @@ def estimate_affine(v):
     tx0 = cx - 0.5 * (lo[0] + hi[0]) * s0
     ty0 = by0 + hi[1] * s0
     mp = _mesh_prof(); ip = _img_prof(v)
-    mi = _jump(mp); ii = _jump(ip)
+    mi = _jump(mp[3:]); mi = mi + 3 if mi >= 0 else -1
+    ii = _jump(ip[3:]); ii = ii + 3 if ii >= 0 else -1
     if mi < 0 or ii < 0:
         print('aff: no jump, fallback'); return tx0, s0, ty0, s0, hi[1] - 0.30 * height
     ym = 0.5 * (mp[mi][0] + mp[mi - 1][0])
