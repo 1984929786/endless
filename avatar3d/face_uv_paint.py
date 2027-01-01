@@ -28,6 +28,10 @@ def read_acc(ai):
     return arr.reshape(a['count'], comps) if comps > 1 else arr
 
 
+print('meshes', len(gj['meshes']), 'mats', [m.get('name') for m in gj['materials']])
+for _m in gj['meshes']:
+    for _p in _m['primitives']:
+        print(' prim mat', _p.get('material'), 'idx', gj['accessors'][_p['indices']]['count'], 'attrs', list(_p['attributes'].keys()))
 # 找 HeadMat 的 primitive
 head_prim = None
 for m in gj['meshes']:
