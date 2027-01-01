@@ -246,7 +246,7 @@ old_off = bv.get('byteOffset', 0)
 old_len = bv['byteLength']
 
 buf_img = io.BytesIO()
-new_img.save(buf_img, format='PNG')
+new_img.save(buf_img, format='WEBP', quality=92, method=4)
 new_bytes = buf_img.getvalue()
 pad = (4 - (len(new_bytes) % 4)) % 4
 new_bytes += b'\x00' * pad
@@ -258,8 +258,7 @@ for k, b in enumerate(gj['bufferViews']):
     if k != bv_idx and off > old_off:
         b['byteOffset'] = off + delta
 gj['bufferViews'][bv_idx]['byteLength'] = len(new_bytes)
-gj['images'][tex_idx]['mimeType'] = 'image/png'
-gj['textures'][img_idx] = {'source': tex_idx}
+gj['images'][tex_idx]['mimeType'] = 'image/webp'
 if 'EXT_texture_webp' in gj.get('extensionsUsed', []):
     pass
 gj['buffers'][0]['byteLength'] = len(bin_)
