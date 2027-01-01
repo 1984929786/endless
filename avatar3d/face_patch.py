@@ -148,8 +148,10 @@ for fi in range(len(faces)):
                 continue
             hval = w0 * hvals[0] + w1 * hvals[1] + w2 * hvals[2]
             yval = w0 * V[0, 1] + w1 * V[1, 1] + w2 * V[2, 1]
-            X = bx0 + (hval - hmin_all) / max(hmax_all - hmin_all, 1e-9) * (bx1 - bx0)
-            Y = by0 + (hi[up] - yval) / max(height, 1e-9) * (by1 - by0)
+            # 正交等比：用高度定比例，避免 bbox 横向误差（手指被裁）
+            scale_i = (by1 - by0) / max(height, 1e-9)
+            X = (bx0 + bx1) * 0.5 + (hval - 0.5 * (hmin_all + hmax_all)) * scale_i
+            Y = by0 + (hi[up] - yval) * scale_i
             xi = int(round(X)); yi = int(round(Y))
             if xi < 0 or yi < 0 or xi >= IW or yi >= IH or not msk[yi, xi]:
                 continue
