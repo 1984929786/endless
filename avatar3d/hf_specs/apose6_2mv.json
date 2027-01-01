@@ -1,0 +1,19 @@
+{
+  "space": "tencent/Hunyuan3D-2mv",
+  "api": "/shape_generation",
+  "args": {
+    "caption": null,
+    "image": null,
+    "mv_image_front": "FILE:avatar3d/ref3d/board/front.png",
+    "mv_image_back": "FILE:avatar3d/ref3d/board/back.png",
+    "mv_image_left": "FILE:avatar3d/ref3d/board/left.png",
+    "mv_image_right": "FILE:avatar3d/ref3d/board/right.png",
+    "steps": 30,
+    "guidance_scale": 5,
+    "seed": 1234,
+    "octree_resolution": 384,
+    "check_box_rembg": true,
+    "num_chunks": 8000,
+    "randomize_seed": false
+  }
+}
