@@ -46,14 +46,19 @@ const cvglb = document.getElementById('cvglb');
 const bar = document.getElementById('bar');
 const hud = document.getElementById('hud');
 
-let glbPet = null, glbLoading = false;
+let glbPet = null, glbLoading = false, activeName = 'stand';
+const btnByClip = {};
+function markActive(name){
+  activeName = name;
+  for (const k in btnByClip) btnByClip[k].classList.toggle('on', k === name);
+}
 
 async function ensureGlb(){
   if (glbPet || glbLoading) return glbPet;
   glbLoading = true;
   hud.textContent = '3D加载中…';
   try {
-    glbPet = createGlbView({ canvas: cvglb, url: './real/real.glb' });
+    glbPet = createGlbView({ canvas: cvglb, url: './real/real.glb', onActionChange: markActive });
     await glbPet.load();
     glbPet.start();
     try { glbPet.playClip('stand'); } catch (e) {}
@@ -73,7 +78,13 @@ function mkBtn(label, fn){
 }
 function buildBar(){
   bar.innerHTML = '';
-  for (const k of Object.keys(ACTIONS)) bar.appendChild(mkBtn(k, ()=>{ if (glbPet) glbPet.playClip(ACTIONS[k]); }));
+  for (const k of Object.keys(ACTIONS)) {
+    const clip = ACTIONS[k];
+    const b = mkBtn(k, ()=>{ if (glbPet) glbPet.playClip(clip); });
+    btnByClip[clip] = b;
+    bar.appendChild(b);
+  }
+  markActive('stand');
   bar.appendChild(mkBtn('正对', ()=>{ if (glbPet) glbPet.setYaw(0); }));
   bar.appendChild(mkBtn('重置', ()=>{ if (glbPet) glbPet.resize(); }));
 }
