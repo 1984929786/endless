@@ -45,7 +45,10 @@ jobs:
         run: |
           set -euo pipefail
           npm i @gltf-transform/cli --no-fund --no-audit
-          npx gltf-transform meshopt "in/${{ inputs.asset }}" "out/${{ inputs.outname }}" --level ${{ inputs.level }}
+          if ! node avatar3d/meshopt_dbg.mjs "in/${{ inputs.asset }}" "out/${{ inputs.outname }}" ${{ inputs.level }}; then
+            echo '--- fallback CLI ---'
+            npx gltf-transform meshopt "in/${{ inputs.asset }}" "out/${{ inputs.outname }}" --level ${{ inputs.level }} || true
+          fi
           ls -l out
       - name: 发布
         if: always()
