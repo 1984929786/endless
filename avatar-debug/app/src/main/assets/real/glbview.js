@@ -49,7 +49,7 @@ export function createGlbView(opt) {
 
   function fit() {
     const vFov = camera.fov * Math.PI / 180;
-    const dist = (modelH / 0.9) / (2 * Math.tan(vFov / 2));
+    const dist = (modelH / 1.0) / (2 * Math.tan(vFov / 2)); // 2027-01-02: 0.9 → 1.0，角色撑满画面（道友：画面里显得更大）
     const cy = modelH * 0.5;
     camera.position.set(0, cy, dist);
     camera.lookAt(0, cy, 0);
