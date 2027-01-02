@@ -36,14 +36,22 @@ loader.load(new URLSearchParams(location.search).get('glb'), (g)=>{
   let hand=null; g.scene.traverse(o=>{ if(!hand && /^Hand[_.]?L$/.test(o.name||'')) hand=o; });
   if(!hand){ const ns=[]; g.scene.traverse(o=>ns.push(o.name)); window.__err='no Hand.L; names='+ns.slice(0,80).join(','); window.__done=true; return; }
   const p=new THREE.Vector3(); hand.getWorldPosition(p); window.__hand=p.toArray();
-  // 相机从正前方略偏外侧看手
-  camera.position.set(p.x-0.02, p.y+0.02, p.z+0.30);
-  camera.lookAt(p.x-0.05, p.y-0.03, p.z);
-  window.__render=()=>renderer.render(scene,camera);
+  const frameHand=()=>{
+    hand.getWorldPosition(p);
+    // 手指方向 = 手骨第一个子骨（bone_10 等）位置 - 手腕
+    let kid=hand.children.find(c=>c.isObject3D && c!== hand) || hand.children[0];
+    const q=new THREE.Vector3(); if(kid) kid.getWorldPosition(q);
+    const u=new THREE.Vector3().subVectors(q,p); if(u.length()<1e-6) u.set(1,0,0); u.normalize();
+    const c=new THREE.Vector3().copy(p).addScaledVector(u,0.038); // 手掌中心
+    camera.position.set(c.x, c.y, c.z+0.34);
+    camera.lookAt(c.x, c.y, c.z);
+    renderer.render(scene,camera);
+  };
+  frameHand(); window.__frameHand=frameHand;
   window.__anim=(name,t)=>{
     const clip=(g.animations||[]).find(c=>c.name===name); if(!clip) return 'noc';
     const m=new THREE.AnimationMixer(g.scene); const a=m.clipAction(clip); a.play(); m.setTime(t);
-    g.scene.updateMatrixWorld(true); return String(clip.duration);
+    g.scene.updateMatrixWorld(true); frameHand(); return String(clip.duration);
   };
   renderer.render(scene,camera);
   window.__done=true;
