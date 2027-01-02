@@ -1,0 +1,67 @@
+name: 手部特写渲染
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'glb 所在 Release tag'
+        required: true
+      asset:
+        description: '资产名'
+        required: false
+        default: 'new1.glb'
+      clip:
+        description: 'clip'
+        required: false
+        default: 'stand'
+      t:
+        description: '采样时间'
+        required: false
+        default: '0'
+
+permissions:
+  contents: write
+
+jobs:
+  shot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 安装 playwright
+        run: |
+          set -euo pipefail
+          cd avatar3d
+          npm init -y > /dev/null 2>&1 || true
+          npm i playwright --no-fund --no-audit
+          npx playwright install --with-deps chromium
+      - name: 下载 glb
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p in out
+          gh release download "${{ inputs.tag }}" -R "${{ github.repository }}" -p "${{ inputs.asset }}" -D in
+          ls -l in
+      - name: 渲染
+        run: |
+          set -euo pipefail
+          node avatar3d/hand_shot.mjs "/in/${{ inputs.asset }}" out "${{ inputs.clip }}" ${{ inputs.t }}
+          ls -l out
+      - name: 发布
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          FILES=(out/*)
+          if [ ${#FILES[@]} -eq 0 ]; then echo 'no files'; exit 1; fi
+          TAG="handshot-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" "${FILES[@]}" --title "手部特写 $TAG" --notes "from ${{ inputs.tag }}/${{ inputs.asset }}" --repo "${{ github.repository }}"
+          echo "TAG=$TAG"
