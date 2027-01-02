@@ -55,13 +55,19 @@ async function shot(tag) { await page.screenshot({ path: path.join(OUT, tag + '.
 async function go(name, n) { await page.evaluate(nm => window.__view.playClip(nm), name); for (let i = 1; i <= n; i++) { await page.waitForTimeout(150); await shot(name + '_' + (i * 150)); } await shot(name + '_done'); }
 
 await shot('00_stand');
-await go('clapping', 8);
-await page.waitForTimeout(700);
-await go('waving', 8);
-await page.waitForTimeout(900);
-await go('turn', 18);
-await page.waitForTimeout(800);
-await shot('99_back_to_stand');
+const ACTS = ['waving', 'clapping', 'turn', 'thankful', 'excited', 'cute_think', 'hand_raise', 'bashful', 'weight_shift'];
+for (const a of ACTS) {
+  await page.evaluate(nm => window.__view.playClip(nm), a);
+  await page.waitForTimeout(250); await shot('a_' + a + '_250');
+  await page.waitForTimeout(450); await shot('a_' + a + '_700');
+  await page.waitForTimeout(800); await shot('a_' + a + '_1500');
+}
+// 连点压力：100ms 一切
+for (const a of ['waving', 'clapping', 'turn', 'excited']) { await page.evaluate(nm => window.__view.playClip(nm), a); await page.waitForTimeout(100); }
+await shot('spam_100');
+await page.waitForTimeout(350); await shot('spam_450');
+await page.waitForTimeout(700); await shot('spam_1150');
+await page.waitForTimeout(2500); await shot('99_back_to_stand');
 
 await browser.close();
 server.close();
