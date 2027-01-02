@@ -48,6 +48,7 @@ loader.load(new URLSearchParams(location.search).get('glb'), (g)=>{
     renderer.render(scene,camera);
   };
   frameHand(); window.__frameHand=frameHand;
+  window.__full=()=>{ camera.position.set(0,0,3.1); camera.lookAt(0,0,0); renderer.render(scene,camera); };
   window.__anim=(name,t)=>{
     const clip=(g.animations||[]).find(c=>c.name===name); if(!clip) return 'noc';
     const m=new THREE.AnimationMixer(g.scene); const a=m.clipAction(clip); a.play(); m.setTime(t);
@@ -79,8 +80,12 @@ if (err) { console.error('ERR', err); await browser.close(); server.close(); pro
 console.log('hand at', await page.evaluate(() => window.__hand));
 await page.waitForTimeout(300);
 await page.screenshot({ path: path.join(OUT, 'hand_tpose.png') }); console.log('shot tpose');
+await page.evaluate(() => window.__full()); await page.waitForTimeout(150);
+await page.screenshot({ path: path.join(OUT, 'full_tpose.png') }); console.log('shot full tpose');
 const dur = await page.evaluate(([c, t]) => window.__anim(c, t), [CLIP, Number(TT)]);
 console.log('anim', CLIP, dur);
 await page.waitForTimeout(200);
 await page.screenshot({ path: path.join(OUT, 'hand_' + CLIP + '.png') }); console.log('shot ' + CLIP);
+await page.evaluate(() => window.__full()); await page.waitForTimeout(150);
+await page.screenshot({ path: path.join(OUT, 'full_' + CLIP + '.png') }); console.log('shot full ' + CLIP);
 await browser.close(); server.close();
