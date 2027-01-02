@@ -24,6 +24,15 @@ RENAME34 = {
 }
 # 34 骨版（20261229 新模型）：多了一条拇指链 bone_10-12 / bone_20-22，其余整体后移
 
+# 52 骨版（20270102 new1 模型）：每手 4 根手指 × 3 节 + 其余后移；手指骨不改名（保持 bone_N，不参与 VRMA 重定向）
+RENAME52 = {
+    'bone_0': 'Hips', 'bone_1': 'Spine', 'bone_2': 'Chest', 'bone_3': 'UpperChest', 'bone_4': 'Neck', 'bone_5': 'Head',
+    'bone_6': 'Shoulder.L', 'bone_7': 'UpperArm.L', 'bone_8': 'LowerArm.L', 'bone_9': 'Hand.L',
+    'bone_25': 'Shoulder.R', 'bone_26': 'UpperArm.R', 'bone_27': 'LowerArm.R', 'bone_28': 'Hand.R',
+    'bone_44': 'UpperLeg.L', 'bone_45': 'LowerLeg.L', 'bone_46': 'Foot.L', 'bone_47': 'Toe.L',
+    'bone_48': 'UpperLeg.R', 'bone_49': 'LowerLeg.R', 'bone_50': 'Foot.R', 'bone_51': 'Toe.R',
+}
+
 # 1) 导入全分辨率模型
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=FULL)
@@ -45,6 +54,9 @@ arm = arms[0]
 if len(arm.data.bones) == 34:
     RENAME = RENAME34
     print('use RENAME34 (34 bones)')
+elif len(arm.data.bones) == 52:
+    RENAME = RENAME52
+    print('use RENAME52 (52 bones)')
 dm = max(deci, key=lambda o: len(o.data.vertices))  # Ignore 辅助球等小 mesh
 for o in deci:
     if o is not dm:

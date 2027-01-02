@@ -15,6 +15,10 @@ on:
         description: '1 = 跑 to_tpose（老模型 A-pose 用；新模型本来就是 T-pose → 填 0）'
         required: false
         default: '1'
+      rot_y:
+        description: '绕 Y 轴纠正朝向角度（度；Tripo 面朝 +X → 填 -90；0 = 不改）'
+        required: false
+        default: '0'
 
 permissions:
   contents: write
@@ -45,6 +49,21 @@ jobs:
           gh release download "${{ inputs.rig_tag }}" -R "${{ github.repository }}" -p model.glb -D in/rig
           ls -l in/full in/rig
 
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 可选：纠正朝向（绕 Y 旋转）
+        if: inputs.rot_y != '0'
+        run: |
+          set -euo pipefail
+          node avatar3d/rot_root.js in/full/model.glb in/full/model_r.glb ${{ inputs.rot_y }}
+          node avatar3d/rot_root.js in/rig/model.glb in/rig/model_r.glb ${{ inputs.rot_y }}
+          mv in/full/model_r.glb in/full/model.glb
+          mv in/rig/model_r.glb in/rig/model.glb
+          ls -l in/full in/rig
+
       - name: 转移权重
         run: |
           set -euo pipefail
@@ -56,11 +75,6 @@ jobs:
             echo 'skip to_tpose (do_tpose=0)'
           fi
           ls -l out
-
-      - name: Set up Node 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
 
       - name: 焊接 UV 接缝权重（平滑会让拆点权重分叉→裂纹）
         run: |
