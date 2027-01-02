@@ -68,7 +68,7 @@ jobs:
       - name: meshopt 压缩
         run: |
           set -euo pipefail
-          npx gltf-transform meshopt out/new1_plain.glb out/new1.glb
+          node avatar3d/meshopt_dbg.mjs out/new1_plain.glb out/new1.glb medium
           rm -f out/new1_plain.glb
           ls -l out
       - name: 发布

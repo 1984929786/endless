@@ -250,6 +250,8 @@ const imgMap = [];
   j.images = j.images || []; j.images.push({ ...im, bufferView: nb });
   imgMap.push(j.images.length - 1);
 });
+// 采样器必须跟着拷（textures 里引用 sampler 索引，缺了 gltf-transform 会读崩）
+j.samplers = JSON.parse(JSON.stringify(full.j.samplers || []));
 j.textures = [];
 (full.j.textures || []).forEach(t => { j.textures.push({ ...t, source: imgMap[t.source] }); });
 j.materials = j.materials || [];
