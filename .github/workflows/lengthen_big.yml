@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: '包含 new1_plain.glb（已绑骨+动作，未压缩）的 Release tag'
+        description: '包含已绑骨+动作 glb 的 Release tag（压缩/未压缩都行）'
         required: true
-        default: 'bigrig-20270102-1231'
+        default: 'bigrig-20270102-1246'
       asset:
         description: '输入资产名'
         required: false
-        default: 'new1_plain.glb'
+        default: 'new1.glb'
       ku:
         description: '上臂倍率'
         required: false
@@ -48,10 +48,11 @@ jobs:
           ls -l in
       - name: 装 gltf-transform（压缩用）
         run: npm i @gltf-transform/cli --no-fund --no-audit
-      - name: 拉长手臂 + meshopt 压缩
+      - name: 解码 + 拉长手臂 + meshopt 压缩
         run: |
           set -euo pipefail
-          node avatar3d/lengthen_arms.js "in/${{ inputs.asset }}" out/new1_len_plain.glb ${{ inputs.ku }} ${{ inputs.kf }} ${{ inputs.kh }}
+          npx gltf-transform copy "in/${{ inputs.asset }}" in/plain.glb
+          node avatar3d/lengthen_arms.js in/plain.glb out/new1_len_plain.glb ${{ inputs.ku }} ${{ inputs.kf }} ${{ inputs.kh }}
           node avatar3d/meshopt_dbg.mjs out/new1_len_plain.glb out/new1.glb medium
           rm -f out/new1_len_plain.glb
           ls -l out
