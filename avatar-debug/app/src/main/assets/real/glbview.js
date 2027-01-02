@@ -29,6 +29,7 @@ export function createGlbView(opt) {
   let yaw = 0.15, pitch = 0;
   let drag = false, lastX = 0, lastY = 0;
   let mixer = null, clipMap = {}, curAction = null, curName = null;
+  let autoSpin = false; // 无骨骼动画的静态模型：自动缓慢转圈
   const actionByName = {};
   // 权重层：{act, w, target, dur}。每帧手动线性推进权重，保证任意时刻权重连续（无瞬跳）
   const layers = [];
@@ -92,6 +93,7 @@ export function createGlbView(opt) {
         root.add(m);
         m.traverse((o) => { if (o.material && o.material.color) o.material.color.setRGB(1.06, 0.985, 0.88); if (o.material && o.material.map) { o.material.map.anisotropy = 8; o.material.map.needsUpdate = true; } });
         if (g.animations && g.animations.length) {
+          autoSpin = false;
           mixer = new THREE.AnimationMixer(m);
           for (const c of g.animations) clipMap[c.name] = c;
           // 动作播完 → 淡回待机
@@ -123,6 +125,7 @@ export function createGlbView(opt) {
           m.position.y -= c.y - modelH * 0.5;
           m.position.z -= c.z;
         } catch (_) {}
+        autoSpin = !(g.animations && g.animations.length);
         setSize();
         resolve();
       }, undefined, (e) => reject(e));
@@ -133,7 +136,8 @@ export function createGlbView(opt) {
     if (!running) return;
     raf = requestAnimationFrame(tick);
     const dt = Math.min(clock.getDelta(), 0.05);
-    // 不自动转：由手指拖动控制视角（yaw/pitch）
+    // 静态模型自动转圈；有动画时由手指拖动控制视角（yaw/pitch）
+    if (autoSpin && !drag) yaw += dt * 0.55;
     root.rotation.y = yaw;
     root.rotation.x = pitch;
     // 权重线性交叉淡入淡出（按各自 duration 计速）

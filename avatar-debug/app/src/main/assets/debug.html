@@ -53,12 +53,20 @@ function markActive(name){
   for (const k in btnByClip) btnByClip[k].classList.toggle('on', k === name);
 }
 
+async function pickModel(){
+  for (const f of ['./real/new1.glb', './real/real.glb']) {
+    try { const r = await fetch(f, { method: 'HEAD' }); if (r && r.ok) return f; } catch (e) {}
+  }
+  return './real/real.glb';
+}
+
 async function ensureGlb(){
   if (glbPet || glbLoading) return glbPet;
   glbLoading = true;
   hud.textContent = '3D加载中…';
   try {
-    glbPet = createGlbView({ canvas: cvglb, url: './real/real.glb', onActionChange: markActive });
+    const modelUrl = await pickModel();
+    glbPet = createGlbView({ canvas: cvglb, url: modelUrl, onActionChange: markActive });
     await glbPet.load();
     glbPet.start();
     try { glbPet.playClip('stand'); } catch (e) {}
@@ -78,13 +86,16 @@ function mkBtn(label, fn){
 }
 function buildBar(){
   bar.innerHTML = '';
+  const have = (glbPet && glbPet.listClips) ? glbPet.listClips() : [];
   for (const k of Object.keys(ACTIONS)) {
     const clip = ACTIONS[k];
+    if (have.indexOf(clip) < 0) continue;
     const b = mkBtn(k, ()=>{ if (glbPet) glbPet.playClip(clip); });
     btnByClip[clip] = b;
     bar.appendChild(b);
   }
-  markActive('stand');
+  if (have.indexOf('stand') >= 0) markActive('stand');
+  else hud.textContent = '静态模型（无动画）：拖动旋转';
   bar.appendChild(mkBtn('正对', ()=>{ if (glbPet) glbPet.setYaw(0); }));
   bar.appendChild(mkBtn('重置', ()=>{ if (glbPet) glbPet.resize(); }));
 }

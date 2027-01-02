@@ -55,6 +55,12 @@ async function shot(tag) { await page.screenshot({ path: path.join(OUT, tag + '.
 async function go(name, n) { await page.evaluate(nm => window.__view.playClip(nm), name); for (let i = 1; i <= n; i++) { await page.waitForTimeout(150); await shot(name + '_' + (i * 150)); } await shot(name + '_done'); }
 
 await shot('00_stand');
+const clips = await page.evaluate(() => window.__view.listClips());
+console.log('clips', clips.join(','));
+if (!clips.length) {
+  for (let i = 1; i <= 6; i++) { await page.waitForTimeout(500); await shot('spin_' + i); }
+  await browser.close(); server.close(); console.log('done(static)'); process.exit(0);
+}
 const ACTS = ['waving', 'clapping', 'turn', 'thankful', 'excited', 'cute_think', 'hand_raise', 'bashful', 'weight_shift'];
 for (const a of ACTS) {
   await page.evaluate(nm => window.__view.playClip(nm), a);
