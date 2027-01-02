@@ -54,6 +54,7 @@ const MAP = {
   'rightUpperLeg': 'UpperLeg.R', 'rightLowerLeg': 'LowerLeg.R', 'rightFoot': 'Foot.R',
 };
 const NAMES = {
+  'VRMA_01': 'vrma01', 'VRMA_02': 'vrma02', 'VRMA_03': 'vrma03', 'VRMA_04': 'vrma04', 'VRMA_05': 'vrma05', 'VRMA_06': 'vrma06', 'VRMA_07': 'vrma07',
   'anim_stand': 'stand', 'anim_waving': 'waving', 'anim_thankful': 'thankful', 'anim_clapping': 'clapping',
   'anim_hand_raise': 'hand_raise', 'anim_head_shake': 'head_shake', 'anim_bashful': 'bashful',
   'anim_weight_shift': 'weight_shift', 'anim_shrug': 'shrug', 'anim_hard_nod': 'hard_nod',
@@ -181,6 +182,8 @@ for (const f of fs.readdirSync(vrmaDir).filter(x => x.endsWith('.vrma')).sort())
   const vParent = new Int32Array(vN).fill(-1);
   v.j.nodes.forEach((n, i) => (n.children || []).forEach(c => vParent[c] = i));
   const vName = v.j.nodes.map(n => n.name || '');
+  const _hbExt = (v.j.extensions && v.j.extensions.VRMC_vrm_animation && v.j.extensions.VRMC_vrm_animation.humanoid && v.j.extensions.VRMC_vrm_animation.humanoid.humanBones) || {};
+  const vHB = {}; for (const [k, o] of Object.entries(_hbExt)) { if (o && o.node !== undefined) vHB[k] = o.node; }
   // 旋转通道
   const rot = new Array(vN).fill(null); // flat quats
   let times = null, count = 0;
@@ -207,7 +210,7 @@ for (const f of fs.readdirSync(vrmaDir).filter(x => x.endsWith('.vrma')).sort())
     for (const [hb, ourBoneName] of Object.entries(MAP)) {
       const oi = ourName[ourBoneName];
       if (oi === undefined) continue;
-      const vi = vName.indexOf(hb);
+      const vi = (vHB[hb] !== undefined) ? vHB[hb] : vName.indexOf(hb);
       if (vi < 0) continue;
       const _fx = FIX3[ourBoneName];
       let gq = _fx ? qnorm(qmul(qmul(vGlobal(vi, k, gCache), _fx), restGlobal(oi))) : qnorm(qmul(vGlobal(vi, k, gCache), restGlobal(oi)));

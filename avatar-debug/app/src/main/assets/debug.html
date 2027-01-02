@@ -35,7 +35,7 @@
 <script type="module">
 import { createGlbView } from './real/glbview.js';
 // 视频：把 vrma 用「世界增量重定向」烘进 glb（add_vrma_anims.js），这里直接播 gltf 动画（不走 VRM 归一化，A-pose 骨架不歪）
-const ACTIONS = { '待机': 'stand', '挥手': 'waving', '鼓掌': 'clapping', '点头': 'hard_nod', '摇头': 'head_shake', '耸肩': 'shrug', '感谢': 'thankful', '兴奋': 'excited', '思考': 'cute_think', '举手': 'hand_raise', '害羞': 'bashful', '换重心': 'weight_shift' };
+const ACTIONS = { '待机': 'stand', '挥手': 'waving', '鼓掌': 'clapping', '转身': 'turn', '感谢': 'thankful', '兴奋': 'excited', '思考': 'cute_think', '举手': 'hand_raise', '害羞': 'bashful', '换重心': 'weight_shift' };
 
 const errEl = document.getElementById('err');
 function showErr(m){ errEl.style.display='block'; errEl.textContent += m + '\n'; }
