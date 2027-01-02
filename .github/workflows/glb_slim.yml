@@ -1,0 +1,73 @@
+name: GLB 瘦身（解码 + 减面 + 贴图降档）
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '包含源 glb 的 Release tag'
+        required: true
+        default: 'qqdl-20270102-1020'
+      asset:
+        description: '源资产名'
+        required: false
+        default: 'model.fbx'
+      ratio:
+        description: '减面比例（0.06 ≈ 5M→300k）'
+        required: false
+        default: '0.06'
+      err:
+        description: 'simplify 误差上限'
+        required: false
+        default: '0.002'
+      tex:
+        description: '贴图最长边'
+        required: false
+        default: '2048'
+
+permissions:
+  contents: write
+
+jobs:
+  slim:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 下载源模型
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          ASSET: ${{ inputs.asset }}
+        run: |
+          set -euo pipefail
+          mkdir -p in out
+          gh release download "$TAG" -R "${{ github.repository }}" -p "$ASSET" -D in
+          cp "in/$ASSET" in/model.glb
+          ls -l in
+      - name: 解码 + 贴图降档 + 减面
+        run: |
+          set -euo pipefail
+          npm i @gltf-transform/cli --no-fund --no-audit
+          npx gltf-transform copy in/model.glb work.glb
+          npx gltf-transform resize work.glb work2.glb --width ${{ inputs.tex }} --height ${{ inputs.tex }}
+          npx gltf-transform simplify work2.glb out/model.glb --ratio ${{ inputs.ratio }} --error ${{ inputs.err }}
+          ls -l in work.glb work2.glb out
+      - name: 发布
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          FILES=(out/*)
+          if [ ${#FILES[@]} -eq 0 ]; then echo 'no files'; exit 1; fi
+          TAG="slim-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" "${FILES[@]}" --title "GLB 瘦身 $TAG" \
+            --notes "from ${{ inputs.tag }} ratio=${{ inputs.ratio }} tex=${{ inputs.tex }}" \
+            --repo "${{ github.repository }}"
+          echo "TAG=$TAG"
