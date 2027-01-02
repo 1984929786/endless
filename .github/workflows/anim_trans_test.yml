@@ -1,0 +1,48 @@
+name: 动作切换渲染测试
+
+on:
+  workflow_dispatch:
+    inputs:
+      glb:
+        description: 'glb 路径'
+        required: false
+        default: '/avatar-debug/app/src/main/assets/real/real.glb'
+
+permissions:
+  contents: write
+
+jobs:
+  shot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 安装 playwright
+        run: |
+          set -euo pipefail
+          cd avatar3d
+          npm init -y > /dev/null 2>&1 || true
+          npm i playwright --no-fund --no-audit
+          npx playwright install --with-deps chromium
+      - name: 渲染切换帧
+        run: |
+          set -euo pipefail
+          node avatar3d/trans_test.mjs out "${{ inputs.glb }}"
+          ls -l out
+      - name: 发布
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          FILES=(out/*.png)
+          if [ ${#FILES[@]} -eq 0 ]; then echo 'no png'; exit 1; fi
+          TAG="transtest-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" "${FILES[@]}" --title "动作切换 $TAG" --notes "glb=${{ inputs.glb }}" --repo "${{ github.repository }}"
+          echo "TAG=$TAG"
