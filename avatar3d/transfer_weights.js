@@ -53,29 +53,54 @@ console.log('full verts', fvCount, 'tris', accInfo(full, fp.indices).a.count / 3
 console.log('rig  verts', accInfo(rig, rp.attributes.POSITION).a.count, 'tris', accInfo(rig, rp.indices).a.count / 3);
 
 // ---- 读全分辨率几何 ----
+// 快读：把 accessor 布局提到循环外（2.5M 顶点时 getVals 每次都建对象太慢）
+function fastReader(g, ai, ncomp) {
+  const { a, csz, base, stride } = accInfo(g, ai);
+  const ct = a.componentType, norm = a.normalized, bin = g.bin;
+  if (ct === 5126) return (i, k) => bin.readFloatLE(base + i * stride + k * 4);
+  if (ct === 5123) return norm ? (i, k) => bin.readUInt16LE(base + i * stride + k * 2) / 65535 : (i, k) => bin.readUInt16LE(base + i * stride + k * 2);
+  if (ct === 5122) return norm ? (i, k) => Math.max(bin.readInt16LE(base + i * stride + k * 2) / 32767, -1) : (i, k) => bin.readInt16LE(base + i * stride + k * 2);
+  if (ct === 5121) return norm ? (i, k) => bin.readUInt8(base + i * stride + k) / 255 : (i, k) => bin.readUInt8(base + i * stride + k);
+  if (ct === 5120) return norm ? (i, k) => Math.max(bin.readInt8(base + i * stride + k) / 127, -1) : (i, k) => bin.readInt8(base + i * stride + k);
+  if (ct === 5125) return (i, k) => bin.readUInt32LE(base + i * stride + k * 4);
+  return (i, k) => getVals(g, ai, i, k);
+}
 const fPos = new Float32Array(fvCount * 3), fNor = new Float32Array(fvCount * 3), fUv = new Float32Array(fvCount * 2);
-for (let i = 0; i < fvCount; i++) {
-  for (let k = 0; k < 3; k++) { fPos[i * 3 + k] = getVals(full, fp.attributes.POSITION, i, k); fNor[i * 3 + k] = getVals(full, fp.attributes.NORMAL, i, k); }
-  for (let k = 0; k < 2; k++) fUv[i * 2 + k] = getVals(full, fp.attributes.TEXCOORD_0, i, k);
+{
+  const rP = fastReader(full, fp.attributes.POSITION), rN = fastReader(full, fp.attributes.NORMAL), rU = fastReader(full, fp.attributes.TEXCOORD_0);
+  for (let i = 0; i < fvCount; i++) {
+    for (let k = 0; k < 3; k++) { fPos[i * 3 + k] = rP(i, k); fNor[i * 3 + k] = rN(i, k); }
+    fUv[i * 2] = rU(i, 0); fUv[i * 2 + 1] = rU(i, 1);
+  }
 }
 const fIdx = new Uint32Array(accInfo(full, fp.indices).a.count);
-for (let i = 0; i < fIdx.length; i++) fIdx[i] = getVals(full, fp.indices, i, 0);
+{
+  const rI = fastReader(full, fp.indices, 1);
+  for (let i = 0; i < fIdx.length; i++) fIdx[i] = rI(i, 0);
+}
 
 // ---- 读减面骨架网格 ----
 const rvCount = accInfo(rig, rp.attributes.POSITION).a.count;
 const rPos = new Float32Array(rvCount * 3);
-for (let i = 0; i < rvCount; i++) for (let k = 0; k < 3; k++) rPos[i * 3 + k] = getVals(rig, rp.attributes.POSITION, i, k);
-const rIdx = new Uint32Array(accInfo(rig, rp.indices).a.count);
-for (let i = 0; i < rIdx.length; i++) rIdx[i] = getVals(rig, rp.indices, i, 0);
+{
+  const rP = fastReader(rig, rp.attributes.POSITION), rI = fastReader(rig, rp.indices);
+  for (let i = 0; i < rvCount; i++) for (let k = 0; k < 3; k++) rPos[i * 3 + k] = rP(i, k);
+  var rIdxTmp = rI; var rIdxCount = accInfo(rig, rp.indices).a.count;
+}
+const rIdx = new Uint32Array(rIdxCount);
+for (let i = 0; i < rIdx.length; i++) rIdx[i] = rIdxTmp(i, 0);
 const rJoints = [], rWeights = [];
 const skinJoints = rig.j.skins[0].joints;
-for (let i = 0; i < rvCount; i++) {
-  const jn = [], wn = [];
-  for (let k = 0; k < 4; k++) {
-    jn.push(rig.j.nodes[skinJoints[Math.round(getVals(rig, rp.attributes.JOINTS_0, i, k))]].name);
-    wn.push(getVals(rig, rp.attributes.WEIGHTS_0, i, k));
+{
+  const rJ = fastReader(rig, rp.attributes.JOINTS_0), rW = fastReader(rig, rp.attributes.WEIGHTS_0);
+  for (let i = 0; i < rvCount; i++) {
+    const jn = [], wn = [];
+    for (let k = 0; k < 4; k++) {
+      jn.push(rig.j.nodes[skinJoints[Math.round(rJ(i, k))]].name);
+      wn.push(rW(i, k));
+    }
+    rJoints.push(jn); rWeights.push(wn);
   }
-  rJoints.push(jn); rWeights.push(wn);
 }
 
 // ---- 网格加速：三角形网格哈希 ----
