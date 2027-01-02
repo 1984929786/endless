@@ -33,7 +33,7 @@ const loader=new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
 loader.load(new URLSearchParams(location.search).get('glb'), (g)=>{
   scene.add(g.scene); window.__g=g;
   g.scene.updateMatrixWorld(true);
-  let hand=null; g.scene.traverse(o=>{ if(!hand && /^Hand[._]L$/.test(o.name||'')) hand=o; });
+  let hand=null; g.scene.traverse(o=>{ if(!hand && /^Hand[_.]?L$/.test(o.name||'')) hand=o; });
   if(!hand){ const ns=[]; g.scene.traverse(o=>ns.push(o.name)); window.__err='no Hand.L; names='+ns.slice(0,80).join(','); window.__done=true; return; }
   const p=new THREE.Vector3(); hand.getWorldPosition(p); window.__hand=p.toArray();
   // 相机从正前方略偏外侧看手
