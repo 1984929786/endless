@@ -34,7 +34,7 @@ loader.load(new URLSearchParams(location.search).get('glb'), (g)=>{
   scene.add(g.scene); window.__g=g;
   g.scene.updateMatrixWorld(true);
   let hand=null; g.scene.traverse(o=>{ if(!hand && /^Hand[._]L$/.test(o.name||'')) hand=o; });
-  if(!hand){ window.__err='no Hand.L; names='+g.scene.children.length+':'+(g.scene.getObjectByName('Armature')?'hasArm':'noArm'); window.__done=true; return; }
+  if(!hand){ const ns=[]; g.scene.traverse(o=>ns.push(o.name)); window.__err='no Hand.L; names='+ns.slice(0,80).join(','); window.__done=true; return; }
   const p=new THREE.Vector3(); hand.getWorldPosition(p); window.__hand=p.toArray();
   // 相机从正前方略偏外侧看手
   camera.position.set(p.x-0.02, p.y+0.02, p.z+0.30);
