@@ -7,6 +7,14 @@ on:
         description: 'glb 路径'
         required: false
         default: '/avatar-debug/app/src/main/assets/real/real.glb'
+      tag:
+        description: '可选：从该 Release 下载模型到 in/'
+        required: false
+        default: ''
+      asset:
+        description: '下载的资产名'
+        required: false
+        default: 'model.fbx'
 
 permissions:
   contents: write
@@ -29,6 +37,18 @@ jobs:
           npm init -y > /dev/null 2>&1 || true
           npm i playwright --no-fund --no-audit
           npx playwright install --with-deps chromium
+      - name: 可选：下载 Release 模型
+        if: inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          ASSET: ${{ inputs.asset }}
+        run: |
+          set -euo pipefail
+          mkdir -p in
+          gh release download "$TAG" -R "${{ github.repository }}" -p "$ASSET" -D in --clobber
+          ls -l in
+
       - name: 渲染切换帧
         run: |
           set -euo pipefail

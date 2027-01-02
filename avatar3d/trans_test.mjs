@@ -13,7 +13,8 @@ fs.mkdirSync(OUT, { recursive: true });
 const HTML = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;background:#e9edf3;overflow:hidden}canvas{display:block;width:100vw;height:100vh}</style>
 <script type="importmap">{"imports":{
  "three":"/app/src/main/assets/ui/lib/three.module.min.js",
- "three/addons/loaders/GLTFLoader.js":"/app/src/main/assets/ui/lib/GLTFLoader.js"
+ "three/addons/loaders/GLTFLoader.js":"/app/src/main/assets/ui/lib/GLTFLoader.js",
+ "three/addons/libs/meshopt_decoder.module.js":"/app/src/main/assets/ui/lib/meshopt_decoder.module.js"
 }}</script></head><body>
 <canvas id="cv"></canvas>
 <script type="module">
