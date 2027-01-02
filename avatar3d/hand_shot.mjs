@@ -33,8 +33,8 @@ const loader=new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
 loader.load(new URLSearchParams(location.search).get('glb'), (g)=>{
   scene.add(g.scene); window.__g=g;
   g.scene.updateMatrixWorld(true);
-  let hand=g.scene.getObjectByName('Hand.L');
-  if(!hand){ window.__err='no Hand.L; nodes='+g.scene.children.length; window.__done=true; return; }
+  let hand=null; g.scene.traverse(o=>{ if(!hand && /^Hand[._]L$/.test(o.name||'')) hand=o; });
+  if(!hand){ window.__err='no Hand.L; names='+g.scene.children.length+':'+(g.scene.getObjectByName('Armature')?'hasArm':'noArm'); window.__done=true; return; }
   const p=new THREE.Vector3(); hand.getWorldPosition(p); window.__hand=p.toArray();
   // 相机从正前方略偏外侧看手
   camera.position.set(p.x-0.02, p.y+0.02, p.z+0.30);
